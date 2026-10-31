@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
 import EmbeddedPostgres from 'embedded-postgres';
+import { postgresBinaryEnv, withPostgresProcessEnv } from './child-env';
 import postgres from 'postgres';
 
 /**
@@ -82,7 +83,8 @@ const names = { a: 'tenant a', b: 'tenant b', c: 'tenant c' };
 const PG16_BIN = process.env['QA_RO_PG16_BIN'];
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const binExe = (name: string): string => path.join(PG16_BIN ?? '', `${name}${EXE}`);
-const cleanEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([key, value]) => !key.startsWith('PG') && value !== undefined));
+// B4.11.5.18: the binaries of the chosen installation and the embedded server get the operating-system essentials only (an allow-list), never the shell.
+const cleanEnv = (): NodeJS.ProcessEnv => postgresBinaryEnv();
 function runBin(name: string, args: string[], detached = false): { status: number | null; out: string } {
   // pg_ctl start leaves the server running with the pipes it inherited: with piped stdio spawnSync would wait for the server to exit.
   const r = spawnSync(binExe(name), args, { env: cleanEnv(), encoding: 'utf8', windowsHide: true, ...(detached ? { stdio: 'ignore' as const } : {}) });
@@ -157,8 +159,11 @@ async function startServer(): Promise<void> {
   port = await freePort();
   if (PG16_BIN === undefined || PG16_BIN === '') {
     pg = new EmbeddedPostgres({ databaseDir: path.join(root, 'pgdata'), port, user: 'postgres', password: superPassword, persistent: true });
-    await pg.initialise();
-    await pg.start();
+    const server = pg;
+    await withPostgresProcessEnv(async () => {
+      await server.initialise();
+      await server.start();
+    });
     await pg.createDatabase('qa_ro_test');
     return;
   }
@@ -197,7 +202,7 @@ async function stopServer(): Promise<void> {
     }
     return;
   }
-  if (PG16_BIN === undefined || PG16_BIN === '') await pg?.stop().catch(() => undefined);
+  if (PG16_BIN === undefined || PG16_BIN === '') await withPostgresProcessEnv(async () => pg?.stop()).catch(() => undefined);
   else if (existsSync(ownDataDir)) runBin('pg_ctl', ['-D', ownDataDir, '-m', 'fast', '-w', '-t', '60', 'stop'], true);
 }
 

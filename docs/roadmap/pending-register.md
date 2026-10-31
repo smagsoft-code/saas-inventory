@@ -641,7 +641,7 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
     - The old identity and its password hash still exist in the database and in every backup. **Restoring an earlier backup brings the old tenant user back as active**: repeat the disabling after any restore.
     - If either historical password was **reused for anything else**, change it there. Whether that happened is unknown.
     - Preventive controls (scanner, CI job, opt-in pre-commit hook, tests, per-process environments — `docs/security/secret-scanning.md`) are implemented locally; the CI job has not run on GitHub, the
-      hook is opt-in per clone, and `_dev-start-postgres-only.mjs`, `verify-real-postgres.ts` and the embedded tests still start PostgreSQL with the shell environment.
+      hook is opt-in per clone, and `_dev-start-postgres-only.mjs`, `verify-real-postgres.ts` and the embedded tests started PostgreSQL with the shell environment *(as written then; B4.11.5.18 isolates them in the working tree, uncommitted — still inheriting it: the pnpm steps of `verify-real-postgres.ts`, the API integration tests, and the `taskkill` of the `dev-server.ts` shutdown; Linux/Node 20 unvalidated)*.
     - The twelve local commits that carry these corrections are **not published**.
 
 ### Unit-test baseline (verified 2026-10-26)

@@ -7,13 +7,13 @@
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test env-guard.test.ts qa-credentials.test.ts child-env.test.ts dev-init.test.ts qa-seed.test.ts qa-http-client.test.ts",
-    "test:embedded": "node --import tsx --test dev-init.embedded.test.ts qa-readonly-role.embedded.test.ts",
+    "test": "node --import tsx --test env-guard.test.ts qa-credentials.test.ts child-env.test.ts launcher-isolation.test.ts dev-init.test.ts qa-seed.test.ts qa-http-client.test.ts",
+    "test:embedded": "node --import tsx --test dev-init.embedded.test.ts qa-readonly-role.embedded.test.ts launcher-env.embedded.test.ts",
     "test:qa-readonly": "node --import tsx --test --test-reporter=spec qa-readonly-role.embedded.test.ts",
     "verify": "tsx verify-real-postgres.ts",
     "test:db:reset": "tsx reset-testing.ts",
     "dev": "tsx dev-server.ts",
-    "dev:db": "node _dev-start-postgres-only.mjs",
+    "dev:db": "node --import tsx _dev-start-postgres-only.mjs",
     "seed:qa": "tsx seed-qa-data.ts"
   },
   "dependencies": {

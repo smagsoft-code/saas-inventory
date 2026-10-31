@@ -177,19 +177,57 @@ export interface EnvHolder {
   env: NodeJS.ProcessEnv;
 }
 
+interface ActiveSwap {
+  readonly profile: EnvProfile;
+  readonly original: NodeJS.ProcessEnv;
+  depth: number;
+}
+/** One entry per holder whose environment is currently replaced. Entries are removed when the last user leaves. */
+const activeSwaps = new WeakMap<EnvHolder, ActiveSwap>();
+
 /**
- * Runs `work` while `holder.env` (by default `process.env`) is the environment built for `child`, then puts the ORIGINAL object back — also when `work` throws.
+ * Runs `work` while `holder.env` (by default `process.env`) is the environment built for `child`, then puts the ORIGINAL object back — also when `work` throws or rejects.
  * Needed because `embedded-postgres` starts `initdb` and `postgres` with `{ ...process.env }` and has no option for an environment. Anything launched, or any `process.env`
  * read, while `work` runs sees only the allowed variables. Do not run unrelated work inside it.
+ *
+ * NESTED AND OVERLAPPING USE (B4.11.5.18-R1): the first caller saves the original and installs the allow-list; every further caller for the SAME profile (inside it, or running
+ * at the same time) only counts itself in, and the ORIGINAL is put back by whichever leaves last, in any order. A caller for a DIFFERENT profile while one is active is refused
+ * (the environment it would build from is already reduced). This protects only callers of this function: code that reads `process.env` while the swap is active still sees the
+ * reduced environment, and code that replaces `holder.env` by other means is not covered.
  */
 export async function withChildProcessEnv<T>(child: EnvProfile, available: Readonly<Record<string, string | undefined>>, work: () => Promise<T>, holder: EnvHolder = process): Promise<T> {
-  const original = holder.env;
-  holder.env = buildChildEnv(child, available);
+  let swap = activeSwaps.get(holder);
+  if (swap !== undefined && swap.profile !== child) throw new Error(`child-env: the "${swap.profile}" environment is active; "${child}" cannot be installed over it.`);
+  if (swap === undefined) {
+    const env = buildChildEnv(child, available); // may throw (missing required variable) before anything changes
+    swap = { profile: child, original: holder.env, depth: 0 };
+    holder.env = env;
+    activeSwaps.set(holder, swap);
+  }
+  const mine = swap;
+  mine.depth += 1;
   try {
     return await work();
   } finally {
-    holder.env = original;
+    mine.depth -= 1;
+    if (mine.depth === 0) {
+      holder.env = mine.original;
+      activeSwaps.delete(holder);
+    }
   }
+}
+
+/**
+ * `withChildProcessEnv('postgres', …)` for a caller that has no `.env` merge of its own: the allow-list is applied to the environment of this very process. Every launcher of
+ * `embedded-postgres` (`initialise` / `start` / `stop`) goes through it (B4.11.5.18), so no server, `initdb` or `taskkill` inherits the shell.
+ */
+export function withPostgresProcessEnv<T>(work: () => Promise<T>, holder: EnvHolder = process): Promise<T> {
+  return withChildProcessEnv('postgres', holder.env, work, holder);
+}
+
+/** The environment for a PostgreSQL binary that THIS process spawns itself (`initdb`, `pg_ctl`, `postgres --version`): the same operating-system essentials, nothing else. */
+export function postgresBinaryEnv(available: Readonly<Record<string, string | undefined>> = process.env): NodeJS.ProcessEnv {
+  return buildChildEnv('postgres', available);
 }
 
 /** Removes every parent-only variable from `holder.env` (any letter case) and returns the NAMES that were removed. Call it once the parent has read what it needs. */

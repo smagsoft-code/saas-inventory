@@ -29,6 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import postgres from 'postgres';
+import { postgresBinaryEnv, scrubParentOnlyVariables, withPostgresProcessEnv } from './child-env';
 import { assertServerDataDirectory, assertTestingTarget, DEFAULT_TESTING_PORT, PROTECTED_PORTS, removeDisposableDir, resolveDevDataDir } from './env-guard';
 
 // The disposable instance's port. Default 55450 (DEFAULT_TESTING_PORT); 55432 belongs to the persistent development database and is
@@ -106,10 +107,13 @@ async function startEmbedded(): Promise<DisposableServer> {
     password: SUPERUSER_PASSWORD,
     persistent: false,
   });
-  await embedded.initialise();
-  await embedded.start();
+  // B4.11.5.18: initdb and postgres start with the operating-system essentials only (embedded-postgres offers no environment option).
+  await withPostgresProcessEnv(async () => {
+    await embedded.initialise();
+    await embedded.start();
+  });
   await embedded.createDatabase(DB_NAME);
-  return { stop: () => embedded.stop() };
+  return { stop: () => withPostgresProcessEnv(() => embedded.stop()) };
 }
 
 /** initdb/pg_ctl from a named PostgreSQL install, in a new temp directory; stops and deletes only that. */
@@ -118,8 +122,8 @@ async function startExternal(bin: string): Promise<DisposableServer> {
     throw new Error('PG_VERIFY_PG_BIN needs PG_VERIFY_PORT set to a free port that is not 5432, 55432, 55433 or 55440.');
   }
   const exe = (name: string) => path.join(bin, `${name}${process.platform === 'win32' ? '.exe' : ''}`);
-  const clean: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) if (!key.startsWith('PG') && value !== undefined) clean[key] = value;
+  // B4.11.5.18: an allow-list (operating-system essentials), not "everything except PG*".
+  const clean = postgresBinaryEnv();
   const call = (name: string, args: string[]) => {
     // pg_ctl start leaves the server holding inherited pipes: ignore stdio there (the server logs to -l).
     const r = spawnSync(exe(name), args, { env: clean, encoding: 'utf8', windowsHide: true, ...(name === 'pg_ctl' ? { stdio: 'ignore' as const } : {}) });
@@ -233,6 +237,8 @@ function run(label: string, args: string[], env: Record<string, string>, timeout
 async function main(): Promise<void> {
   // The testing target must be provably disposable before anything is created or deleted (D-8E.24).
   assertTestingTarget({ port: PORT, dataDir: DATA_DIR, dbName: DB_NAME }, DEV_DATA_DIR);
+  // This verifier never uses the QA administrator password; the pnpm steps it spawns below must not inherit it from the shell either.
+  scrubParentOnlyVariables();
   if (!ATTACHED) removeDisposableDir(DATA_DIR, DEV_DATA_DIR);
 
   section(ATTACHED ? '1. Attaching to a REAL PostgreSQL server started for this run (fresh, loopback only)' : '1. Starting a REAL PostgreSQL instance (embedded-postgres, no Docker/mocks)');

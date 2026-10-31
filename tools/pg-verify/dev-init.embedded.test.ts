@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import EmbeddedPostgres from 'embedded-postgres';
 import postgres from 'postgres';
+import { withPostgresProcessEnv } from './child-env';
 import { prepareDevCluster, DevInitError, type DevClusterOptions } from './dev-init';
 import { devInitializedMarker, devInitializingMarker, EnvironmentGuardError } from './env-guard';
 
@@ -19,7 +20,7 @@ import { devInitializedMarker, devInitializingMarker, EnvironmentGuardError } fr
 const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'pgv-dev-init-')));
 after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
 const password = randomBytes(12).toString('hex');
-const PROTECTED = new Set([5432, 55432, 55433, 55440, 55450]);
+const PROTECTED = new Set([5432, 55432, 55433, 55440, 55450, 55470]);
 
 async function freePort(): Promise<number> {
   for (let i = 0; i < 40; i += 1) {
@@ -60,7 +61,7 @@ describe('prepareDevCluster against a real embedded server', { concurrency: fals
     assert.equal(existsSync(devInitializingMarker(o.dataDir)), false);
     await query(o, o.dbName, (sql) => sql`create table t(x int)`);
     await query(o, o.dbName, (sql) => sql`insert into t values (7)`);
-    await first.pg.stop();
+    await withPostgresProcessEnv(() => first.pg.stop());
     assert.equal(existsSync(path.join(o.dataDir, 'PG_VERSION')), true, 'stop() must not delete the data directory');
 
     const o2 = { ...o, port: await freePort() };
@@ -69,7 +70,7 @@ describe('prepareDevCluster against a real embedded server', { concurrency: fals
     assert.equal(second.action, 'reuse');
     const rows = await query(o2, o2.dbName, (sql) => sql`select x from t`);
     assert.equal(rows[0]?.x, 7, 'the row written before the stop must survive the restart');
-    await second.pg.stop();
+    await withPostgresProcessEnv(() => second.pg.stop());
   });
 
   it('a failure between initdb and the database leaves a PARTIAL directory that is refused, untouched, and then completed only with --finish-init', async () => {
@@ -78,7 +79,7 @@ describe('prepareDevCluster against a real embedded server', { concurrency: fals
     mkdirSync(path.dirname(o.dataDir), { recursive: true });
     writeFileSync(devInitializingMarker(o.dataDir), '{}');
     const pg = new EmbeddedPostgres({ databaseDir: o.dataDir, port: o.port, user: o.user, password, persistent: true });
-    await pg.initialise();
+    await withPostgresProcessEnv(() => pg.initialise());
     const before = existsSync(path.join(o.dataDir, 'PG_VERSION'));
     assert.equal(before, true);
 
@@ -94,17 +95,17 @@ describe('prepareDevCluster against a real embedded server', { concurrency: fals
     assert.equal(existsSync(devInitializedMarker(o.dataDir)), true);
     const dbs = await query(o, 'postgres', (sql) => sql`select datname from pg_database where datname = ${o.dbName}`);
     assert.equal(dbs.length, 1);
-    await done.pg.stop();
+    await withPostgresProcessEnv(() => done.pg.stop());
   });
 
   it('an unmarked cluster (older tool, or by hand) is refused untouched and adopted only with --adopt, after verifying its database', async () => {
     const o = await options('unmarked');
     const manual = new EmbeddedPostgres({ databaseDir: o.dataDir, port: o.port, user: o.user, password, persistent: true });
-    await manual.initialise();
-    await manual.start();
+    await withPostgresProcessEnv(() => manual.initialise());
+    await withPostgresProcessEnv(() => manual.start());
     await manual.createDatabase(o.dbName);
     await query(o, o.dbName, (sql) => sql`create table keep(x int)`);
-    await manual.stop();
+    await withPostgresProcessEnv(() => manual.stop());
 
     await assert.rejects(prepareDevCluster(o), (e: unknown) => e instanceof DevInitError && /--adopt/.test(e.message));
     assert.equal(existsSync(devInitializedMarker(o.dataDir)), false);
@@ -114,15 +115,15 @@ describe('prepareDevCluster against a real embedded server', { concurrency: fals
     assert.equal(existsSync(devInitializedMarker(o.dataDir)), true);
     const kept = await query(o, o.dbName, (sql) => sql`select count(*)::int as n from information_schema.tables where table_name = 'keep'`);
     assert.equal(kept[0]?.n, 1, 'adopting must not change the data');
-    await adopted.pg.stop();
+    await withPostgresProcessEnv(() => adopted.pg.stop());
   });
 
   it('--adopt refuses an unmarked cluster whose database does not exist, and leaves it untouched', async () => {
     const o = await options('nodb');
     const manual = new EmbeddedPostgres({ databaseDir: o.dataDir, port: o.port, user: o.user, password, persistent: true });
-    await manual.initialise();
-    await manual.start();
-    await manual.stop();
+    await withPostgresProcessEnv(() => manual.initialise());
+    await withPostgresProcessEnv(() => manual.start());
+    await withPostgresProcessEnv(() => manual.stop());
     await assert.rejects(prepareDevCluster({ ...o, flags: { finishInit: false, adopt: true } }), (e: unknown) => e instanceof DevInitError && /does not exist/.test(e.message));
     assert.equal(existsSync(devInitializedMarker(o.dataDir)), false, 'no completion marker may be written for an unverified cluster');
     assert.equal(existsSync(path.join(o.dataDir, 'PG_VERSION')), true);

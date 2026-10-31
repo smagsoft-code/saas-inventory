@@ -10,6 +10,7 @@ import {
   devInitializedMarker,
   devInitializingMarker,
 } from './env-guard';
+import { withPostgresProcessEnv } from './child-env';
 
 /**
  * Recoverable initialisation of the DEVELOPMENT data directory (D-8E.25).
@@ -148,12 +149,14 @@ export async function prepareDevCluster(o: DevClusterOptions): Promise<DevCluste
       // Our own bookkeeping files, not the data directory: a stale completion marker of a deleted directory is replaced.
       rmSync(devInitializedMarker(o.dataDir), { force: true });
       writeFileSync(devInitializingMarker(o.dataDir), JSON.stringify({ startedAt: new Date().toISOString() }));
-      await pg.initialise();
-      await pg.start();
+      await withPostgresProcessEnv(async () => {
+        await pg.initialise();
+        await pg.start();
+      });
       started = true;
       await pg.createDatabase(o.dbName);
     } else {
-      await pg.start();
+      await withPostgresProcessEnv(() => pg.start());
       started = true;
       if (action === 'finish-init' && !(await databaseExists(o))) await pg.createDatabase(o.dbName);
     }
@@ -164,7 +167,7 @@ export async function prepareDevCluster(o: DevClusterOptions): Promise<DevCluste
     }
     return { pg, created: action === 'initialize', action };
   } catch (error) {
-    if (started) await pg.stop().catch(() => undefined);
+    if (started) await withPostgresProcessEnv(() => pg.stop()).catch(() => undefined);
     throw error;
   }
 }

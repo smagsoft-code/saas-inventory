@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
+// B4.11.5.18: the server is started with the operating-system essentials only (run through `node --import tsx`, see the dev:db script, so the .ts module loads).
+import { scrubParentOnlyVariables, withPostgresProcessEnv } from './child-env.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -23,6 +25,8 @@ const pg = new EmbeddedPostgres({
   password: decodeURIComponent(u.password),
   persistent: true,
 });
-await pg.start();
+// Nothing this script needs comes from process.env (the .env is parsed into the local object above), so the parent-only variables can go before anything is started.
+scrubParentOnlyVariables();
+await withPostgresProcessEnv(() => pg.start());
 console.log('postgres up on', u.port);
 setInterval(() => {}, 1 << 30);

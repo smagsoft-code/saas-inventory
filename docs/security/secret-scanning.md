@@ -160,9 +160,26 @@ admin, scrubs, then wraps the single `prepareDevCluster` call (static order chec
   own error and the name is added to `OS_BASELINE`, with a reason. The Windows list is the least certain part.
 - While the swap is active the whole Node process sees the minimal `process.env`. `dev-server.ts` does nothing else concurrently at that point, and the library's own client uses explicit connection options; any other
   code added inside that call must not rely on `process.env`.
-- **Other launchers of `embedded-postgres` are not changed:** `tools/pg-verify/_dev-start-postgres-only.mjs` (parses `.env` into a local object, never into `process.env`), `verify-real-postgres.ts` and the embedded tests
-  start the library with plain inheritance, so a variable defined in the **shell** reaches their PostgreSQL. `QA_ADMIN_PASSWORD` is not used by any of them; the exposure is limited to whatever the shell already holds.
-  Using `withChildProcessEnv` there would be a small separate change to files outside this fix.
+- **Other launchers of `embedded-postgres` (B4.11.5.18, local working tree, not committed):** `dev-init.ts` (so every caller of `prepareDevCluster`), `_dev-start-postgres-only.mjs` (`dev:db` now runs through `node --import tsx`),
+  `verify-real-postgres.ts` (embedded and `PG_VERIFY_PG_BIN` modes) and the embedded tests now start/stop the server through `withPostgresProcessEnv` / `postgresBinaryEnv` (the `postgres` profile: operating-system
+  essentials only, an allow-list). `verify-real-postgres.ts` and `_dev-start-postgres-only.mjs` also drop `QA_ADMIN_PASSWORD` from their own process. Tested by `launcher-isolation.test.ts` (static, in `pnpm test`) and
+  `launcher-env.embedded.test.ts` (a real temporary server asked for its own environment; opt-in `pnpm test:embedded`). **Still inheriting the shell:** the `pnpm` steps `verify-real-postgres.ts` spawns (`run()`:
+  `{ ...process.env, ...env }`; they need a tested per-step allow-list of their own) and the integration tests. Verified locally on Windows only; Linux awaits the remote CI.
+  **Review B4.11.5.18-R1:** (1) `withChildProcessEnv` was found to corrupt `process.env` when two calls overlapped (the second saved the already-reduced environment as "original"); it now counts entries per holder and the last one out
+  restores the original, same profile only (a different profile while one is active is refused). No current launcher overlaps calls; the swap still covers only callers of the helper, and any code reading `process.env` during a
+  start (seconds: the library resolves `start()` when the server is ready) sees the reduced environment. (2) `postmaster.pid` stays on disk after `stop()` on Windows because the library stops the server with `taskkill /f /t`
+  (a forced kill); reproduced identically with and without the isolation, a second start on the same directory performs crash recovery and works, the port is released; on POSIX the library sends SIGINT. Library behaviour, no
+  cleanup added. (3) `LD_LIBRARY_PATH` and similar are deliberately not in the baseline: only the Windows binary package is installed here, so what the Linux package needs could not be checked; add a name only with evidence.
+  (4) `dev-server.ts` shutdown (`pg.stop()`) is outside the wrapper, so the `taskkill` it launches inherits the shell minus `QA_ADMIN_PASSWORD`; not changed (file outside this fix).
+  **Review B4.11.5.18-R2:** the counter was exercised with barrier-synchronised interleavings (overlap in both exit orders, a failure while another call is inside, a different profile, nested and nested-failing calls, a call after
+  everything ended) and the new tests fail against the previous implementation. What the helper guarantees: exact restoration for callers of the helper. What depends on the callers: (a) `scrubParentOnlyVariables` called *while* a swap is
+  active only edits the reduced copy, so the original (restored afterwards) still holds the variable — every caller scrubs BEFORE launching (`dev-server.ts`, `verify-real-postgres.ts`, `_dev-start-postgres-only.mjs`; pinned by tests);
+  (b) a variable assigned to `process.env` during the window is written into the reduced copy and is lost on restore; (c) code that captured a reference to the original `process.env` object earlier keeps seeing the full environment.
+  The only readers of `process.env` inside the window are the two spawns of `embedded-postgres`; `dev-init.ts`/`env-guard.ts` read none, and `dev-server.ts` reads it before the window. The window lasts as long as the awaited
+  `initialise`/`start` (seconds; `start()` resolves when the server is ready) and cannot be shortened without hooking the library's spawn. No concurrent code that reads `process.env` exists in the current callers
+  (sequential awaits; the embedded tests run with `concurrency: false`). **Shutdown of `dev-server.ts`:** `pg` is assigned after the scrub, so `QA_ADMIN_PASSWORD` is already gone when `pg.stop()` runs; its `taskkill` receives the
+  shell environment minus that variable. Accepted residual risk (a Windows system utility; wrapping it is a one-line change in a file outside this fix, left to the owner's decision). Runtime evidence is limited to `prepareDevCluster`
+  (alone and nested in an outer wrapper, with a control showing the secrets DO reach an unwrapped server); `verify-real-postgres.ts`, `_dev-start-postgres-only.mjs` and the `PG_VERIFY_PG_BIN` mode are checked statically only.
 - A secret already present in the shell of the person who runs `dev-server.ts` remains in that shell and in the parent process's memory; nothing here changes that.
 
 **Add a variable.** Put the name on the list of *the process that reads it* in `CHILD_ENV_SPECS` (`required` only if its absence must stop that step), with a comment naming the file that reads it; add or extend a test in

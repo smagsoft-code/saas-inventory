@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { allowedNames, buildChildEnv, CHILD_ENV_SPECS, CHILD_PROCESS_NAMES, ChildEnvError, OS_BASELINE, PARENT_ONLY_VARIABLES, scrubParentOnlyVariables, SYSTEM_BASELINE, withChildProcessEnv, type ChildProcessName } from './child-env';
+import { allowedNames, buildChildEnv, CHILD_ENV_SPECS, CHILD_PROCESS_NAMES, ChildEnvError, OS_BASELINE, PARENT_ONLY_VARIABLES, scrubParentOnlyVariables, SYSTEM_BASELINE, withChildProcessEnv, withPostgresProcessEnv, type ChildProcessName } from './child-env';
 import { loadQaAdmin, QaCredentialsError } from './qa-credentials';
 
 /** Fictitious, random, in memory only. */
@@ -266,6 +266,38 @@ describe('the PostgreSQL processes that embedded-postgres starts (initdb, postgr
     assert.equal(holder.env['QA_ADMIN_PASSWORD'], secret, 'the original object is untouched');
   });
 
+  it('B4.11.5.18-R1: overlapping calls restore the ORIGINAL environment whichever finishes first, also when one of them fails', async () => {
+    const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+    for (const [firstMs, secondMs, secondFails] of [[40, 90, false], [90, 40, false], [90, 40, true], [40, 90, true]] as const) {
+      const holder = { env: { PATH: '/bin', JWT_SECRET: fake() } as NodeJS.ProcessEnv };
+      const original = holder.env;
+      const seen: string[][] = [];
+      const first = withChildProcessEnv('postgres', holder.env, async () => { await wait(firstMs); seen.push(Object.keys(holder.env)); }, holder);
+      await wait(10);
+      const second = withChildProcessEnv('postgres', holder.env, async () => { await wait(secondMs); seen.push(Object.keys(holder.env)); if (secondFails) throw new Error('second failed'); }, holder);
+      const results = await Promise.allSettled([first, second]);
+      assert.deepEqual(results.map((r) => r.status), ['fulfilled', secondFails ? 'rejected' : 'fulfilled']);
+      assert.ok(seen.every((names) => names.length === 1 && names[0] === 'PATH'), 'both saw only the allow-list while they ran');
+      assert.equal(holder.env, original, 'the original object is back');
+      assert.ok('JWT_SECRET' in holder.env);
+    }
+  });
+
+  it('B4.11.5.18-R1: a synchronous throw in the work restores the environment, and a different profile cannot be installed over an active one', async () => {
+    const holder = { env: { PATH: '/bin', JWT_SECRET: fake() } as NodeJS.ProcessEnv };
+    const original = holder.env;
+    await assert.rejects(withChildProcessEnv('postgres', holder.env, (() => { throw new Error('sync'); }) as () => Promise<void>, holder), /sync/);
+    assert.equal(holder.env, original);
+    await withChildProcessEnv('postgres', holder.env, async () => {
+      await assert.rejects(withChildProcessEnv('web', { PATH: '/bin', API_URL: 'http://x' }, async () => undefined, holder), (e: unknown) => e instanceof Error && /cannot be installed over it/.test(e.message) && !e.message.includes('API_URL'));
+      assert.deepEqual(Object.keys(holder.env), ['PATH'], 'the refusal changed nothing');
+    }, holder);
+    assert.equal(holder.env, original);
+    // a missing required variable fails before anything is swapped
+    await assert.rejects(withChildProcessEnv('migrate', { PATH: '/bin' }, async () => undefined, holder), ChildEnvError);
+    assert.equal(holder.env, original);
+  });
+
   it('scrubParentOnlyVariables removes the variable (any letter case) from the holder and reports names only', () => {
     const secret = fake();
     const holder = { env: { PATH: '/bin', QA_ADMIN_PASSWORD: secret, qa_admin_password: secret, OTHER: 'x' } as NodeJS.ProcessEnv };
@@ -289,6 +321,187 @@ describe('the PostgreSQL processes that embedded-postgres starts (initdb, postgr
     const cluster = source.indexOf("withChildProcessEnv('postgres', available, () => prepareDevCluster(");
     assert.ok(read > 0 && scrub > read && cluster > scrub, 'order: read the QA admin, scrub, then prepare the cluster');
     assert.equal((source.match(/prepareDevCluster\(/g) ?? []).length, 1, 'the only call is the wrapped one');
+  });
+});
+
+describe('withChildProcessEnv under controlled interleavings (B4.11.5.18-R2) — barriers, not timers', () => {
+  interface Gate {
+    open: () => void;
+    wait: Promise<void>;
+  }
+  const gate = (): Gate => {
+    let open!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { open, wait };
+  };
+  /** A holder that records every assignment of `env`, so "restored exactly once, to the original object" is observable. */
+  const recording = (initial: NodeJS.ProcessEnv): { env: NodeJS.ProcessEnv; writes: NodeJS.ProcessEnv[] } => {
+    let current = initial;
+    const writes: NodeJS.ProcessEnv[] = [];
+    return {
+      get env() {
+        return current;
+      },
+      set env(next: NodeJS.ProcessEnv) {
+        writes.push(next);
+        current = next;
+      },
+      writes,
+    };
+  };
+  const fullEnv = (): NodeJS.ProcessEnv => ({ PATH: '/bin', HOME: '/h', JWT_SECRET: fake(), DATABASE_URL: `postgresql://u:${fake()}@127.0.0.1:5432/x` });
+  const names = (h: { env: NodeJS.ProcessEnv }): string[] => Object.keys(h.env).sort();
+  const REDUCED = ['HOME', 'PATH'];
+
+  /** Starts a same-profile call that reports when it is inside and then waits for its gate (optionally failing afterwards). */
+  const call = (h: { env: NodeJS.ProcessEnv }, release: Gate, entered: Gate, outcome?: Error): Promise<string[]> =>
+    withPostgresProcessEnv(async () => {
+      const atEntry = names(h);
+      entered.open();
+      await release.wait;
+      if (outcome !== undefined) throw outcome;
+      return atEntry;
+    }, h);
+
+  for (const firstOut of ['the first call leaves first', 'the second call leaves first'] as const) {
+    it(`1/2. two overlapping calls of the same profile: ${firstOut}; the allow-list stays until the LAST leaves, the original is written back once, as the same object`, async () => {
+      const h = recording(fullEnv());
+      const original = h.env;
+      const [in1, in2, out1, out2] = [gate(), gate(), gate(), gate()];
+      const p1 = call(h, out1, in1);
+      await in1.wait;
+      const p2 = call(h, out2, in2);
+      await in2.wait;
+      assert.deepEqual(names(h), REDUCED, 'reduced while both are inside');
+      assert.equal(h.writes.length, 1, 'one installation, not two');
+      const [firstGate, firstP, lastGate, lastP] = firstOut === 'the first call leaves first' ? [out1, p1, out2, p2] : [out2, p2, out1, p1];
+      firstGate.open();
+      await firstP;
+      assert.deepEqual(names(h), REDUCED, 'still reduced: the other call is inside');
+      assert.equal(h.writes.length, 1, 'nothing restored yet');
+      lastGate.open();
+      await lastP;
+      assert.equal(h.env, original);
+      assert.equal(h.writes.length, 2, 'exactly one installation and one restoration');
+      assert.equal(h.writes[1], original);
+      assert.deepEqual(await Promise.all([p1, p2]), [REDUCED, REDUCED], 'both saw only the allow-list when they entered');
+    });
+  }
+
+  it('3. a call that fails while another is still inside does not restore early, and the failure stays its own', async () => {
+    const h = recording(fullEnv());
+    const original = h.env;
+    const [in1, in2, out1, out2] = [gate(), gate(), gate(), gate()];
+    const failing = call(h, out1, in1, new Error('first failed'));
+    await in1.wait;
+    const survivor = call(h, out2, in2);
+    await in2.wait;
+    out1.open();
+    await assert.rejects(failing, (e: unknown) => e instanceof Error && e.message === 'first failed');
+    assert.deepEqual(names(h), REDUCED, 'the survivor still runs with the allow-list');
+    assert.equal(h.writes.length, 1);
+    out2.open();
+    assert.deepEqual(await survivor, REDUCED);
+    assert.equal(h.env, original);
+    assert.equal(h.writes.length, 2);
+  });
+
+  it('4. a different profile while one is active is refused without touching the environment or the state, and works once the first is gone', async () => {
+    const h = recording(fullEnv());
+    const original = h.env;
+    const [inside, out] = [gate(), gate()];
+    const active = call(h, out, inside);
+    await inside.wait;
+    const secret = fake();
+    await assert.rejects(
+      withChildProcessEnv('web', { PATH: '/bin', API_URL: secret }, async () => 'must not run', h),
+      (e: unknown) => e instanceof Error && /"postgres" environment is active; "web" cannot be installed/.test(e.message) && !e.message.includes(secret),
+    );
+    assert.deepEqual(names(h), REDUCED, 'unchanged');
+    assert.equal(h.writes.length, 1, 'the refusal wrote nothing');
+    out.open();
+    await active;
+    assert.equal(h.env, original);
+    assert.equal(h.writes.length, 2);
+    // clean state: the other profile can now be installed, sees its own allow-list, and is restored in turn
+    const seen = await withChildProcessEnv('web', { PATH: '/bin', API_URL: 'http://x', JWT_SECRET: secret }, async () => names(h), h);
+    assert.deepEqual(seen, ['API_URL', 'PATH']);
+    assert.equal(h.env, original);
+    assert.equal(h.writes.length, 4);
+  });
+
+  it('5. a nested call of the same profile ends without restoring; only the outer one restores', async () => {
+    const h = recording(fullEnv());
+    const original = h.env;
+    const trace: string[][] = [];
+    await withPostgresProcessEnv(async () => {
+      trace.push(names(h));
+      await withPostgresProcessEnv(async () => {
+        trace.push(names(h));
+      }, h);
+      trace.push(names(h));
+      assert.equal(h.writes.length, 1, 'the inner call neither installed nor restored anything');
+    }, h);
+    assert.deepEqual(trace, [REDUCED, REDUCED, REDUCED]);
+    assert.equal(h.env, original);
+    assert.equal(h.writes.length, 2);
+  });
+
+  it('6. a nested call that fails: caught by the outer one, or propagated through it, the original comes back exactly once', async () => {
+    for (const outerCatches of [true, false]) {
+      const h = recording(fullEnv());
+      const original = h.env;
+      const run = withPostgresProcessEnv(async () => {
+        const inner = withPostgresProcessEnv(async () => {
+          throw new Error('inner failed');
+        }, h);
+        if (outerCatches) {
+          await assert.rejects(inner, /inner failed/);
+          assert.deepEqual(names(h), REDUCED, 'the outer call keeps the allow-list after the inner failure');
+          assert.equal(h.writes.length, 1);
+        } else {
+          await inner;
+        }
+      }, h);
+      if (outerCatches) await run;
+      else await assert.rejects(run, /inner failed/);
+      assert.equal(h.env, original);
+      assert.equal(h.writes.length, 2);
+    }
+  });
+
+  it('7. after every call has finished the state is clean: a new call saves whatever the environment is THEN and restores that', async () => {
+    const h = recording(fullEnv());
+    await withPostgresProcessEnv(async () => undefined, h);
+    const changedByTheParent: NodeJS.ProcessEnv = { ...h.env, ADDED_LATER: 'y' };
+    h.env = changedByTheParent; // the parent legitimately changed its own environment between two launches
+    const before = h.writes.length;
+    const seen = await withPostgresProcessEnv(async () => names(h), h);
+    assert.deepEqual(seen, REDUCED);
+    assert.equal(h.env, changedByTheParent, 'restored to the object that was current at entry, not to a stale one');
+    assert.equal(h.writes.length, before + 2);
+  });
+
+  it('an inner and an outer call that both fail leave no residue, and the helper is usable again', async () => {
+    const h = recording(fullEnv());
+    const original = h.env;
+    await assert.rejects(
+      withPostgresProcessEnv(async () => {
+        await assert.rejects(
+          withPostgresProcessEnv(async () => {
+            throw new Error('inner');
+          }, h),
+          /inner/,
+        );
+        throw new Error('outer');
+      }, h),
+      /outer/,
+    );
+    assert.equal(h.env, original);
+    assert.equal(h.writes.length, 2);
+    assert.deepEqual(await withPostgresProcessEnv(async () => names(h), h), REDUCED);
   });
 });
 
