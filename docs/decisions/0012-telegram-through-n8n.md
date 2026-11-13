@@ -45,3 +45,19 @@ that identify an n8n routing target, not a Telegram destination the backend hand
 - The backend cannot itself verify a notification was actually delivered to Telegram (it only
   knows the webhook to n8n succeeded) — deeper delivery confirmation, if ever needed, would be a
   future n8n-side callback into the platform, not built now.
+
+## Addendum (2026-11-11) — El flujo de invitaciones por correo no es Telegram (ADR-0043, D4; automatización aplazada)
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md). La decisión de este ADR
+**no cambia**: Telegram es el canal comercial y pasa exclusivamente por n8n; el backend nunca
+integra Telegram ni guarda su token.
+
+- Hoy la invitación inicial se entrega **manualmente** por el SuperAdmin (D4 de ADR-0043); n8n **no** la
+  entrega. El envío automático por correo es trabajo futuro (`FUTURE_WORK`). Ese flujo, si se retoma, es un
+  **flujo distinto** del canal
+  comercial Telegram y **no forma parte de él**. No se convierte Telegram en parte de ese flujo.
+- Consistente con este ADR, si se retomara, se entiende que la credencial del proveedor de correo pertenece a n8n y
+  no al backend. El workflow de correo **no está construido** ni localizado en el repositorio.
+- La frase de las Consecuencias que describe un callback de n8n hacia la plataforma como «no
+  construido ahora» sigue siendo cierta (no existe). Su uso para la invitación inicial quedó como trabajo futuro y no es un
+  requisito vigente (ADR-0011, addendum; ADR-0043 D4).

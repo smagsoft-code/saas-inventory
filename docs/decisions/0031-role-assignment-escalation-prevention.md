@@ -69,3 +69,19 @@ sufficient to change the caller's own role.** Concretely:
 - If a genuine multi-admin, ranked-privilege model becomes necessary later (e.g. distinguishing
   "can manage Vendedores" from "can manage Administradores"), it is layered on top of this as an
   explicit new decision, not retrofitted silently into `core.roles.assign`'s current flat meaning.
+
+## Addendum (2026-11-11) — Compatibilidad con ADR-0043
+
+Fuente normativa de D1–D5: [ADR-0043](0043-global-identity-and-tenant-memberships.md). Este ADR **no
+se altera**.
+
+- La compuerta plana sin jerarquía (§3) se mantiene. El permiso nuevo `core.users.reset_global_password`
+  (ADR-0043 D2, `IMPLEMENTATION_PENDING`) es plano, exclusivo del Administrador, y **no** usa
+  comparaciones de superconjunto de permisos.
+- El bloqueo estructural de actuar sobre uno mismo (§2: rol y estado propios) se extiende, con el mismo
+  criterio, a la credencial: **no se puede restablecer la propia contraseña mediante el flujo D2**,
+  independientemente de los permisos que se tengan.
+- La vinculación de una identidad existente a una empresa (ADR-0043 D1) sigue sujeta a este ADR para
+  la asignación de rol (`core.roles.assign`).
+- El riesgo de toma de control que surge de combinar D1 y D2 está aceptado como `ACCEPTED_RISK` (C-1)
+  y no se mitiga con la jerarquía que este ADR rechazó.

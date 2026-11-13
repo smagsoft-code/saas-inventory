@@ -238,3 +238,22 @@ should surface a friendly notification status (`sent` / `pending` / `not sent`) 
 event's `event_outbox` state, and let an authorized administrator **retry a failed notification**
 without recreating the sale, its inventory movements, or the domain event — i.e. a re-enqueue /
 re-deliver action over the existing `event_outbox` row, never a new business transaction.
+
+## Deferred: invitation e-mail channel (ADR-0043 D4) — **`FUTURE_WORK`, not implemented**
+
+Canal **aplazado** por decisión expresa del propietario (2026-11-11): hoy la invitación inicial se entrega
+**manualmente** por el SuperAdmin (D4) y n8n no interviene. Lo que sigue es un antecedente de diseño, **no
+construido** ni requerido; no se crea ningún workflow ni contrato. No altera el webhook, el contrato ni las rutas de Telegram
+descritas arriba. Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md).
+
+- Sigue habiendo **un único webhook genérico**; el evento de invitación se enrutaría **dentro de n8n**
+  por `eventType`, en una rama distinta de las de Telegram. El workflow de correo **no está en este
+  repositorio** (revisado el 2026-11-11) y debe existir la ruta antes de activar el productor.
+- El evento llevaría solo `invitationId` y `tenantId`. n8n pediría el enlace a la API con un endpoint (futuro, no existe)
+  interno autenticado (red privada, **credencial de servicio dedicada**, independiente de
+  `N8N_EVENTS_AUTH_TOKEN`). La API conserva `K_link`.
+- Requisitos operativos sobre n8n (fuera del repositorio, no verificables aquí): no registrar tokens ni
+  enlaces en logs o en el historial de ejecuciones; la política de retención del historial sigue sin
+  decidirse (ver «n8n execution history»).
+- Los reintentos de correo no crean invitaciones duplicadas; el enlace se acepta una sola vez.
+- Telegram no forma parte de este flujo.

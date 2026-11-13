@@ -48,3 +48,34 @@ inside n8n keyed by the envelope's `tenantId`/`eventType` — not per-tenant URL
 - Any new automation (a new event type, a new downstream integration beyond Telegram) is built as
   an n8n workflow change, not a backend code change, as long as it consumes an event already in the
   catalog.
+
+## Addendum (2026-11-11) — Callback n8n → API para la invitación inicial (propuesta anterior, aplazada; ADR-0043, D4)
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md). Texto histórico
+conservado arriba. Lo siguiente describe una **propuesta de diseño anterior que hoy es trabajo futuro**
+(`FUTURE_WORK`, aplazado por decisión expresa del propietario, 2026-11-11). El procedimiento **vigente** (D4 de
+ADR-0043) es la entrega **manual** del enlace por el SuperAdmin; no se requiere callback, n8n ni correo
+automático. La arquitectura general de integración n8n–API de este ADR **no cambia**, y los mecanismos de
+autenticación y seguridad descritos pueden servir a otras integraciones.
+
+- «n8n se llama solo mediante webhook saliente del Event Processor» **sigue vigente**. La propuesta anterior
+  preveía dejar de ser exclusivo: para la
+  invitación inicial del administrador, **n8n solicitaría el enlace a la API** mediante un endpoint
+  interno que autenticaría las solicitudes de n8n. No sería un canal de negocio: el evento del Outbox llevaría solo
+  `invitationId` y `tenantId`.
+- Ese endpoint (**futuro; no existe**) no sería público. n8n y la API se comunicarían por **red privada** y con una
+  **credencial de servicio dedicada**, independiente de `N8N_EVENTS_AUTH_TOKEN` (que sigue siendo
+  solo el Bearer del webhook SaaS → n8n). Hoy Caddy publica `/api/*` y n8n es infraestructura externa
+  (`docs/deployment/docker.md`), de modo que esa topología **no existe todavía** (C-4, que conserva su
+  clasificación y debe leerse como referida a la automatización futura).
+- Cuando se implemente, la topología de un **único webhook genérico** se mantendría. El tipo de evento nuevo se enrutaría
+  **dentro de n8n** por `eventType`, como el resto. El flujo comercial de Telegram no cambia. El
+  workflow de correo no está en el repositorio (C-6); deberá existir la ruta en n8n antes de activar el
+  productor del evento.
+- Cuando se implemente, la API **conservaría** `K_link` (requisito futuro); n8n y el Event Processor nunca lo recibirían, y la API auditaría cada solicitud de recuperación del enlace y
+  aplicaría límites de frecuencia. El detalle técnico (derivación, rotación, reobtención controlada)
+  está `TECHNICAL_REVIEW_PENDING` (C-5).
+- La consecuencia de que cualquier automatización nueva se construye en n8n «mientras consuma un
+  evento ya existente en el catálogo» se aplicaría así si se retomara la automatización: el evento de
+  invitación se **añadiría al catálogo**
+  (no se crearía un contrato paralelo). Ver ADR-0043, T1 y C-6.

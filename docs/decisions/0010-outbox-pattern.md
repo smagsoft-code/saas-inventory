@@ -42,3 +42,22 @@ diagram in [events.md#why-outbox](../architecture/events.md#why-outbox).
 - Delivery is at-least-once, not exactly-once — consumers (n8n workflows) are expected to be
   idempotent with respect to `event_id`, per
   [events.md#idempotency-and-retries](../architecture/events.md#idempotency-and-retries).
+
+## Addendum (2026-11-11) — Evento de invitación originado en plataforma (propuesta anterior, aplazada; ADR-0043, D4)
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md). Texto histórico
+conservado arriba. Lo siguiente describe una **propuesta de diseño anterior que hoy es trabajo futuro**
+(`FUTURE_WORK`, aplazado por decisión expresa del propietario, 2026-11-11). El procedimiento **vigente** (D4 de
+ADR-0043) es la entrega **manual** del enlace por el SuperAdmin: **no** requiere evento ni Outbox. Lo que sigue
+solo se aplicaría si se reactiva la automatización por n8n; no es un requisito actual.
+
+- La Decisión de este ADR exige escribir el evento «en la misma transacción» que la operación de
+  negocio. El evento de invitación inicial nace de una operación de **plataforma** (invitación en
+  `app_platform`) mientras `event_outbox` solo admite `INSERT` de `app_tenant` (`app_platform` solo
+  tiene `SELECT`, migración `0010`). Por tanto, para ese evento **no se asume atomicidad**.
+- Se requeriría una **excepción documentada**: idempotencia (identificador de evento determinista),
+  reparación o reenvío del mismo evento y recuperación de un evento no emitido (ADR-0043, «Otros
+  pendientes técnicos»). El mecanismo exacto está `TECHNICAL_REVIEW_PENDING` y solo importa si se retoma la
+  automatización.
+- Este addendum **no concede ningún grant nuevo** ni modifica el contrato de eventos comerciales.
+- El evento no contiene token, enlace ni correo (D4).

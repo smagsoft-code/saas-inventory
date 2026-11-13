@@ -208,3 +208,58 @@ excluded and left untouched.
 | ADR-0031 (self-escalation prevention) | Compatible — role-assignment rules, keyed by `users.id`, untouched. |
 | ADR-0032 (platform-admin authentication) | Compatible — structurally separate; `identities`/`tenant_memberships` follow the same platform-scoped-table precedent this ADR set. |
 | database.md / multi-tenancy.md / security.md / threat-model.md | Updated where this ADR's scope touches them (database.md); the auth-flow prompt updates the rest when it lands. |
+
+## Addendum (2026-11-11) — D1–D5 consolidadas en ADR-0043
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md). Este addendum **anota**
+el texto histórico anterior; no lo reescribe. Lo nuevo está **aprobado funcionalmente e
+implementación pendiente** (no verificado en runtime).
+
+**Se mantiene:** el modelo (identidad global, membresía, perfil tenant), las tablas de plataforma sin
+RLS ni grants a `app_tenant`, la clave compuesta `(tenant_id, user_id)`, el flujo de selección de
+empresa y el rechazo de elegir una contraseña ante un conflicto de hashes.
+
+**Se aclara:**
+- `identities.email` actúa hoy como identificador global de acceso. Según ADR-0043 (D5) el
+  identificador **no es necesariamente un correo** y un **correo verificado** es un dato distinto;
+  ningún identificador se promueve automáticamente a correo verificado.
+- El identificador es único e inmutable, y no puede coincidir con el identificador ni con el correo
+  verificado de otra identidad (la regla de colisiones es `IMPLEMENTATION_PENDING`).
+- La contraseña es global. Su restablecimiento global y la revocación de sesiones en todas las
+  empresas quedan normados en ADR-0043 (D2); no existen todavía en el código.
+
+**Texto histórico obsoleto (señalado, no borrado):**
+- Decisión 6 («el login actual no lee `identities`» / el login con `tenantSlug` sigue leyendo
+  `users.password_hash`): contradice el propio Estado de este ADR (016-C) y el código vigente.
+- «Todavía **no** construido»: el restablecimiento de contraseña queda normado en ADR-0043 D2
+  (implementación pendiente); `POST /auth/switch-tenant` sigue sin construirse; el borrado de
+  `users.password_hash` sigue pendiente.
+- La tabla de casos de la migración `0029` y su caso D/E («no debería ocurrir») se escribió antes de
+  que el identificador dejara de exigir forma de correo.
+- Estas notas son `DOCUMENTATION_DRIFT` (ADR-0043, C-10, T8).
+
+**Nuevas reglas por remisión (no se duplican aquí):** vinculación directa y directorio por empresa
+(D1), restablecimiento global con permiso dedicado y riesgo aceptado C-1 (D2), revisión bilateral de
+membresías heredadas ambiguas (D3), identificador global (D5).
+
+**Pendiente de diseño técnico:** estado `pending_review` o equivalente, separación entre
+`login_identifier` y `verified_email`, `users.email NOT NULL`, mecanismo de revocación global.
+
+## Addendum (2026-11-11) — Roles por servicio y versiones de autoridad (K9, J-3, H-3; ADR-0043)
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md), «Consolidación documental de las decisiones
+J-1 a J-5…». Texto histórico conservado arriba. **`APROBADA — DISEÑO` (2026-11-11), exclusivamente de diseño: no autoriza
+implementación, DDL, roles, grants, migraciones ni cambios de código.**
+
+- La afirmación de este ADR de que solo `app_platform` (y `app_migrator` para esquema y relleno) accede a `identities` y
+  `tenant_memberships` describe el **estado actual** de las migraciones aplicadas. El diseño objetivo (K9/J-3) separa los
+  roles PostgreSQL por servicio, con el plano lógico de plataforma como autoridad y **sin** una credencial compartida por
+  todos los servicios; el rol del servicio de autenticación (`app_auth`, conceptual) será el único rol de aplicación
+  autorizado para las operaciones de autenticación, emisión, rotación, revocación lógica y gestión ordinaria de sesiones,
+  sin impedir el mantenimiento y la purga física aprobados asignados al Cleanup Worker (`app_auth_cleanup`, conceptual),
+  que no constituyen emisión, rotación ni revocación lógica y no modifican versiones de seguridad; sujeto a la validación
+  futura del esquema; grants exactos pendientes (M9). Los nombres son conceptuales y **no existen**.
+- `app_tenant` sigue sin acceso directo a identidades ni membresías.
+- **H-3:** tres versiones independientes —`gv` (identidad), `mv` (membresía) y `uv` (perfil)—, cada una incrementada en la
+  transacción de su autoridad, con el orden de revocación y reactivación aprobado y una saga durable e idempotente (M16).
+  Los nombres de columna son propuestos; no existen.

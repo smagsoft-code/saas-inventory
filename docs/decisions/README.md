@@ -43,9 +43,9 @@ Each ADR lives in this directory as `NNNN-short-title.md` (four-digit sequence n
 | [0007](0007-nestjs.md) | NestJS for the Backend | Accepted |
 | [0008](0008-drizzle-orm.md) | Drizzle ORM | Accepted |
 | [0009](0009-rbac-permissions.md) | RBAC with Granular, Toggleable Permissions | Accepted |
-| [0010](0010-outbox-pattern.md) | Transactional Outbox Pattern for Domain Events | Accepted |
-| [0011](0011-n8n-external-automation.md) | n8n as an External, Decoupled Automation Layer | Accepted |
-| [0012](0012-telegram-through-n8n.md) | Telegram Notifications Exclusively Through n8n | Accepted |
+| [0010](0010-outbox-pattern.md) | Transactional Outbox Pattern for Domain Events | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
+| [0011](0011-n8n-external-automation.md) | n8n as an External, Decoupled Automation Layer | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
+| [0012](0012-telegram-through-n8n.md) | Telegram Notifications Exclusively Through n8n | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0013](0013-docker-deployment.md) | Docker-based Deployment | Accepted (hosting provider pending) |
 | [0014](0014-demo-tenant-strategy.md) | Demo Tenant Strategy | Accepted (reset mechanism resolved in Prompt 02, cadence pending) |
 | [0015](0015-audit-log.md) | Audit Log | Accepted |
@@ -63,19 +63,20 @@ Each ADR lives in this directory as `NNNN-short-title.md` (four-digit sequence n
 | [0027](0027-staged-excel-import-pipeline.md) | Staged Excel Import Pipeline | Accepted |
 | [0028](0028-field-level-price-authorization.md) | Field-Level Authorization for `cost` and `min_price` | Accepted |
 | [0029](0029-import-worker-separation.md) | Import Worker as a Separate Process from the Event Processor | Accepted |
-| [0030](0030-authentication-foundation.md) | Authentication Foundation — Session Transport, Token Model, and Login/Registration Contract | Accepted |
-| [0031](0031-role-assignment-escalation-prevention.md) | Role-Assignment Authorization and Self-Escalation Prevention | Accepted |
+| [0030](0030-authentication-foundation.md) | Authentication Foundation — Session Transport, Token Model, and Login/Registration Contract | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
+| [0031](0031-role-assignment-escalation-prevention.md) | Role-Assignment Authorization and Self-Escalation Prevention | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0032](0032-platform-admin-authentication.md) | Platform-Admin (SuperAdmin) Authentication | Accepted |
-| [0033](0033-global-identity-tenant-memberships.md) | Global Identity + Tenant Memberships (database layer) | Accepted |
-| [0034](0034-role-permission-self-escalation-prevention.md) | Role-Permission Self-Escalation Prevention | Accepted |
+| [0033](0033-global-identity-tenant-memberships.md) | Global Identity + Tenant Memberships (database layer) | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
+| [0034](0034-role-permission-self-escalation-prevention.md) | Role-Permission Self-Escalation Prevention | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0035](0035-location-scope-deny-by-default.md) | Location-Scoped Authorization Defaults to Deny, with a Founding-Administrador Exception | Accepted |
-| [0036](0036-tenant-onboarding-and-support.md) | Tenant Onboarding (No SuperAdmin-Set Password) and Tenant Support (Audited, Non-Impersonating Access) | Accepted |
+| [0036](0036-tenant-onboarding-and-support.md) | Tenant Onboarding (No SuperAdmin-Set Password) and Tenant Support (Audited, Non-Impersonating Access) | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0037](0037-inventory-moving-average-cost.md) | Inventory Costing — Weighted-Average, Computed Never Stored | Accepted |
 | [0038](0038-order-pdf-export.md) | Order PDF Export — Browser Print Now, Server-Side Generation Deferred | Accepted |
 | [0039](0039-mvp-scope-serialized-lot-sales.md) | MVP Scope — Serialized and Lot-Tracked Variants Are Not Sellable | Accepted |
 | [0040](0040-seller-scope-for-order-derived-operations.md) | Seller Scope for Order-Derived Operations and Reads | Accepted |
 | [0041](0041-migration-identity-and-history-integrity.md) | Migration Identity, History Integrity and Data Migrations under RLS | Proposed (snapshot, pure checks, the migration wrapper and the SQL/RLS linter implemented; verified on disposable 16.15 clusters only; wrapper-bypass paths and PL/pgSQL analysis limits remain open) |
 | [0042](0042-readonly-qa-diagnostic-role.md) | A read-only, tenant-pinned PostgreSQL role for diagnosing the QA tenant | Proposed (migration `0051` prepared and tested on a disposable PostgreSQL; **not applied** anywhere) |
+| [0043](0043-global-identity-and-tenant-memberships.md) | Identidad global, membresías por empresa y ciclo de vida de credenciales (D1–D5) | Aprobado funcionalmente — **implementación pendiente** |
 
 ADRs 0001–0015 were produced in Prompt 01 (architecture phase) alongside
 [docs/architecture/](../architecture/) and [docs/security/threat-model.md](../security/threat-model.md).
@@ -126,3 +127,10 @@ Drizzle history is validated before it is trusted, and how data migrations behav
 reconciliation, the pure checks (delivery 2a) and the migration wrapper in `migrate.ts` (delivery 2b, D-7.2) are implemented and were exercised
 only on disposable PostgreSQL 16.15 clusters. The SQL/RLS linter (D-8D) is also implemented, within the documented limits (PL/pgSQL and dynamic SQL cannot be analysed; paths that bypass the wrapper and historical RLS windows remain open) — see
 [migration-integrity.md](../architecture/migration-integrity.md).
+
+ADR-0043 consolida las decisiones funcionales D1–D5 aprobadas por el propietario (vinculación directa de empleados y
+directorio por empresa, restablecimiento global de contraseña con el riesgo aceptado C-1, revisión de membresías heredadas
+ambiguas, invitación inicial del administrador entregada manualmente por el SuperAdmin —la automatización por n8n queda
+aplazada como trabajo futuro— e identificador global). Es la **fuente normativa** de esas
+decisiones; los ADR 0010, 0011, 0012, 0030, 0031, 0033, 0034 y 0036 llevan un *addendum* que remite a él y conservan su texto
+histórico. Es un documento de diseño: **ninguna** de sus decisiones está implementada ni verificada en ejecución.

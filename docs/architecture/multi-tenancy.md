@@ -166,6 +166,27 @@ tenant-scoped data. Cross-tenant metrics over tenant-scoped tables (users/activi
 tenant) and global configuration/plans/billing remain unbuilt — no concrete architectural
 definition exists for them yet (`GAP-PLATFORM-AGGREGATE` / `GAP-SA-BILLING`, each needs its own ADR).
 
+### Identidad global, membresías y directorio por empresa ([ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md))
+
+Estado: **aprobado funcionalmente; implementación pendiente** (no verificado en ejecución). La norma
+vive en ADR-0043; aquí solo se anotan sus consecuencias de aislamiento.
+
+- La identidad y la contraseña son **globales**; el **directorio de empleados y la administración
+  ordinaria son tenant-scoped**. Un administrador solo lista, consulta y administra a las personas
+  vinculadas a su propia empresa, y solo modifica perfiles, roles, permisos y estados de las
+  membresías de su empresa.
+- Un administrador no consulta el directorio de otras empresas ni conoce a qué otras empresas
+  pertenece una identidad. Esto se apoya en que `app_tenant` no tiene grants sobre `identities` ni
+  `tenant_memberships` (verificado en código, `schema/14-identity.ts:11-17`).
+- El nombre de una persona no identifica una identidad. Dos personas llamadas Marta son identidades
+  distintas; una Marta con dos empresas tiene **una** identidad y **dos** membresías independientes.
+- **SuperAdmin** no aprueba, rechaza ni modifica la pertenencia de empleados a empresas, ni sustituye
+  la decisión de una empresa (D3). La suspensión de una empresa es una operación preexistente sobre la
+  empresa, no una decisión de pertenencia.
+- El restablecimiento global de contraseña (D2) es la **excepción aceptada** al aislamiento por
+  empresa: afecta el acceso de la identidad a todas sus empresas. Es el riesgo C-1 (`ACCEPTED_RISK`),
+  con controles compensatorios pendientes de implementar.
+
 ## Administrative / cross-tenant queries
 
 Some legitimate operations need to see across tenants (platform metrics, billing aggregation

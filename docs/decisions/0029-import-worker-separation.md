@@ -69,3 +69,21 @@ simply stops claiming; **idempotency on retry** is the existing `import_job_rows
 - If import volume ever justifies it, the Import Worker can be scaled independently (more instances)
   without any interaction with Event Processor scaling — the two are already decoupled by this
   decision, not something that needs revisiting later to achieve that.
+
+## Addendum (2026-11-11) — Rol del Import Worker (decisiones C-4 y J-3, ADR-0043)
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md), «Consolidación documental de las decisiones
+J-1 a J-5…». Texto histórico conservado arriba. **`APROBADA — DISEÑO` (2026-11-11), exclusivamente de diseño: no autoriza
+implementación, DDL, roles, grants, migraciones ni cambios de código.**
+
+- **C-4:** el Import Worker dispondrá de un **rol propio de solo lectura** para la identidad, la membresía, el perfil y el
+  estado del tenant, con privilegios por columna cuando corresponda, sin información personal innecesaria, sin acceso a
+  sesiones, refresh tokens ni credenciales, sin escritura y sin `BYPASSRLS`. Conserva `app_import_worker` para el reclamo de
+  trabajos (J-3).
+- Ante la indisponibilidad de la autoridad el trabajo se **pausa y puede reanudarse**; la indisponibilidad **no** se interpreta
+  como autorización.
+- **No** se concede `app_platform` al worker por conveniencia (K9). La lectura actual del estado del tenant por el pipeline
+  usa la conexión de plataforma (según `import.module.ts` y los servicios de validación y ejecución); sustituirla es trabajo
+  futuro **no autorizado** aquí.
+- **Pendientes:** grants exactos (M9 y revisión del esquema); **H-4** (revalidación de la autorización de actores en workers)
+  **no está aprobada** y sigue abierta *[nota de vigencia 2026-11-12: H-4 quedó aprobada como diseño en ADR-0043, decisión D-5 (revalidación por lote de tenant, perfil, membresía e identidad; pausa reanudable). Sigue sin implementarse y las columnas exactas del lector están pendientes en M9; el texto anterior se conserva por trazabilidad]*.

@@ -207,6 +207,17 @@ A small, explicit set of routes don't require the normal auth/tenant guard chain
   [security.md](security.md) for public-vs-private data rules); it does not require a tenant
   session and does not leak which tenant owns the scanned code beyond what's intentionally public.
 
+> **Nota (2026-11-11, [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md)) — sin cambio de código.**
+> `POST /auth/register` es hoy público, crea empresa y administrador y reutiliza una identidad
+> existente (`auth.controller.ts:63-77`, `auth.service.ts:146-178`). Esto **contradice** el diseño
+> aprobado de que solo SuperAdmin crea empresas y de que el administrador inicial entra por
+> invitación; queda pendiente (F19-RBAC-001/003, según las definiciones comunicadas por el
+> propietario). Además, el endpoint **interno** con el que n8n obtendría el enlace de invitación (D4) es
+> **trabajo futuro** (`FUTURE_WORK`, aplazado: hoy la entrega del enlace es manual por el SuperAdmin) y
+> **no existe**; si se construyera, **no sería público**. No debe confundirse con los endpoints actuales de
+> creación, reenvío, revocación y aceptación de invitaciones. Esta
+> lista de rutas públicas no se modifica.
+
 Every other route requires the full guard chain shown in [Request flow](#request-flow).
 
 ## OpenAPI

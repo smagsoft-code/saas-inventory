@@ -295,3 +295,56 @@ of these rows are not decided here.
 - Every integration test added for this block runs against an isolated, disposable
   `embedded-postgres` instance (port 55433, single-fork), never the developer's own persistent
   dev-server — consistent with this project's standing testing discipline.
+
+## Addendum (2026-11-11) — D3 y D4 consolidadas en ADR-0043
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md). Este addendum anota el
+texto histórico anterior sin reescribirlo. Implementación de lo nuevo: **pendiente** (no verificado
+en runtime). El código actual sigue comportándose como describe el texto anterior.
+
+**Se mantiene:** creación de empresa sin que el SuperAdmin fije ni vea la contraseña del
+administrador, el rechazo (`409`) cuando la identidad está `disabled`, la compensación ante fallos y
+**todo el apartado de Tenant Support** (sesiones, lectura, escritura curada, auditoría de lecturas).
+
+**Texto histórico que se sustituye por ADR-0043:**
+- Decisión de Onboarding, paso 2: «si la identidad ya es `active`, no se emite invitación y la
+  membresía queda activa de inmediato». Para el administrador inicial la invitación es **obligatoria
+  y se acepta** (D4).
+- «El enlace se devuelve al SuperAdmin exactamente una vez, nunca re-derivable». Con D4 el SuperAdmin
+  puede **copiar el mismo enlace** de la invitación inicial y la API lo custodia; el enlace se acepta
+  **una sola vez** y su reobtención autorizada para entrega no consume la invitación. La entrega es
+  **manual**: el SuperAdmin entrega el enlace fuera de la plataforma; n8n **no** es responsable de la
+  entrega vigente (su automatización queda como trabajo futuro, `FUTURE_WORK`). Se conservan la custodia
+  por la API, la caducidad y el uso único; copiar o entregar el enlace no crea otra invitación.
+- «No modifica ADR-0033» (Estado): ya no es cierto; ADR-0043 enmienda ambos.
+
+**Tres bloques que no deben confundirse:**
+
+| Bloque | Quién actúa | Norma |
+| --- | --- | --- |
+| Invitación inicial del administrador de una empresa | SuperAdmin (genera el enlace y lo entrega manualmente); n8n solo como automatización futura, aplazada | ADR-0043 D4 |
+| Vinculación ordinaria de empleados | Administrador de la empresa | ADR-0043 D1 |
+| Revisión de membresías heredadas ambiguas | Persona + administrador de cada empresa | ADR-0043 D3 |
+
+**Límite de autoridad (D3, D4):** el SuperAdmin **no** aprueba, rechaza ni modifica la pertenencia de
+empleados a empresas, ni puede sustituir la decisión de una empresa. Gestionar o copiar la invitación
+inicial no le otorga esa autoridad. La suspensión de una empresa (`tenants.status`) es una operación
+preexistente sobre la empresa y no es una decisión de pertenencia.
+
+**Riesgo preexistente que se conserva y se documenta:** quien posee el enlace puede aceptarlo y fijar
+la contraseña del administrador (hoy el enlace se entrega al SuperAdmin al crearlo). Se mitiga con
+caducidad, un solo uso y auditoría de solicitudes, copias, entregas y aceptación (pendiente).
+
+Que cada `GET` servido bajo una sesión de soporte sea realmente de solo lectura **no está
+verificado** (F19-RBAC-007, según la definición comunicada por el propietario; pendiente).
+
+## Addendum (2026-11-11) — Pepper de los tokens de invitación (H-6; ADR-0043)
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md), «Consolidación documental de las decisiones
+J-1 a J-5…». **`APROBADA — DISEÑO`, exclusivamente de diseño: no autoriza implementación, DDL ni migraciones.**
+
+- La decisión de este ADR de reutilizar el mismo pepper (`JWT_REFRESH_SECRET`) para los tokens de invitación queda
+  **sustituida como diseño objetivo** por H-6: peppers separados por propósito (refresh de tenant, refresh de plataforma,
+  invitaciones), con `pepper_version` como puerta de esquema (sin `DEFAULT` y `NOT NULL` tras la transición), peppers antiguos
+  deshabilitados salvo necesidad forense concreta y **doble aceptación temporal de invitaciones** durante la transición, como
+  preferencia. El código vigente sigue usando el pepper único descrito arriba.

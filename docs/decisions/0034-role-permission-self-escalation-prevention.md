@@ -97,3 +97,10 @@ whether they hold `core.roles.manage`.** Concretely (`RolesService.setPermission
   instance of it that represents your own access" problem — it does not need to be redesigned per
   case, the same way ADR-0028's query-projection + allow-list-DTO pattern already isn't redesigned
   per sensitive field.
+
+## Addendum (2026-11-11) — Compatibilidad con ADR-0043
+
+Fuente normativa de D1–D5: [ADR-0043](0043-global-identity-and-tenant-memberships.md). Este ADR **no
+se altera**: la edición de permisos de un rol y su bloqueo de autoescalada no se ven afectados.
+ADR-0043 mantiene, en coherencia con el punto 4 de este ADR, la ausencia de comparaciones de
+subconjuntos o jerarquías implícitas de permisos.

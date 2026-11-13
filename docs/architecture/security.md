@@ -17,6 +17,19 @@ access token is carried to the browser is resolved the same way — an httpOnly 
 
 ### Global identity + tenant selection (016-C)
 
+> **Nota de vigencia (2026-11-11, [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md)).**
+> En este apartado, «email» debe leerse como **«identificador global»**: el login ya acepta cualquier
+> cadena (`LoginDto`), y un correo solo servirá para iniciar sesión cuando esté **verificado** (D5; hoy
+> no existe verificación de correo). «Una fila por email» es una descripción histórica de 016-B.
+> Quedan **decididos e implementación pendiente**: restablecimiento global de contraseña con
+> contraseña temporal, cambio obligatorio y revocación de sesiones en todas las empresas (D2);
+> vinculación directa de empleados con directorio aislado por empresa (D1); membresías heredadas
+> pendientes sin acceso hasta la decisión del administrador de cada empresa (D3). SuperAdmin no
+> decide membresías de empleados. Riesgo aceptado: C-1 (`ACCEPTED_RISK`). Verificado en código
+> (lectura estática): las cookies de sesión usan `SameSite=Lax`
+> (`apps/api/src/auth/cookies/auth-cookies.util.ts:20`). Nada de lo pendiente está verificado en
+> ejecución.
+
 As of 016-C, credentials belong to a **global identity** (`identities`, one row per email,
 one `password_hash`), not to a per-tenant `users` row — see
 [ADR-0033](../decisions/0033-global-identity-tenant-memberships.md). `POST /auth/login` takes
@@ -78,7 +91,7 @@ sequenceDiagram
 **Refresh tokens** are tracked server-side (so a specific session can be revoked — e.g. on
 password change or "log out everywhere") and rotated on use (a used refresh token is invalidated
 immediately, so a stolen-then-reused refresh token is detectable — presenting an already-revoked
-token revokes every active token for that user, per
+token revokes every active token for that user — **current behaviour; see the currency note below** — per
 [threat-model.md#stolen--replayed-jwt](../security/threat-model.md#stolen--replayed-jwt)).
 Resolved in Prompt 04 ([ADR-0030](../decisions/0030-authentication-foundation.md)): revocation
 storage is a Postgres table (`auth_refresh_tokens`, RLS-enabled, tenant-owned — migration `0013`),
@@ -89,6 +102,15 @@ revocation rules are transport-independent and apply unchanged to the Flutter mo
 (bearer token in OS-level secure storage), which does not reopen or change
 [frontend.md](frontend.md#authentication-and-route-protection)'s still-pending web
 cookie-vs-bearer decision.
+
+> **Currency note (2026-11-12, [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), decisions H-1 and J-1 — design only).**
+> The reuse behaviour described above (presenting an already-revoked token revokes every active token of that user in that
+> tenant, without distinguishing a rotated token from one revoked by logout) is what the code does **today**
+> (`auth.service.ts:282-290`). The approved target replaces it: any presentation of a consumed refresh token without a valid
+> idempotent recovery rejects the request and revokes the **family of that session** (H-1); `REUSE_CONFIRMED`, and any global
+> version increment, is reserved for verifiable cryptographic evidence of a broken issuer binding (J-1); an ambiguous bearer
+> replay does not attribute the request to an attacker. This note records a design decision: it does not change the code, which
+> is not updated, and nothing here authorises implementation.
 
 ## Authorization: RBAC + permissions
 

@@ -108,6 +108,27 @@ consumer for them, not speculatively.
 a `pending` order's creation (not a completed-sale fact — the meaningful event is
 `sales.order.confirmed`).
 
+### Possible future event — invitation of the initial company administrator (ADR-0043 D4) — **`FUTURE_WORK`, not implemented, not required**
+
+Esta sección describe un **posible evento futuro**, solo si se reactiva la automatización por n8n; **no es un
+requisito actual** (la entrega vigente de la invitación es manual por el SuperAdmin, D4; no requiere Outbox ni
+evento). El catálogo anterior (los 8 eventos `sales.*`) no
+cambia. Según [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md):
+
+- Evento independiente de invitación del administrador inicial (nombre provisional
+  `core.tenant_admin.invitation_requested`; el nombre definitivo se fijaría al implementar). Se
+  **añadiría al catálogo** de eventos; no se crearía un contrato paralelo.
+- El payload lleva únicamente `invitationId` y `tenantId`. **Nunca** token, enlace ni correo.
+- n8n obtendría el enlace de la API mediante un endpoint interno autenticado (futuro, no existe; red privada, credencial
+  dedicada); `K_link` solo existe en la API.
+- Hoy el dispatcher descarta como terminal todo tipo fuera del catálogo (`isValidEnvelope`),
+  `AggregateType` es una unión cerrada y la prueba contractual exige exactamente 8 tipos `sales.*`:
+  integrar el evento exige ajustar esos contratos **sin** debilitar la validación ni cambiar los 8
+  eventos comerciales (ADR-0043, T1/C-6, `FUTURE_WORK`).
+- El evento nace de una operación de plataforma: no se asume atomicidad con el Outbox (ver el
+  addendum de [ADR-0010](../decisions/0010-outbox-pattern.md)).
+- No altera las notificaciones de Telegram.
+
 ### Data minimisation and PII
 
 - `data` carries only what an approved consumer needs. **Never included:** `unit_cost` /

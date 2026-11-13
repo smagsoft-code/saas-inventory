@@ -125,3 +125,38 @@ tenant-scoped mutation path can run. Every other read/write goes through the ord
   'global'`) and guard handling rather than retrofitting this one, per
   [multi-tenancy.md#superadmin-vs-tenant](../architecture/multi-tenancy.md#superadmin-vs-tenant)'s
   structurally-separate-identity requirement.
+
+## Addendum (2026-11-11) — Transición del login histórico (ADR-0043)
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md). Texto histórico
+conservado arriba.
+
+- El login con `tenantSlug` sigue **superado** por ADR-0033 desde 016-C. Esta nota no lo reintroduce:
+  ADR-0043 mantiene identidad global con selección de empresa tras autenticar.
+- El «identificador» del login ya no es necesariamente un correo (ADR-0043 D5). Este ADR habla de
+  «email»; léase «identificador global».
+- El contrato de **registro público** de este ADR (`POST /auth/register`, que crea empresa y
+  administrador) contradice el diseño aprobado de que solo SuperAdmin crea empresas y de que el
+  administrador inicial entra por invitación (ADR-0043; F19-RBAC-001/003 según las definiciones
+  comunicadas por el propietario). **No se modifica código aquí**; queda pendiente.
+- Sin cambios: transporte por cookies, refresh tokens opacos rotados, CSRF de doble envío y la
+  cadena de guards.
+
+## Addendum (2026-11-11) — Rotación, replay y peppers: diseño aprobado en ADR-0043 (H-1, H-2, H-6, J-1, J-4)
+
+Fuente normativa: [ADR-0043](0043-global-identity-and-tenant-memberships.md), «Consolidación documental de las decisiones
+J-1 a J-5…». Texto histórico conservado arriba. **`APROBADA — DISEÑO`, exclusivamente de diseño: no hay implementación y
+nada de lo siguiente autoriza cambios de código, DDL ni migraciones.**
+
+- La regla histórica «un token revocado presentado → se revocan todas las sesiones del usuario» y la rotación no atómica
+  **no son el diseño objetivo**. Se sustituyen por: distinción entre token consumido y revocado; **revocación de la familia
+  de la sesión** ante toda presentación de un token consumido sin recuperación idempotente válida (H-1);
+  `REUSE_CONFIRMED` reservado a evidencia criptográfica verificable (J-1); `rotation_request_id` obligatorio,
+  generado por el cliente y enviado en `X-Rotation-Request-Id` (M12, J-4); respuesta idempotente cifrada con access,
+  refresh y `csrf_token` (H-2).
+- El hash HMAC con `JWT_REFRESH_SECRET` descrito en este ADR es **histórico**: el diseño aprobado separa los peppers por
+  propósito, con `pepper_version` (H-6). Ver también el anexo de ADR-0036.
+- El anexo anterior de este ADR (transición del login histórico) **no** documentaba la nueva semántica de rotación: se
+  limitaba a indicar «sin cambios» para los refresh tokens opacos rotados. Este anexo recoge la decisión de diseño aprobada.
+  **El código vigente no se modifica y no debe considerarse actualizado por esta documentación**: conserva el
+  comportamiento descrito arriba.

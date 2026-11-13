@@ -20,6 +20,15 @@
   deliberately out of this phase's scope, same as this file's own `## Status` note below already
   establishes for the dev/prod split in general.
 
+  **Decision J-5 (2026-11-11, design only):** the planned production database is a **managed PostgreSQL**
+  ([environments.md](../architecture/environments.md)). The `postgres` and `redis` services in `docker-compose.prod.yml` are
+  scaffolding for a self-hosted layout that is **not** the target architecture, and the file does not describe a deployed
+  environment (it has not been run end-to-end; no staging or production is configured and no provider is selected). Its
+  database connection placeholder is not the target either: no application connection uses the PostgreSQL bootstrap login or a
+  superuser, and each service has its own role (K9/J-3 — [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md),
+  conceptual catalogue; no such roles exist yet). The file is **not** to be treated as a production artifact, and this note
+  authorises neither changing it nor deploying anything.
+
 ## n8n
 
 n8n is treated as separate infrastructure, not a service in either compose file here — it is not
