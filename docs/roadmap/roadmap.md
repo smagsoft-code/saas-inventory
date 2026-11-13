@@ -452,6 +452,16 @@ only schema change, commits `c79d93a`…`1a50133` (HEAD).
 development phase, and not a source of functional commits. Run against `develop` HEAD `1a50133`
 with an ephemeral local Postgres and a persistent QA tenant (`qa-tenant`) *[historical name of the September campaign; the active QA tenant of the current development database is `qa-dev-tenant` — see `pending-register.md`, `OBS-DEV-CREDENTIAL-IN-SPEC`, correction of 2026-10-30]*. 5L–5R covered returns,
 exceptional pricing, import, administration, reports, platform lifecycle and the notification
+- **FASE 19 status update, 2026-11-05 (isolated PostgreSQL 16.15 at `127.0.0.1:55460`, F19 profile).**
+  - `GAP-F19-PARSE-UUID` — **closed with evidence, re-closed.** A defect the first closure missed was found and fixed: the
+    SuperAdmin support guard read `:tenantId` before the UUID pipe could run, so a malformed id reached PostgreSQL (`22P02`/500) on
+    `GET …/support/users`, `GET …/support/warehouses` and `PATCH …/support/warehouses/:id/status`. Now 400 in the standard envelope; proven
+    over HTTP by `apps/api/test/security/platform-support-uuid.integration.test.ts` (7/7 passed, 1 file, 0 failures, as reported by the
+    owner) plus 13 unit cases. Detail and remaining limits: [pending-register.md](pending-register.md#gap-f19-parse-uuid).
+  - **Not changed by this update (still as recorded in the register):** `GAP-F19-EMPTY-BODY` stays closed *with its salvedad* (the exact
+    `POST /platform/tenants/:id/suspend` route is not yet exercised over HTTP); `GAP-F19-RLS-IDOR-DEPTH` stays closed only for its
+    listed surfaces, with the surfaces outside those sweeps still open; the rest of FASE 19 (RBAC review, mass-assignment and
+    concurrency regression, dependency review) is not claimed as done. **This is not "FASE 19 complete".**
 path; **5R/5R-A** validated `event_outbox → Event Processor → n8n → Telegram` end to end
 (2-layer idempotency, retry, dead-letter, replay); **5S** added a second tenant (`qa-tenant-2`)
 for real cross-tenant/IDOR + RLS isolation testing (all cross-tenant access `404`, RLS denies),

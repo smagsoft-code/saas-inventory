@@ -1,5 +1,6 @@
-import { ForbiddenException, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { isUUID } from 'class-validator';
 import type { FastifyRequest } from 'fastify';
 import { PlatformSupportSessionsRepository, type SupportSessionMode } from '../../auth/repositories/platform-support-sessions.repository';
 import { SUPPORT_SESSION_MODE_KEY } from '../decorators/require-support-session.decorator';
@@ -44,6 +45,12 @@ export class SupportSessionGuard implements CanActivate {
       // Programmer error (a route decorated with @RequireSupportSession must carry :tenantId) —
       // never a client-facing condition, so this is not the generic "no session" 403 below.
       throw new ForbiddenException('Route is missing :tenantId.');
+    }
+
+    // Guards run BEFORE the route's ParseUUIDPipe, so this raw param would otherwise reach PostgreSQL as a malformed uuid
+    // (22P02 -> HTTP 500; GAP-F19-PARSE-UUID). Same check, same answer as the pipe: 400 before any read.
+    if (!isUUID(tenantId)) {
+      throw new BadRequestException('Validation failed (uuid is expected)');
     }
 
     const session = await this.supportSessionsRepository.findActiveForAdminAndTenant(request.platformPrincipal.adminId, tenantId);

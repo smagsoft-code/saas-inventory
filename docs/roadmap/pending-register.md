@@ -56,7 +56,33 @@ improvement or limitation.
   UUID path params in 22 controllers; `uuid-path-params.spec.ts` fails if a new `@Param` is added without it (`code` and
   `token` are the only documented exceptions, and are verified untouched). **Limits:** HTTP behaviour was exercised on 20
   tenant routes with an admin session; the other params rely on the source guard, and `/platform/*` routes were not
-  exercised over HTTP.
+  exercised over HTTP. *(That last limit is lifted for the three curated support routes — see the 2026-11-05 update below.)*
+- **Update 2026-11-05 (support routes; real HTTP on the isolated F19 PostgreSQL) — `closed-with-evidence`, re-closed.**
+  - **Defect found while closing the limit above.** `ParseUUIDPipe` alone did not cover the three curated SuperAdmin support routes:
+    `SupportSessionGuard` (`common/guards/support-session.guard.ts`) reads `:tenantId` straight from `request.params` and used it as a
+    PostgreSQL parameter in `findActiveForAdminAndTenant`, and **guards run before pipes** — so a malformed tenant id reached the
+    database (`22P02` -> HTTP 500) before the pipe could answer. No earlier test sent a malformed `:tenantId` to those routes.
+  - **Fix.** The guard validates `:tenantId` with `isUUID` (the check `ParseUUIDPipe` uses) before the session lookup and answers
+    `400 Validation failed (uuid is expected)` in the standard envelope; nothing else in the guard changed (a non-platform caller is
+    still refused with 403 first, a route without `@RequireSupportSession` is unaffected). Unit coverage:
+    `src/common/guards/support-session.guard.spec.ts` (13 cases; 53/53 together with the other guard specs and `uuid-path-params.spec.ts`).
+  - **Evidence (HTTP).** `apps/api/test/security/platform-support-uuid.integration.test.ts` — **7 of 7 tests passed, 1 file, 0 failures**,
+    run with the F19 profile (`test:integration:f19`) against the isolated PostgreSQL 16.15 at `127.0.0.1:55460`, database
+    `saas_inventory_f19_test`. Routes: `GET /platform/tenants/:tenantId/support/users`, `GET …/support/warehouses`,
+    `PATCH …/support/warehouses/:id/status`. Cases: `F19-UUID-01` malformed `:tenantId` -> 400 on all three routes with a live WRITE
+    session (no PostgreSQL text, no side effect, session still usable); `-02` same with no session (400, not 403/500); `-03` anonymous
+    callers still 401/403 before any identifier is read; `-04` malformed `:warehouseId` on the PATCH -> 400, nothing written or audited;
+    `-05` both malformed -> 400, and a READ session on the write route keeps its 403; `-06` well-formed but unknown ids keep their
+    answers (unknown tenant 403, unknown warehouse 404 — the validation is not over-broad); `-07` valid requests unchanged (READ session
+    reads users and warehouses, WRITE session toggles the warehouse and restores it). Malformed values include non-UUID text, a
+    truncated UUID, a UUID with a non-hex character and a URL-encoded SQL fragment.
+  - **Provenance of the result.** The pass/fail counts above were reported by the owner from that run; the raw Vitest output is not
+    stored in the repository (same limitation as `QA-EVIDENCE-PERSISTENCE`).
+  - **Remaining limits (unchanged in kind).** The 78 other UUID path parameters rely on the source guard (`uuid-path-params.spec.ts`)
+    and the earlier 20-route HTTP sweep; UUIDs in query strings, bodies and headers are outside this GAP. The other `/platform/*`
+    routes with an id (`/platform/tenants/:id`, `…/admin-invitation[/resend|/revoke]`, `…/support-sessions`) are asserted to answer 400 to
+    a malformed id by `ISO-SUP-09`, `ISO-ONB-07` and `ISO-SUP-27b` in `test/security/`, which belong to the F19 parallel run (its only
+    failing files were `test/database/*`, corrected afterwards but not re-verified in this entry).
 
 ### GAP-F19-EMPTY-BODY *(ID created by this register; 5S recorded it without one)*
 
