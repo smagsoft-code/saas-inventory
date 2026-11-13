@@ -105,6 +105,14 @@ improvement or limitation.
 - **Status:** `closed-with-evidence` — after the fix the same 5 cases pass against real PostgreSQL. **Limit:** the exact
   route in the original report (`POST /platform/tenants/:id/suspend`, needs a platform session) was not exercised; it goes
   through the same parser.
+- **Re-verification (no database, in-process):** `apps/api/src/common/http-body-parsing.spec.ts` (36 cases) runs the real
+  `registerLenientJsonBody`, the real `ValidationPipe` options and the real `HttpExceptionFilter` in front of four stand-in
+  handler classes — required DTO, all-optional DTO, bodyless action (the class of `suspend`; that handler has no `@Body()` and
+  nothing in `src` reads `request.body`), multipart upload. Absent / empty / whitespace / `{}` / `null` / `[]` / scalar /
+  malformed / `text/plain` / `application/xml` bodies: no 500, no handler side effect on a rejected request, optional DTOs and
+  bodyless actions still accepted. The parser moved, unchanged, to `common/http/lenient-json-body.ts` (re-exported from
+  `main.ts`) so it can be imported without the app's environment. **Still not run over HTTP:** the exact platform `suspend`
+  route (needs PostgreSQL + a platform session) — add it to the `PG-VERIFY-FULL-RUN` pass.
 
 ### GAP-F19-RLS-IDOR-DEPTH
 
