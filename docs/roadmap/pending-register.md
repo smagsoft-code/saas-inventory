@@ -721,6 +721,72 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 - **Resolution (D-8E.3, 2026-10-29):** confirmed by reproducing it for the single file; the cause was the test, not production code — the "Generar QR" test clicked a card with inventory access enabled while the `apiFetch` mock returned `undefined`, so `.then` ran on `undefined`. Fixed with `mockResolvedValueOnce({ data: [] })` in that test. Local: `products-mobile.test.tsx` 15/15 with no unhandled error; full `apps/web` suite 138 files / 1010 tests, exit 0 (D-8E.15). Not separately observed in CI beyond the green run `40975871156`.
 - **Status:** `closed` (locally verified; see `CI-WEB-INTERMITTENT-TESTS` for the other web test issues).
 
+### INC-B54-02 — API process recreated during `nest start --watch` with no observed file change *(new, 2026-11-13 — to-verify, pending diagnosis)*
+
+- **Description:** during `nest start --watch` the API process was reported as recreated although no watched file was identified as having
+  changed. The statement is the **symptom under investigation, not an established fact**: nothing in the repository demonstrates it.
+- **What is NOT known:** the root cause; which process or component originated the recreation; whether the recreation follows a real file
+  change, a rebuild that TypeScript started by itself, a configuration-file event, or something outside the watcher. The incident is **not
+  resolved**.
+- **What was added (commit `dcb6ec8`, 2026-11-13, not pushed):** `tools/nest-watch-diagnostics/` — 15 files, an *observation* preload
+  (`node --require …/preload.cjs …/nest.js start --watch`) plus tests and a log summariser. It records TypeScript's compilation status codes,
+  the events delivered to its watchers and to `fs.watch`, and the spawn / `taskkill` / exit of the API shell, as JSONL under
+  `scratchpad/diagnostics/nest-watch/` (git-ignored). It **does not fix or mitigate the incident**; it is in-process instrumentation (it patches shared
+  hooks, see F-6) and the only thing the commit contains. Per the review of 2026-11-13, nothing outside the directory references it (no package
+  script, no CI job, no other document until this entry).
+- **Interpretation limits (stated by the tool's own README):** the file that triggered a rebuild is not given by TypeScript; `triggerPathKnown`
+  is a temporal association (a path delivered after initialization and before the compilation), **not** causality; `ON_SUCCESS_CALLED` is inferred
+  from the status text; the node process of the API (grandchild) is not visible. Any association the tool reports must not be recorded here as a
+  demonstrated cause.
+- **Activation:** it needs its own explicit authorization (README, "Activation"). It is not a background check: a `nest start --watch` process would have
+  to be started with `node --require …/preload.cjs`, which loads the hooks into **that same process before Nest starts**. It does **not** replace Nest's
+  watcher; it patches `Module._load`, `fs.watch` (unless `NEST_WATCH_DIAG_RAW_FS=0`) and `child_process` in-process (see F-6). Activation conditions (`preload.cjs:11-16, 90`): `argv[1]` ends
+  with `@nestjs/cli/bin/nest.js` and `start` plus `--watch`/`-w` are among the remaining arguments, **or** `NEST_WATCH_DIAG_FORCE=1` is set in the
+  environment, which activates it in any process that loads the preload. `NEST_WATCH_DIAG_FORCE` exists in the code and is **not documented in the
+  README** (F-11).
+- **README/test references to earlier real executions (unverified):** the README and `test/initialization.test.cjs` mention earlier real runs
+  ("Block 5.8", 142 records, event bursts, `package.json` rebuilds). These are references found in those files only. **The original logs are not in
+  the repository and were not verified again in this review.** They do not demonstrate that the version committed in `dcb6ec8` (which includes the
+  F-8 correction) was ever run against a real `nest start --watch`; no such evidence exists in the repository.
+- **Reservations on the tool (review of 2026-11-13; severities are not equal). Three of them bear on whether the tool can disturb the observed process,
+  in different ways — F-8: a concrete failure path was identified (a possible double `spawn`) and fixed; F-6: an observer effect that applies to every run,
+  shown statically and **not measured**; F-10: a **potential** path for the log to be written inside the watched graph, **not demonstrated**. None of
+  these effects has been observed to occur:**
+
+| ID | State | Note |
+| --- | --- | --- |
+| F-8 | **Fixed and locally validated with isolated tests (test doubles, no real process); not validated against a real Nest** | `lib/hooks.cjs`, `wrapChildProcessFunction`: direct risk of invoking `spawn` twice when the observation after the process creation failed (the `catch` fell through to a second call to the original, so two API processes could be created). Now the original is called once, outside the observation `try/catch`. `hooks.test.cjs` 19/19, including six specific cases (F-8.1–F-8.6) run against a simulated `child_process`. Not compared against the previous version. The observation *before* the call is still synchronous and can delay it (see F-6). |
+| F-9 | open | `test/preload-static.test.cjs:7` `require`s the preload in the test process; it would activate there only if `NEST_WATCH_DIAG_FORCE=1` is exported. |
+| F-10 | open | `log.cjs:28-45`: `logDirProblem` is a textual **denylist** (`apps/api`, `packages`, `database`, `tools/pg-verify`, `node_modules`), not a security boundary. `realpathSync` is applied to the whole path but its failure is ignored when any component does not yet exist (the default directory is assumed not to exist yet on a first run), so the check falls back to the textual path: a symlink / junction in an existing ancestor, a Windows 8.3 alias (e.g. `LONGNA~1`) or a `\\?\` spelling is not resolved or compared. Statically shown: the guard can be bypassed that way and `mkdirSync({recursive:true})` would then create the directory at the target. **Plausible, not demonstrated:** a log written inside the watched graph could generate events the watcher observes. Whether the watched graph is limited to the four listed directories is not shown. The operator chooses the directory, so it is not a privilege boundary. |
+| F-6 | open (documentation and behaviour) | README (`:4`) and code comments say it "never changes" / "delays" nothing. Statically shown: it patches **shared** hooks in the instrumented process — `Module._load`, `fs.watch` (unless `NEST_WATCH_DIAG_RAW_FS=0`), the seven `child_process` functions, the instance `emit` of the child returned by Nest's `spawn(..., {shell:true})` of `--enable-source-maps`, and `sys.watchFile` / `watchDirectory` on the real `ts.sys` — hands Nest (the caller of `require('typescript')`) an `Object.create(ts)` wrapper, and does **synchronous** `stat` / `appendFileSync` inside the event callbacks and before the original `taskkill` / `spawn`. This is an **observer effect** that contradicts an absolute "does not change behaviour" statement. Its effect on timing or on the watched process was **not measured** and has **not been observed**. |
+| F-11 | open (documentation) | `NEST_WATCH_DIAG_FORCE` is not documented and contradicts the "activates only in `nest.js start --watch`" statement when set. |
+| F-5 | open | `summarize.cjs:11-12` dangling `else`: a directory with a non-`.jsonl` entry fails with `EISDIR`; a `.jsonl` passed directly is never read. |
+| F-7 | open | the suite is wired to no package script or CI job (manual command only). |
+| F-2 | open | `disk-state.test.cjs:154-176` depends on `apps/api/tsconfig.json` not having been written in the last 60 s (false red after checkout / pull / save). |
+| F-3 | open | `typescript-real.test.cjs`: fixed sleeps with real watchers (a negative assertion after a fixed wait can false-pass on a slow machine); temporary directories are never removed. |
+| F-4 | open | weak or dead assertions and unused code in `disk-state.test.cjs` / `burst.test.cjs:58`; heuristic regex checks in `preload-static.test.cjs`. |
+| F-1 | closed for the case tested | `preload-static.test.cjs:52-76`: a log directory inside the watched graph is refused, exercised on a copy of the preload inside a fake repository so the real `apps/api/src` is never touched. Not extended to symlink / junction / 8.3 variants (see F-10). |
+
+  Also open, from the same review: README claims that read as causal or stronger than the code supports (e.g. that `none-observed` separates "a file
+  changed" from "TypeScript rebuilt on its own" — it only covers the hooked channels and excludes the initialization window and self-events; that
+  config-file events rebuild "without comparing content" — an observation of specific runs, not shown in the repository; "no environment variable is
+  ever logged" — the environment is not dumped, but the value of `NEST_WATCH_DIAG_DIR` is logged as `logDir`, and paths, `cwd` and stack frames are logged).
+  The sanitiser is heuristic (name-, pattern- and length-based), so short positional values or secrets after options whose name is not secret-like are not
+  guaranteed to be redacted; the log is local data and the secret scan does not show absence of secrets.
+
+- **Evidence of tests (local, 2026-11-13, this session; not CI, not repeated on another machine):** the 8 test files of the tool: **66/66** passing
+  (`hooks.test.cjs` 19; the other 7 files 47); the F-1 test with the fake repository passed; local secret scan
+  `--mode working-tree --paths tools/nest-watch-diagnostics`: **15 files, 0 confirmed, 0 suspect** (it does not show absence of secrets). The raw output is
+  not stored in the repository (same limitation as `QA-EVIDENCE-PERSISTENCE`). The CI `secret-scan` job has not run on `dcb6ec8`.
+- **Not done:** no real `nest start --watch` run of this version; no stability measurement; no run on another machine or Node version; nothing pushed.
+- **Next steps (none authorized by this entry):** a decision on whether and when to activate the preload; to keep a summary of any real run
+  in the repository; and the follow-up fixes above, each needing its own authorization.
+- **Relation to other items:** none established. This entry does not modify, resolve, block or unblock `RP-1.P1`, `RP-1.P2`, `D2`, `PG-VERIFY-FULL-RUN`
+  or any other item, and no evidence links them.
+- **Status:** `to-verify` — **pending diagnosis**. The incident was reported earlier and is **not reproducible or demonstrable from the repository alone**
+  (see the glossary of this register): confirming it needs a real run, an operator or further evidence, none of which exists here. The reservations
+  on the tool above keep their own states. Not closed; the root cause is unknown.
+
 ## D. Verification gaps
 
 ### PG-VERIFY-FULL-RUN
