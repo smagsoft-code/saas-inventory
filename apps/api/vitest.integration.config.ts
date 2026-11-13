@@ -40,6 +40,8 @@ export default defineConfig({
     // The database is reset/migrated exactly once, here, before any test file runs — see
     // global-setup.ts for why per-file reset was a real (not just wasteful) bug.
     globalSetup: ['test/database/global-setup.ts'],
+    // FASE 19: the destination check, repeated inside every worker (test/database/setup-guard.ts).
+    setupFiles: ['test/database/setup-guard.ts'],
     // All test files now run against the same already-migrated database — no schema-level
     // mutation happens per file, only tenant-scoped row inserts each file creates and scopes to
     // its own generated ids, so parallel files no longer contend on the same DDL/role state.

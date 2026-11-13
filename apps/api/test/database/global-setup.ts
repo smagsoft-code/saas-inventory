@@ -1,4 +1,5 @@
 import { integrationTestsEnabled, resetAndMigrate } from './helpers';
+import { assertTestDatabaseTargets } from './target-guard';
 
 /**
  * Vitest globalSetup — runs exactly ONCE for the whole `test:integration` run, before any test
@@ -14,6 +15,9 @@ import { integrationTestsEnabled, resetAndMigrate } from './helpers';
  * already-migrated database and only touches tenant-scoped rows it creates itself.
  */
 export default async function setup(): Promise<void> {
+  // FASE 19: first statement, even when the suite would be skipped — a requested TEST_DB_PROFILE with a missing or wrong URL must
+  // fail, not silently skip. Refuses any destination other than the authorized disposable one (target-guard.ts).
+  assertTestDatabaseTargets();
   if (!integrationTestsEnabled) {
     return;
   }

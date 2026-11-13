@@ -1,6 +1,7 @@
 import { getRequiredEnvVar } from '@saas-inventory/config';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { verifyConnectionUrl } from './connection-url-verifier';
 import * as schema from './schema';
 
 /**
@@ -18,7 +19,7 @@ import * as schema from './schema';
 let queryClient: postgres.Sql | undefined;
 
 export function getPublicResolverPostgresClient(): postgres.Sql {
-  queryClient ??= postgres(getRequiredEnvVar('APP_PUBLIC_RESOLVER_DATABASE_URL'));
+  queryClient ??= postgres(verifyConnectionUrl('APP_PUBLIC_RESOLVER_DATABASE_URL', getRequiredEnvVar('APP_PUBLIC_RESOLVER_DATABASE_URL')));
   return queryClient;
 }
 

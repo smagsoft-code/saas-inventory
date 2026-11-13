@@ -11,6 +11,7 @@ import type { EventHandler } from '../../src/event-processor/event-delivery.port
 import {
   eventProcessorIntegrationTestsEnabled,
   getAppEventProcessorDatabaseUrl,
+  getAppTenantClient,
   getMigratorDb,
 } from '../database/helpers';
 
@@ -335,7 +336,7 @@ describe.skipIf(!eventProcessorIntegrationTestsEnabled)('events: Event Processor
     await seedEvent(tA);
     await seedEvent(tB);
 
-    const appTenant = postgres(process.env['TEST_APP_TENANT_DATABASE_URL']!, { max: 1 });
+    const appTenant = getAppTenantClient(); // guarded client (target-guard.ts), same { max: 1 } connection as before
     try {
       const seenByA = await appTenant.begin(async (tx) => {
         await tx.unsafe(`select set_config('app.tenant_id', $1, true)`, [tA]);

@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import * as schema from '../../src/database/schema';
+import { assertTestDatabaseTargets, TargetGuardError } from './target-guard';
 
 /**
  * Shared setup for the database integration suite (test/database/*.integration.test.ts).
@@ -52,6 +53,29 @@ export const eventProcessorIntegrationTestsEnabled = appPlatformIntegrationTests
 
 const APP_ROLES = ['app_migrator', 'app_tenant', 'app_platform', 'app_event_processor', 'app_public_resolver', 'app_import_worker'];
 
+/** The values this module actually connects with (read once, at import). */
+const LOADED_TEST_URLS: Readonly<Record<string, string>> = {
+  TEST_MIGRATOR_DATABASE_URL,
+  TEST_APP_TENANT_DATABASE_URL,
+  TEST_APP_PLATFORM_DATABASE_URL,
+  TEST_APP_PUBLIC_RESOLVER_DATABASE_URL,
+  TEST_APP_IMPORT_WORKER_DATABASE_URL,
+  TEST_APP_EVENT_PROCESSOR_DATABASE_URL,
+};
+
+/**
+ * FASE 19 destination check, run before EVERY connection or DROP this module makes (target-guard.ts). It validates the values
+ * this module really connects with (the import-time snapshot above) together with the inherited variables, and refuses if the
+ * live environment no longer matches that snapshot — a suite that reads `process.env` directly could otherwise be steered to a
+ * different database than the one that was validated.
+ */
+function assertDestination(): void {
+  assertTestDatabaseTargets({ ...process.env, ...LOADED_TEST_URLS });
+  for (const [name, loaded] of Object.entries(LOADED_TEST_URLS)) {
+    if ((process.env[name] ?? '') !== loaded) throw new TargetGuardError(name, 'changed after the test helpers loaded');
+  }
+}
+
 /** Tears the database down to a genuinely empty state — validates database.md §19's "una base
  * vacía pueda inicializarse" requirement isn't just true the first time a Postgres volume is
  * created, but on every re-run.
@@ -63,6 +87,7 @@ const APP_ROLES = ['app_migrator', 'app_tenant', 'app_platform', 'app_event_proc
  * reporting every migration as already applied — runMigrations() then applies nothing, and
  * `public` (including every role migration 0000 creates) stays empty. */
 async function dropEverything(): Promise<void> {
+  assertDestination(); // before the first connection: this function DROPs schemas and CLUSTER-wide roles (FASE 19, target-guard.ts)
   const bootstrap = postgres(TEST_MIGRATOR_DATABASE_URL, { max: 1 });
   try {
     await bootstrap.unsafe('DROP SCHEMA IF EXISTS public CASCADE');
@@ -96,6 +121,7 @@ async function dropEverything(): Promise<void> {
 /** Runs every migration in database/migrations/, in order, against a freshly emptied database —
  * exercises exactly the same path db:migrate uses in real environments. */
 async function runMigrations(): Promise<void> {
+  assertDestination();
   const migrationClient = postgres(TEST_MIGRATOR_DATABASE_URL, { max: 1 });
   try {
     const db = drizzle(migrationClient);
@@ -109,6 +135,7 @@ async function runMigrations(): Promise<void> {
  * db:bootstrap-dev-roles, scoped to what this test suite itself needs. Reads the password out of
  * TEST_APP_TENANT_DATABASE_URL rather than requiring a second env var. */
 async function bootstrapAppTenantPassword(): Promise<void> {
+  assertDestination();
   const parsed = new URL(TEST_APP_TENANT_DATABASE_URL);
   const password = decodeURIComponent(parsed.password);
   const bootstrap = postgres(TEST_MIGRATOR_DATABASE_URL, { max: 1 });
@@ -132,6 +159,7 @@ async function bootstrapAppTenantPassword(): Promise<void> {
  * TEST_APP_PLATFORM_DATABASE_URL is actually set, so the existing (pre-Prompt-04) integration
  * suites are unaffected on a checkout that hasn't configured it. */
 async function bootstrapAppPlatformPassword(): Promise<void> {
+  assertDestination();
   if (!appPlatformIntegrationTestsEnabled) {
     return;
   }
@@ -154,6 +182,7 @@ async function bootstrapAppPlatformPassword(): Promise<void> {
  * configured it don't fail here (buildApp() itself is what actually enforces the requirement, via
  * appPlatformIntegrationTestsEnabled above). */
 async function bootstrapAppPublicResolverPassword(): Promise<void> {
+  assertDestination();
   if (TEST_APP_PUBLIC_RESOLVER_DATABASE_URL === '') {
     return;
   }
@@ -174,6 +203,7 @@ async function bootstrapAppPublicResolverPassword(): Promise<void> {
 /** Mirrors bootstrapAppTenantPassword() for app_import_worker — only runs when
  * TEST_APP_IMPORT_WORKER_DATABASE_URL is actually set. */
 async function bootstrapAppImportWorkerPassword(): Promise<void> {
+  assertDestination();
   if (TEST_APP_IMPORT_WORKER_DATABASE_URL === '') {
     return;
   }
@@ -194,6 +224,7 @@ async function bootstrapAppImportWorkerPassword(): Promise<void> {
 /** Mirrors bootstrapAppTenantPassword() for app_event_processor — only runs when
  * TEST_APP_EVENT_PROCESSOR_DATABASE_URL is actually set (migration 0000 creates the role). */
 async function bootstrapAppEventProcessorPassword(): Promise<void> {
+  assertDestination();
   if (TEST_APP_EVENT_PROCESSOR_DATABASE_URL === '') {
     return;
   }
@@ -214,6 +245,8 @@ async function bootstrapAppEventProcessorPassword(): Promise<void> {
 /** Resets the target database to empty and applies every migration — call once per test file in
  * beforeAll(), never inside individual `it`s (each migration run is relatively expensive). */
 export async function resetAndMigrate(): Promise<void> {
+  // FASE 19: the destination check comes first, before any statement; every step below re-checks it (target-guard.ts).
+  assertDestination();
   await dropEverything();
   await runMigrations();
   await bootstrapAppTenantPassword();
@@ -224,27 +257,33 @@ export async function resetAndMigrate(): Promise<void> {
 }
 
 export function getMigratorDb() {
+  assertDestination();
   const client = postgres(TEST_MIGRATOR_DATABASE_URL, { max: 1 });
   return { client, db: drizzle(client, { schema }) };
 }
 
 export function getAppTenantClient() {
+  assertDestination();
   return postgres(TEST_APP_TENANT_DATABASE_URL, { max: 1 });
 }
 
 export function getAppPlatformDatabaseUrl(): string {
+  assertDestination();
   return TEST_APP_PLATFORM_DATABASE_URL;
 }
 
 export function getAppPublicResolverDatabaseUrl(): string {
+  assertDestination();
   return TEST_APP_PUBLIC_RESOLVER_DATABASE_URL;
 }
 
 export function getAppImportWorkerDatabaseUrl(): string {
+  assertDestination();
   return TEST_APP_IMPORT_WORKER_DATABASE_URL;
 }
 
 export function getAppEventProcessorDatabaseUrl(): string {
+  assertDestination();
   return TEST_APP_EVENT_PROCESSOR_DATABASE_URL;
 }
 

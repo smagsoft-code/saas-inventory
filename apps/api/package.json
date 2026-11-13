@@ -16,6 +16,8 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:integration:serial": "vitest run --config vitest.integration.serial.config.ts",
     "test:integration:all": "pnpm test:integration && pnpm test:integration:serial",
+    "test:integration:f19": "vitest run --config vitest.integration.f19.config.ts",
+    "test:integration:f19:serial": "vitest run --config vitest.integration.f19.serial.config.ts",
     "test:migration-harness": "vitest run --config vitest.migration-harness.config.ts",
     "db:generate": "drizzle-kit generate",
     "db:generate:custom": "drizzle-kit generate --custom",

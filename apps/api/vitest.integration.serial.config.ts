@@ -20,6 +20,8 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     globalSetup: ['test/database/global-setup.ts'],
+    // FASE 19: the destination check, repeated inside every worker (test/database/setup-guard.ts).
+    setupFiles: ['test/database/setup-guard.ts'],
     fileParallelism: false,
   },
 });
