@@ -187,6 +187,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: exceptional pricing
 
     // A supervisor (has pricing.discount.approve) approves.
     const supervisor = await c.createAndLoginAs(f.admin, `sup-${uniq()}@ex.com`, 'Supervisor');
+    await grantLocation(f, supervisor); // F6-H1: a non-Administrador approver resolves only the locations assigned to it
     const ap = await approve(supervisor, approvalId);
     expect(ap.statusCode, ap.body).toBe(200);
     expect(JSON.parse(ap.body).status).toBe('approved');
@@ -220,6 +221,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: exceptional pricing
     const req = await requestApproval(f.admin, { orderItemId, reason: 'please' });
     const approvalId = (JSON.parse(req.body) as { id: string }).id;
     const supervisor = await c.createAndLoginAs(f.admin, `sup6-${uniq()}@ex.com`, 'Supervisor');
+    await grantLocation(f, supervisor); // F6-H1: a non-Administrador approver resolves only the locations assigned to it
     expect((await reject(supervisor, approvalId)).statusCode).toBe(200);
     expect((await confirm(f.admin, orderId, total)).statusCode).toBe(409);
     // Cannot re-approve a rejected request.
@@ -283,7 +285,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: exceptional pricing
   it('P13: an approval is bound to one order line — after confirm it stays approved and cannot re-authorize', async () => {
     const f = await seed('P13 Co', `p13-${uniq()}@ex.com`);
     const supervisor = await c.createAndLoginAs(f.admin, `sup13-${uniq()}@ex.com`, 'Supervisor');
-    await grantLocation(f, supervisor); // read scope: ADR-0035 denies a non-founding user with zero location assignments
+    await grantLocation(f, supervisor); // F6-H1: only the founding Administrador is unrestricted; an approver sees and resolves its assigned locations
     const { orderId, orderItemId, total } = await pendingOrder(f, f.admin, { unitPrice: 70 });
     const req = await requestApproval(f.admin, { orderItemId, reason: 'once' });
     const approvalId = (JSON.parse(req.body) as { id: string }).id;
@@ -305,6 +307,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: exceptional pricing
   it('P14: two concurrent confirms of one approved exceptional order -> exactly one SALE per line', async () => {
     const f = await seed('P14 Co', `p14-${uniq()}@ex.com`);
     const supervisor = await c.createAndLoginAs(f.admin, `sup14-${uniq()}@ex.com`, 'Supervisor');
+    await grantLocation(f, supervisor); // F6-H1: a non-Administrador approver resolves only the locations assigned to it
     const { orderId, orderItemId, total } = await pendingOrder(f, f.admin, { unitPrice: 70 });
     const req = await requestApproval(f.admin, { orderItemId, reason: 'race' });
     const approvalId = (JSON.parse(req.body) as { id: string }).id;
@@ -325,7 +328,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: exceptional pricing
 
     // Supervisor has pricing.floor.view + pricing.discount.approve -> sees minPriceAtRequest.
     const supervisor = await c.createAndLoginAs(f.admin, `sup15-${uniq()}@ex.com`, 'Supervisor');
-    await grantLocation(f, supervisor); // read scope: ADR-0035 denies a non-founding user with zero location assignments
+    await grantLocation(f, supervisor); // read scope: ADR-0035 denies a non-founding user with zero location assignments (approvers included, F6-H1)
     const withFloor = JSON.parse(
       (await c.inject({ method: 'GET', url: `/api/v1/price-approvals/${approvalId}`, headers: c.readHeaders(supervisor) })).body,
     );
@@ -355,6 +358,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: exceptional pricing
   it('P17: repricing the variant after checkout does not change the frozen line or break confirm', async () => {
     const f = await seed('P17 Co', `p17-${uniq()}@ex.com`);
     const supervisor = await c.createAndLoginAs(f.admin, `sup17-${uniq()}@ex.com`, 'Supervisor');
+    await grantLocation(f, supervisor); // F6-H1: a non-Administrador approver resolves only the locations assigned to it
     const { orderId, orderItemId, total } = await pendingOrder(f, f.admin, { unitPrice: 70 });
     const req = await requestApproval(f.admin, { orderItemId, reason: 'freeze' });
     const approvalId = (JSON.parse(req.body) as { id: string }).id;
@@ -409,7 +413,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: exceptional pricing
 
     // Supervisor holds pricing.discount.approve (not .request) — also reads it.
     const supervisor = await c.createAndLoginAs(f.admin, `ap-sup-${uniq()}@ex.com`, 'Supervisor');
-    await grantLocation(f, supervisor); // read scope: ADR-0035 denies a non-founding user with zero location assignments
+    await grantLocation(f, supervisor); // read scope: ADR-0035 denies a non-founding user with zero location assignments (approvers included, F6-H1)
     expect((await c.inject({ method: 'GET', url: '/api/v1/price-approvals', headers: c.readHeaders(supervisor) })).statusCode).toBe(200);
 
     // Bodega holds neither — 403 on the list and the row (was previously only enforced in the service).

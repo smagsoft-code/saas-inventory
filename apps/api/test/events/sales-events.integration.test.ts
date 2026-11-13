@@ -46,6 +46,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('events: SALES producers (i
     const warehouseId = await c.createWarehouse(admin, `WH-${uniq()}`);
     const sellLocationId = await c.createLocation(admin, warehouseId, `SELL-${uniq()}`, { isSellable: true });
     const quarantineLocationId = await c.createLocation(admin, warehouseId, `QUAR-${uniq()}`, { isSellable: false });
+    // F6-H1: a non-Administrador approver (the Supervisor) resolves only the locations assigned to it.
+    await c.setUserLocations(admin, supervisor.user.id, [sellLocationId, quarantineLocationId]);
     const { variantId } = await c.createProductVariant(admin, { sku: `SKU-${uniq()}`, maxPrice: 120, basePrice: 100, minPrice: 80 });
     await c.receiveStock(admin, variantId, sellLocationId, 200);
     const customerId = await c.createCustomer(admin, c.fullCustomer(email.split('@')[0]!));

@@ -152,6 +152,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: approvals summary
     it('a Supervisor (pricing.discount.approve, not .request) also gets 200', async () => {
       const f = await seed('Appr Access Sup Co', `admin@appr-access-sup-${uniq()}.example`);
       const supervisor = await c.createAndLoginAs(f.admin, `sup-${uniq()}@ex.example`, 'Supervisor');
+      await c.setUserLocations(f.admin, supervisor.user.id, [f.locationId]); // F6-H1: a non-Administrador approver resolves only its assigned locations
       const res = await summary(supervisor, { from: HOUR_AGO, to: IN_AN_HOUR });
       expect(res.statusCode, res.body).toBe(200);
     });
@@ -208,6 +209,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: approvals summary
       const b = await seed('Appr Iso B', `admin@appr-iso-b-${uniq()}.example`);
       const supA = await c.createAndLoginAs(a.admin, `sup-a-${uniq()}@ex.example`, 'Supervisor');
       const supB = await c.createAndLoginAs(b.admin, `sup-b-${uniq()}@ex.example`, 'Supervisor');
+      await c.setUserLocations(a.admin, supA.user.id, [a.locationId]); // F6-H1: approvers resolve only their assigned locations
+      await c.setUserLocations(b.admin, supB.user.id, [b.locationId]);
 
       const ra = await fileRequest(a);
       await approveAs(supA, ra.approvalId);
@@ -246,6 +249,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: approvals summary
     it('period bucket counts/discount/rate match a known set of approved + rejected + pending + cancelled requests', async () => {
       const f = await seed('Appr Agg Co', `admin@appr-agg-${uniq()}.example`);
       const supervisor = await c.createAndLoginAs(f.admin, `sup-${uniq()}@ex.example`, 'Supervisor');
+      await c.setUserLocations(f.admin, supervisor.user.id, [f.locationId]); // F6-H1: a non-Administrador approver resolves only its assigned locations
 
       // 3 approved (discount 60 each), 1 rejected, 2 pending, 1 cancelled = 7 requests filed.
       for (let i = 0; i < 3; i += 1) {
@@ -276,6 +280,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: approvals summary
     it('approvedDiscountValue scales with the order-line quantity (discount is per unit, vs max price)', async () => {
       const f = await seed('Appr Qty Co', `admin@appr-qty-${uniq()}.example`);
       const supervisor = await c.createAndLoginAs(f.admin, `sup-${uniq()}@ex.example`, 'Supervisor');
+      await c.setUserLocations(f.admin, supervisor.user.id, [f.locationId]); // F6-H1: a non-Administrador approver resolves only its assigned locations
       const r = await fileRequest(f, 4); // discount_amount = (120 - 60) * 4 = 240
       await approveAs(supervisor, r.approvalId);
 
@@ -296,6 +301,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: approvals summary
     it('omitting status includes every status; status=approved narrows to approved only', async () => {
       const f = await seed('Appr Status Co', `admin@appr-status-${uniq()}.example`);
       const supervisor = await c.createAndLoginAs(f.admin, `sup-${uniq()}@ex.example`, 'Supervisor');
+      await c.setUserLocations(f.admin, supervisor.user.id, [f.locationId]); // F6-H1: a non-Administrador approver resolves only its assigned locations
       const a = await fileRequest(f);
       await approveAs(supervisor, a.approvalId);
       const rj = await fileRequest(f);
@@ -319,6 +325,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: approvals summary
     it('groupBy=day/week/month each return a single well-formed bucket for a same-day fixture set', async () => {
       const f = await seed('Appr GroupBy Co', `admin@appr-groupby-${uniq()}.example`);
       const supervisor = await c.createAndLoginAs(f.admin, `sup-${uniq()}@ex.example`, 'Supervisor');
+      await c.setUserLocations(f.admin, supervisor.user.id, [f.locationId]); // F6-H1: a non-Administrador approver resolves only its assigned locations
       const r = await fileRequest(f);
       await approveAs(supervisor, r.approvalId);
       await fileRequest(f);
@@ -338,6 +345,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: approvals summary
     it('groupBy=status returns one bucket per real status with requestCount + discountValue, never approvalRate', async () => {
       const f = await seed('Appr ByStatus Co', `admin@appr-bystatus-${uniq()}.example`);
       const supervisor = await c.createAndLoginAs(f.admin, `sup-${uniq()}@ex.example`, 'Supervisor');
+      await c.setUserLocations(f.admin, supervisor.user.id, [f.locationId]); // F6-H1: a non-Administrador approver resolves only its assigned locations
       const a1 = await fileRequest(f);
       await approveAs(supervisor, a1.approvalId);
       const a2 = await fileRequest(f);

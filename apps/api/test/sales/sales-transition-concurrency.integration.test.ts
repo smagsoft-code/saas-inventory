@@ -433,11 +433,13 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: state-transition co
       const customerId = await c.createCustomer(admin, c.fullCustomer(`pa-${uniq()}`));
       const seller = await c.createAndLoginAs(admin, `sell-${uniq()}@ex.com`, 'Vendedor');
       // ADR-0035: seller checks out and confirms (both location-scoped) and is not the founding
-      // Administrador, so it needs an explicit assignment. approverA/approverB never touch
-      // LocationAuthorizationService (PriceApprovalsService is location-agnostic), so they don't.
+      // Administrador, so it needs an explicit assignment. F6-H1: approverA/approverB are Supervisors (not the
+      // founding Administrador), and resolving a price approval follows the location scope too — they need it as well.
       await c.setUserLocations(admin, seller.user.id, [locationId]);
       const approverA = await c.createAndLoginAs(admin, `apA-${uniq()}@ex.com`, 'Supervisor');
       const approverB = await c.createAndLoginAs(admin, `apB-${uniq()}@ex.com`, 'Supervisor');
+      await c.setUserLocations(admin, approverA.user.id, [locationId]);
+      await c.setUserLocations(admin, approverB.user.id, [locationId]);
       return { admin, tenantId, locationId, variantId, customerId, seller, approverA, approverB };
     }
 

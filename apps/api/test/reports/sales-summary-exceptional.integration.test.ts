@@ -197,6 +197,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: sales summary exc
   it('surfaces a confirmed exceptional order that DID go through an approved price_approvals request', async () => {
     const f = await seed('F1806 Appr Co', `admin@f1806-appr-${uniq()}.example`);
     const supervisor = await c.createAndLoginAs(f.admin, `sup-${uniq()}@ex.example`, 'Supervisor');
+    await c.setUserLocations(f.admin, supervisor.user.id, [f.locationId]); // F6-H1: a non-Administrador approver resolves only its assigned locations
 
     const order = await checkout(f, f.admin, [{ variantId: f.variantId, quantity: 2, negotiatedUnitPrice: 70 }]);
     const orderItemId = order.items[0]!.id;
