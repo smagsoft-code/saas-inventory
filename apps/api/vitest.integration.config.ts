@@ -23,6 +23,29 @@ import { defineConfig } from 'vitest/config';
  * the source). SWC's decorator-metadata emission matches tsc's (it's what `@nestjs/cli --builder
  * swc` uses in production), so it doesn't have this gap.
  */
+/**
+ * Suites that only make sense under the `f19` destination profile (H-1 of the 2026-11-13 review). They are excluded from discovery under the baseline profile
+ * — pg-verify, CI, a plain `pnpm test:integration` — for one of two different reasons:
+ *  1. `rls-update-check` / `rls-select-delete-check` stop in `beforeAll` unless the migrator connection is literally the superuser `f19_admin` (they use
+ *     `session_replication_role = replica` / `SET LOCAL ROLE`), and the baseline profile connects as `postgres`.
+ *  2. `f5-identity-membership` is a characterization suite: its F5-4 scenario expects `POST /auth/register` to answer 404, but that route stays public until
+ *     RP-1.P1 (retirement approved as design, implementation not authorized), and F5-1..F5-3 provision their tenants through `registerTenant`, which calls that
+ *     same route (RP-1.P2). Under the baseline profile it would turn the mandatory pg-verify job red. Its expectations are NOT changed. F5 may be
+ *     brought back into the baseline profile only after RP-1.P1/RP-1.P2 are implemented and verified, through an explicit review and edit of this configuration.
+ * They run under the `f19` profile only: through `test:integration:f19` (this config merged by vitest.integration.f19.config.ts, whole parallel phase) or
+ * through their own dedicated configs `vitest.integration.f19.noreset.rls-update.config.ts` / `…rls-select-delete.config.ts` / `…noreset.config.ts` (F5 only).
+ * The guards inside the suites are unchanged. Basename patterns: each name is unique in the repository, so nothing else can be excluded by them.
+ */
+const F19_ONLY_SUITES = [
+  '**/rls-update-check.integration.test.ts',
+  '**/rls-select-delete-check.integration.test.ts',
+  '**/f5-identity-membership.integration.test.ts',
+];
+const BASE_EXCLUDE = ['**/node_modules/**', '**/dist/**', '**/*.serial.integration.test.ts'];
+
+/** Same variable and value as test/database/target-guard.ts (TEST_DB_PROFILE = 'f19'); read lazily, see `exclude` below. */
+const isF19Profile = (): boolean => process.env['TEST_DB_PROFILE'] === 'f19';
+
 export default defineConfig({
   plugins: [swc.vite()],
   test: {
@@ -33,7 +56,13 @@ export default defineConfig({
     // at the same time (seen as random 500s in unrelated tests). They are named
     // *.serial.integration.test.ts and run afterwards, one file at a time, by
     // vitest.integration.serial.config.ts (`pnpm test:integration:serial`).
-    exclude: ['**/node_modules/**', '**/dist/**', '**/*.serial.integration.test.ts'],
+    // A getter on purpose: every `vitest.integration.f19*.config.ts` calls `forceF19Profile()` AFTER importing this module (ES imports are hoisted), so the
+    // profile must be read when vitest resolves the config, not when this module loads. `mergeConfig(base, {})` (f19.config.ts) keeps this very `test` object, and
+    // the dedicated no-reset configs spread `...base.test` after forcing the profile — both therefore see `f19` and keep the F19-only suites. Run under the baseline
+    // profile (variable unset), the F19-only suites are excluded: asking for one of them explicitly then ends with "No test files found" (exit 1), never a skip.
+    get exclude(): string[] {
+      return [...BASE_EXCLUDE, ...(isF19Profile() ? [] : F19_ONLY_SUITES)];
+    },
     root: './',
     testTimeout: 30_000,
     hookTimeout: 30_000,
