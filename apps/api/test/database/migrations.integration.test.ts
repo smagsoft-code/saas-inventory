@@ -93,6 +93,9 @@ describe.skipIf(!integrationTestsEnabled)('migrations', () => {
         'tenant_memberships',
         'tenant_admin_invitations',
         'platform_support_sessions',
+        // 0052 (ADR-0042): platform-scoped privileged configuration — no RLS, no privilege for any application role, empty by default. It is NOT tenant-owned, so it is
+        // deliberately absent from TENANT_TABLE_NAMES (the RLS coverage test below).
+        'qa_readonly_tenant_config',
       ];
       for (const table of expectedTables) {
         expect(actualTables.has(table), `expected table "${table}" to exist`).toBe(true);
@@ -152,18 +155,24 @@ describe.skipIf(!integrationTestsEnabled)('migrations', () => {
     }
   });
 
-  it('platform-scoped tables have no RLS (by design — no tenant dimension to filter by)', async () => {
+  // FASE 19, block 5.3 (F19-B5-03): ALL ten platform-scoped / technical tables (it covered 7), and the whole "no RLS" state read from the real catalog: no ENABLE, no FORCE, no policy.
+  // The list is the declaration of tools/pg-verify/table-classification.ts (PLATFORM_TABLES); tools/pg-verify/table-inventory.test.ts fails if the two ever differ.
+  it('platform-scoped / technical tables have no RLS, no FORCE and no policy (by design — no tenant dimension to filter by)', async () => {
     const { client, db } = getMigratorDb();
     try {
-      const rows = await db.execute<{ relname: string; relrowsecurity: boolean }>(sql`
-        SELECT relname, relrowsecurity FROM pg_class c
+      const rows = await db.execute<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean; policies: number }>(sql`
+        SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+          (SELECT count(*) FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname)::int AS policies
+        FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind = 'r'
-          AND c.relname = ANY(ARRAY['tenants', 'platform_admins', 'permissions', 'measurement_units', 'platform_admin_refresh_tokens', 'identities', 'tenant_memberships'])
+          AND c.relname = ANY(ARRAY['tenants', 'platform_admins', 'permissions', 'measurement_units', 'platform_admin_refresh_tokens', 'identities', 'tenant_memberships', 'tenant_admin_invitations', 'platform_support_sessions', 'qa_readonly_tenant_config'])
       `);
-      expect(rows).toHaveLength(7);
+      expect(rows).toHaveLength(10);
       for (const row of rows) {
         expect(row.relrowsecurity, `${row.relname} should not have RLS enabled`).toBe(false);
+        expect(row.relforcerowsecurity, `${row.relname} should not have FORCE ROW LEVEL SECURITY`).toBe(false);
+        expect(row.policies, `${row.relname} should have no policy`).toBe(0);
       }
     } finally {
       await client.end();

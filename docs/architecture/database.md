@@ -194,6 +194,37 @@ These apply to every table unless a section below states an explicit exception.
 | `tenant_memberships` | Platform (carries `tenant_id` only as a FK, never as an RLS key) | CORE (016-B, [ADR-0033](../decisions/0033-global-identity-tenant-memberships.md)) | yes (FK only) | no |
 | `tenant_admin_invitations` | Platform (carries `tenant_id` only as a FK, never as an RLS key) | ADMINISTRATION ([ADR-0036](../decisions/0036-tenant-onboarding-and-support.md)) | yes (FK only) | no |
 | `platform_support_sessions` | Platform (carries `tenant_id` only as a FK, never as an RLS key) | ADMINISTRATION ([ADR-0036](../decisions/0036-tenant-onboarding-and-support.md)) | yes (FK only) | no |
+| `auth_refresh_tokens` | Tenant | AUTH (see [ADR-0030](../decisions/0030-authentication-foundation.md)) | yes | yes |
+| `order_payments` | Tenant | SALES (split payments, migration `0039`) | yes | yes |
+| `tenant_logos` | Tenant | ADMINISTRATION (tenant branding, migration `0048`) | yes | yes |
+| `qa_readonly_tenant_config` | Platform (**privileged configuration, no grants**) | Infrastructure — read-only QA diagnostic role (migration `0052`, see [ADR-0042](../decisions/0042-readonly-qa-diagnostic-role.md)) | no (`authorized_tenant_id` is a FK to `tenants`, not a tenant key) | no — no application role holds any privilege on it |
+
+### Counting conventions: physical, tenant-owned and platform-scoped tables
+
+Three numbers describe the schema; they answer different questions and must not be confused.
+
+| Count | What it is | Value (after migration `0052`) | Where it is checked |
+| --- | --- | --- | --- |
+| **Physical tables** | Every base table of the `public` schema, whatever its purpose (business, platform, technical, configuration) | **55** | `tools/pg-verify/verify-real-postgres.ts` (`55 tables exist`) and the hand-listed `expectedTables` of `apps/api/test/database/migrations.integration.test.ts` |
+| **Tenant-owned tables** | Tables whose rows belong to one tenant: `ENABLE` + `FORCE ROW LEVEL SECURITY` and at least one policy. Includes the two "mixed" tables below | **45** | `TENANT_TABLE_NAMES` (`apps/api/src/database/tenant-tables.ts`, derived from the Drizzle schema) and the `tenant-owned` checks of `verify-real-postgres.ts` |
+| **Platform-scoped / technical tables** | Tables with no tenant dimension to filter by, or that only carry `tenant_id` as an ordinary foreign key: no RLS, access by role and grant alone | **10** | `PLATFORM_TABLES` in `tools/pg-verify/table-classification.ts` (one entry per table, with its evidence); the rows of this section whose RLS column is `no` |
+
+The 10 platform-scoped tables are `tenants`, `platform_admins`, `permissions`, `measurement_units`, `platform_admin_refresh_tokens`, `identities`, `tenant_memberships`, `tenant_admin_invitations`,
+`platform_support_sessions` and `qa_readonly_tenant_config`. `55 = 45 + 10`.
+
+- **Classification is by explicit list, never by the presence of a `tenant_id` column.** `tenant_memberships`, `tenant_admin_invitations` and `platform_support_sessions` carry `tenant_id` and are not
+  RLS-scoped by it; `qa_readonly_tenant_config` deliberately names its column `authorized_tenant_id`. A new table must be added to the right list(s) in the same change that creates it.
+- **Privileged configuration, no grants (new class, `qa_readonly_tenant_config`).** Unlike the other platform-scoped tables — which `app_platform` reads or writes — **no application role has any privilege on
+  it** (`app_tenant`, `app_platform`, `app_import_worker`, `app_event_processor`, `app_public_resolver` and `app_qa_readonly` all hold none; PUBLIC neither; the project has no default privileges), and the owner
+  `app_migrator` has its write privileges revoked. It is reachable only through views owned by `app_migrator` that run with the owner's privileges, and it is changed only by a privileged operator through
+  the procedure in [docs/security/qa-readonly-role.md](../security/qa-readonly-role.md) §11. It has no RLS because there is no tenant dimension to filter by; its protection is ownership and the absence of grants,
+  exactly the model of `tenants`/`platform_admins` taken one step further. The posture is proven by the migration harness and the isolation suite of the role, not by `verify-real-postgres.ts`.
+- **Historical numbers stay true at their point in time.** The migration harness counts 54 tables for the frozen prefix of the first 51 migrations (before `0052`), and ADR-0041 / `migration-integrity.md` record
+  54 tables measured at that point; none of them is a statement about the current schema.
+- **A static test keeps these inventories in step:** `tools/pg-verify/table-inventory.test.ts` checks that the `CREATE TABLE` statements of the migrations, the physical list, `TENANT_TABLE_NAMES`, the platform-scoped
+  declaration, the numbers hard-coded in `verify-real-postgres.ts` and the rows of the table above agree, that the migrations give policies and RLS statements to exactly the 45 tenant-owned tables, and that a new
+  table nobody classified fails. The real catalog is checked table by table by `verify-real-postgres.ts` (45 tenant-owned: RLS + FORCE + policy; each of the 10 platform tables: no RLS, no FORCE, no policy) and by the
+  integration suite.
 
 **Notes on the "mixed" rows:** `audit_log` and `event_outbox` carry `tenant_id` for almost every row
 (a tenant action, an `INVENTORY_ADJUSTED` event, ...) but must also hold platform-only rows with no

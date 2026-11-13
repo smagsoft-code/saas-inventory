@@ -30,6 +30,10 @@ import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import postgres from 'postgres';
 import { postgresBinaryEnv, scrubParentOnlyVariables, withPostgresProcessEnv } from './child-env';
+import { runVerifier, stopReportingFailure } from './exit-code';
+import { DEFAULT_TIMINGS, EmbeddedShutdownError, shutdownAndRemove } from './embedded-shutdown';
+import { createRealShutdownOs, resolveEmbeddedPgCtl, snapshotKeys, windowsGracefulStop } from './embedded-shutdown-os';
+import { checkRls, isPlatformTable, PLATFORM_TABLE_NAMES, PLATFORM_TABLES, splitCatalog, type CatalogRow } from './table-classification';
 import { assertServerDataDirectory, assertTestingTarget, DEFAULT_TESTING_PORT, PROTECTED_PORTS, removeDisposableDir, resolveDevDataDir } from './env-guard';
 
 // The disposable instance's port. Default 55450 (DEFAULT_TESTING_PORT); 55432 belongs to the persistent development database and is
@@ -100,20 +104,66 @@ interface DisposableServer {
 }
 
 async function startEmbedded(): Promise<DisposableServer> {
+  // FASE 19, block 5.3 (F19-B5-01): the library's own stop() on Windows launches `taskkill /T /F` without waiting for it, resolves when the postmaster dies and then deletes the
+  // directory; a child created during that window survives and keeps the directory (EBUSY). So the library is told `persistent: true` (it deletes nothing) and the shutdown and the
+  // deletion are done by embedded-shutdown.ts, which identifies the server's processes, waits for them, checks the port and the directory and only then removes it.
+  const helperEnv = postgresBinaryEnv();
+  const baselineOs = createRealShutdownOs({ env: helperEnv, gracefulStop: async () => ({ attempted: false, detail: 'baseline' }), removeDirectory: () => undefined });
+  const baseline = await snapshotKeys(baselineOs); // every process that exists BEFORE the server: never ours
   const embedded = new EmbeddedPostgres({
     databaseDir: DATA_DIR,
     port: PORT,
     user: SUPERUSER,
     password: SUPERUSER_PASSWORD,
-    persistent: false,
+    persistent: true,
+  });
+  const library = embedded as unknown as { process?: { pid?: number } | undefined };
+  const shutdownOs = createRealShutdownOs({
+    env: helperEnv,
+    gracefulStop:
+      process.platform === 'win32'
+        ? windowsGracefulStop({ pgCtl: (await resolveEmbeddedPgCtl()) ?? '', dataDir: DATA_DIR, timeoutSeconds: DEFAULT_TIMINGS.gracefulTimeoutMs / 1000, env: helperEnv })
+        : async () => {
+            await withPostgresProcessEnv(() => embedded.stop()); // SIGINT = fast shutdown; persistent: true, so the library deletes nothing
+            return { attempted: true, detail: 'library stop (SIGINT, fast shutdown)' };
+          },
+    removeDirectory: (dir) => {
+      removeDisposableDir(dir, DEV_DATA_DIR); // the guarded deletion: exact name, no overlap with the dev directory, no .persistent, no dev markers
+    },
   });
   // B4.11.5.18: initdb and postgres start with the operating-system essentials only (embedded-postgres offers no environment option).
   await withPostgresProcessEnv(async () => {
     await embedded.initialise();
     await embedded.start();
   });
-  await embedded.createDatabase(DB_NAME);
-  return { stop: () => withPostgresProcessEnv(() => embedded.stop()) };
+  const rootPid = library.process?.pid;
+  if (rootPid === undefined) throw new Error('embedded-postgres did not expose the postmaster process; refusing to continue without being able to stop it safely.');
+  const rootCreated = (await shutdownOs.listProcesses()).find((p) => p.pid === rootPid)?.created;
+
+  const stop = async (): Promise<void> => {
+    try {
+      await shutdownAndRemove(
+        { ...DEFAULT_TIMINGS, rootPid, rootCreated, dataDir: DATA_DIR, port: PORT, baseline, processName: 'postgres' },
+        shutdownOs,
+      );
+    } catch (error) {
+      // The postmaster is gone in every failure except STILL_RUNNING with the root alive: forget the library's stale handle so its exit hook never runs taskkill /T on a PID that may be reused.
+      if (!(error instanceof EmbeddedShutdownError && error.rootStillAlive)) library.process = undefined;
+      throw error;
+    }
+    library.process = undefined; // verified stopped: nothing for the library's exit hook to do
+  };
+  try {
+    await embedded.createDatabase(DB_NAME);
+  } catch (error) {
+    // the server is up and the directory exists: stop it safely before the original error propagates (a failing cleanup is reported, never allowed to replace the original)
+    await stopReportingFailure(() => withPostgresProcessEnv(stop), (description) => {
+      failures += 1;
+      console.log(`  [FAIL] stopping PostgreSQL after a failed start also failed — ${description}`);
+    });
+    throw error;
+  }
+  return { stop: () => withPostgresProcessEnv(stop) };
 }
 
 /** initdb/pg_ctl from a named PostgreSQL install, in a new temp directory; stops and deletes only that. */
@@ -350,7 +400,11 @@ async function main(): Promise<void> {
     run('test:integration:serial', ['run', 'test:integration:serial', ...TEST_FILTER, ...noTests], integrationEnv, INTEGRATION_TIMEOUT_MINUTES);
   } finally {
     section('Stopping PostgreSQL (data directory is wiped — persistent: false)');
-    await pg.stop();
+    // A failing stop never replaces an error already in flight and is counted as a failed check (FASE 19, block 3).
+    await stopReportingFailure(() => pg.stop(), (description) => {
+      failures += 1;
+      console.log(`  [FAIL] stopping PostgreSQL failed — ${description}`);
+    });
   }
 
   section('SUMMARY');
@@ -374,7 +428,10 @@ async function verifySchema(): Promise<void> {
     // to 52; this check was not updated at either point (same class of drift this comment already
     // documents — see the 45->46->48->50 history).
     // 54: order_payments (migration 0039, split payments) + tenant_logos (migration 0048) took it to 54.
-    check('54 tables exist', tables.length === 54, `found ${tables.length}`);
+    // 55: qa_readonly_tenant_config (migration 0052, ADR-0042) — a platform-scoped privileged-configuration table, no RLS, no grants for any role.
+    // This is the PHYSICAL count of every base table in `public`; the tenant-owned subset (45) is checked separately in verifyRls(). The static spec
+    // tools/pg-verify/table-inventory.test.ts ties these numbers to the inventory lists, so they cannot drift again without a failing unit test.
+    check('55 tables exist', tables.length === 55, `found ${tables.length}`);
 
     const fks = await sql<{ count: number }[]>`
       select count(*)::int as count from information_schema.table_constraints
@@ -550,41 +607,42 @@ async function verifyRls(): Promise<void> {
   section('12. RLS catalog verification (ENABLE + FORCE + policies, read from pg_catalog)');
   const sql = postgres(MIGRATOR_URL, { max: 1 });
   try {
-    const rows = await sql<
-      { relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean; policy_count: number }[]
-    >`
+    // CLASSIFICATION IS DECLARED, NOT INFERRED (table-classification.ts): the 10 platform-scoped / technical tables are named there, one by one, with the evidence for each; every
+    // other physical table is tenant-owned. It is NOT inferred from a `tenant_id` column (tenant_memberships, tenant_admin_invitations and platform_support_sessions carry one only as
+    // a foreign key; qa_readonly_tenant_config calls its column `authorized_tenant_id`). The state checked below is the REAL catalog (pg_class, pg_policies), per table.
+    // This tool has no drizzle-orm dependency, so it cannot import TENANT_TABLE_NAMES; table-inventory.test.ts ties that list to the declaration.
+    const catalog = await sql<CatalogRow[]>`
       select c.relname, c.relrowsecurity, c.relforcerowsecurity,
         (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)::int as policy_count
       from pg_class c
       join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public' and c.relkind = 'r'
-        and c.relname not in ('tenants', 'platform_admins', 'permissions', 'measurement_units', 'platform_admin_refresh_tokens', 'identities', 'tenant_memberships', 'platform_support_sessions', 'tenant_admin_invitations')`;
-    // Filtering an empty `rows` is vacuously "zero without RLS" — assert the expected table count
-    // explicitly first (same class of false-positive this file already got burned by in §8).
-    // 54 total tables - 9 platform-scoped (tenants, platform_admins, permissions,
-    // measurement_units, platform_admin_refresh_tokens, identities, tenant_memberships,
-    // platform_support_sessions, tenant_admin_invitations — ADR-0036) = 45 tenant-owned tables
-    // (see the 54-tables comment above for why this isn't 43/42/41 any more).
-    check('45 tenant-owned tables were found to check', rows.length === 45, `found ${rows.length}`);
-    const withoutRls = rows.filter((r) => !r.relrowsecurity);
-    const withoutForce = rows.filter((r) => !r.relforcerowsecurity);
-    const withoutPolicy = rows.filter((r) => r.policy_count === 0);
+      where n.nspname = 'public' and c.relkind = 'r'`;
+    const { platform, tenantOwned, missingPlatform } = splitCatalog(catalog);
+    // Filtering an empty list is vacuously "zero without RLS" — assert the expected counts explicitly first (same class of false-positive this file already got burned by in §8).
+    // 55 total tables - 10 declared platform-scoped / technical = 45 tenant-owned tables
+    // (see the 55-tables comment above for why this isn't 43/42/41 any more).
+    check('45 tenant-owned tables were found to check', tenantOwned.length === 45, `found ${tenantOwned.length}`);
+    check(`all ${PLATFORM_TABLE_NAMES.length} declared platform-scoped / technical tables exist`, missingPlatform.length === 0 && platform.length === PLATFORM_TABLE_NAMES.length, JSON.stringify(missingPlatform));
+    const tenantViolations = tenantOwned.map((r) => ({ name: r.relname, violations: checkRls(r, 'enforced') }));
+    const withoutRls = tenantViolations.filter((t) => t.violations.includes('rls-off'));
+    const withoutForce = tenantViolations.filter((t) => t.violations.includes('force-off'));
+    const withoutPolicy = tenantViolations.filter((t) => t.violations.includes('no-policy'));
     check(
       'every tenant-owned table has RLS enabled',
-      rows.length > 0 && withoutRls.length === 0,
-      JSON.stringify(withoutRls.map((r) => r.relname)),
+      tenantOwned.length > 0 && withoutRls.length === 0,
+      JSON.stringify(withoutRls.map((t) => t.name)),
     );
     check(
       'every tenant-owned table has FORCE ROW LEVEL SECURITY',
-      rows.length > 0 && withoutForce.length === 0,
-      JSON.stringify(withoutForce.map((r) => r.relname)),
+      tenantOwned.length > 0 && withoutForce.length === 0,
+      JSON.stringify(withoutForce.map((t) => t.name)),
     );
     check(
       'every tenant-owned table has at least one policy',
-      rows.length > 0 && withoutPolicy.length === 0,
-      JSON.stringify(withoutPolicy.map((r) => r.relname)),
+      tenantOwned.length > 0 && withoutPolicy.length === 0,
+      JSON.stringify(withoutPolicy.map((t) => t.name)),
     );
-    console.log(`  ${rows.length} tenant-owned tables checked, all with RLS+FORCE+policy.`);
+    console.log(`  ${tenantOwned.length} tenant-owned tables checked, all with RLS+FORCE+policy.`);
 
     const policies = await sql<{ tablename: string; policyname: string; qual: string; with_check: string; roles: string[] }[]>`
       select tablename, policyname, qual, with_check, roles from pg_policies
@@ -594,12 +652,13 @@ async function verifyRls(): Promise<void> {
       console.log(`    ${p.policyname} roles=${JSON.stringify(p.roles)} USING=${p.qual} WITH CHECK=${p.with_check}`);
     }
 
-    const platformTables = await sql<{ relname: string; relrowsecurity: boolean }[]>`
-      select relname, relrowsecurity from pg_class c
-      join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public' and c.relkind = 'r'
-        and c.relname in ('tenants', 'platform_admins', 'permissions', 'measurement_units', 'platform_admin_refresh_tokens', 'identities', 'tenant_memberships')`;
-    check('platform-scoped tables have NO RLS (by design)', platformTables.length === 7 && platformTables.every((r) => !r.relrowsecurity));
+    // The platform-scoped / technical tables, ONE CHECK EACH (the previous check covered 7 of the 10 and stopped at relrowsecurity): no RLS, no FORCE, no policy — read from the catalog.
+    for (const name of PLATFORM_TABLE_NAMES) {
+      const row = platform.find((r) => r.relname === name);
+      const violations = checkRls(row, 'absent');
+      const kind = isPlatformTable(name) ? PLATFORM_TABLES[name].kind : 'undeclared';
+      check(`${kind} table ${name} has NO RLS (no ENABLE, no FORCE, no policy — by design)`, violations.length === 0, violations.join(', '));
+    }
   } finally {
     await sql.end();
   }
@@ -764,7 +823,6 @@ async function verifySeedResult(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error('Verification harness crashed:', error);
-  process.exitCode = 1;
-});
+// FASE 19, block 3: importing embedded-postgres registers an async-exit-hook whose beforeExit handler calls process.exit(0) and would erase a pending process.exitCode. The process is
+// therefore ended explicitly, with the code the real outcome calls for, after stdout/stderr are flushed (see exit-code.ts).
+void runVerifier(main, () => failures);
