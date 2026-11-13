@@ -1007,7 +1007,7 @@ decisiones cerradas, que no requieren evidencia de cierre sino de implementació
 | Decisión | Resumen | Estado |
 | --- | --- | --- |
 | D1 | Vinculación directa y unilateral de una identidad existente por el administrador; directorio y administración tenant-scoped; el nombre no identifica | Aprobada · `IMPLEMENTATION_PENDING` |
-| D2 | Restablecimiento global con contraseña temporal, cambio obligatorio y revocación de sesiones en todas las empresas; permiso `core.users.reset_global_password`. Diseño técnico D2-T1 a D2-T7 aprobado el 2026-11-11 (ver «Diseño técnico de D2» más abajo y ADR-0043); bloqueado por la rotación atómica del refresh (D2-T7 / D2-F1) | Aprobada · `IMPLEMENTATION_PENDING` · no cerrada |
+| D2 | Restablecimiento global con contraseña temporal, cambio obligatorio y revocación de sesiones en todas las empresas; permiso `core.users.reset_global_password`. Diseño técnico D2-T1 a D2-T7 aprobado el 2026-11-11 (ver «Diseño técnico de D2» más abajo y ADR-0043); bloqueado por la rotación atómica del refresh (D2-T7 / D2-F1) | Aprobada · `IMPLEMENTATION_PENDING` · no cerrada · **con un bloqueo adicional por aprovisionamiento no autorizado (decisión 2026-11-12; condiciones en RP-1.d)** |
 | D3 | Revisión bilateral por empresa de membresías heredadas ambiguas; SuperAdmin no interviene | Aprobada · `IMPLEMENTATION_PENDING` |
 | D4 | Invitación inicial del administrador: **entrega manual vigente** (el SuperAdmin genera la invitación y entrega el enlace por un medio externo; la API genera y custodia el token; una invitación por empresa). La automatización por n8n queda **aplazada** como trabajo futuro (decisión expresa del propietario, 2026-11-11) | Aprobada (entrega manual) · parcialmente existente en código según lectura estática; brechas en ADR-0043 D4 · no verificado en runtime |
 | D5 | Identificador global único, inmutable, ≥5 caracteres en nuevos, correo solo si está verificado | Aprobada · `IMPLEMENTATION_PENDING` |
@@ -1270,6 +1270,35 @@ Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-member
 
 Siguen abiertos: M6, M7, grants exactos de M9, verificación en PostgreSQL 16.15, mecanismo de retención legal, validación legal, política de auditoría, K3 (dividido), K8 y D2-F1.
 
+#### Decisión RP-1 — Retirada del registro público de empresas — 2026-11-12
+
+Fuente normativa: addenda de 2026-11-12 de [ADR-0030](../decisions/0030-authentication-foundation.md) y
+[ADR-0036](../decisions/0036-tenant-onboarding-and-support.md).
+
+> **La aprobación es exclusivamente de diseño. No autoriza implementación, cambios de código, pruebas, configuración ni despliegue.**
+
+**Nomenclatura:** `RP-1.x` son reglas de esta decisión; `RP-1.Pn` son pendientes abiertos, no decisiones.
+
+| ID | Resumen | Estado · fecha |
+| --- | --- | --- |
+| RP-1.a | Retirada definitiva de `POST /auth/register` | `APROBADA — DISEÑO` · 2026-11-12 |
+| RP-1.b | Invariante de aprovisionamiento (texto en los addenda): ninguna ruta sin autenticar crea empresas, usuarios ni membresías; la aceptación de invitación solo establece la credencial de una identidad pendiente cuya membresía se creó previamente (y abre la sesión inmediata del onboarding) y no es una excepción a esa prohibición | `APROBADA — DISEÑO` · 2026-11-12 |
+| RP-1.c | F5-2 y F5-3 se conservan como caracterización de D1; F5-3 no se invierte; F5-4 se sustituirá por una prueba de ruta retirada | `APROBADA — DISEÑO` · 2026-11-12 |
+| RP-1.d | **Bloqueo adicional de D2**: se mantiene hasta que (a) `POST /auth/register` haya sido retirado, (b) su retirada haya sido verificada mediante pruebas en un entorno desechable y (c) se haya comprobado que no existe otra ruta pública alternativa de aprovisionamiento no autorizado. Cumplirlas **no desbloquea automáticamente D2**: D2-T7, D2-F1 y los demás pendientes de D2 conservan sus propias condiciones de cierre. D1 y C-1 no son condiciones para resolver este bloqueo adicional | `APROBADA — DISEÑO` · 2026-11-12 |
+
+| ID | Pendiente | Estado |
+| --- | --- | --- |
+| RP-1.P1 | Implementación de la retirada (controlador, servicio, DTO, frontend) | `PENDIENTE` — no autorizada |
+| RP-1.P2 | Helper de pruebas de aprovisionamiento y migración de los archivos que usan `/auth/register` | `PENDIENTE` — no autorizada |
+| RP-1.P3 | Sustitución del arranque del administrador QA (`tools/pg-verify/dev-server.ts`) y revisión del demo seed | `PENDIENTE` |
+| RP-1.P4 | Documentos `f17-*` con referencias al registro | `PENDIENTE` — fuera de esta unidad |
+| RP-1.P5 | Medida transitoria de contención por configuración | **No aprobada ni implementada** |
+| RP-1.P6 | Verificación en entorno desechable de la retirada y comprobación de que no existe otra ruta pública de aprovisionamiento no autorizado (condiciones (b) y (c) de RP-1.d) | `PENDIENTE DE PRUEBAS` |
+
+**No verificado:** el comportamiento en ejecución del endpoint, los resultados de la suite F5, PostgreSQL 16.15 y cualquier contención.
+**Riesgo residual:** D1/C-1 (`ACCEPTED_RISK`), la rama de identidad activa del onboarding y la ausencia de verificación de propiedad de
+identificadores nuevos. No cambian FASE 19, que no está completa, ni F19-RBAC-001/003, que siguen abiertos.
+
 ### Trabajo futuro — automatización de invitaciones por n8n (aplazada)
 
 **Decisión expresa del propietario, 2026-11-11:** la entrega de invitaciones es **manual por ahora**
@@ -1290,7 +1319,7 @@ C-4 no se modificó. No afecta a las notificaciones comerciales de Telegram, que
 
 | Hallazgo | Estado en este registro |
 | --- | --- |
-| F19-RBAC-001, 003 | Abiertos. El registro público contradice el diseño aprobado (solo SuperAdmin crea empresas; invitación para el administrador inicial) |
+| F19-RBAC-001, 003 | Abiertos. El registro público contradice el diseño aprobado (solo SuperAdmin crea empresas; invitación para el administrador inicial) *[Nota 2026-11-12: retirada de `POST /auth/register` aprobada como diseño (addenda de ADR-0030/ADR-0036); implementación pendiente; siguen abiertos]* |
 | F19-RBAC-002 | **Cerrado como hallazgo de seguridad por comportamiento autorizado, por decisión expresa del propietario (2026-11-11):** D1 autoriza la vinculación unilateral de identidades globales existentes, por lo que ese comportamiento no constituye por sí mismo una vulnerabilidad de autorización. Cierre por **reclasificación**, no por corrección de código ni pruebas ejecutadas. Conserva riesgos a gestionar, que siguen abiertos: C-1 (`ACCEPTED_RISK`; controles compensatorios pendientes de implementación y verificación), C-8, auditoría de la vinculación (D1) y límites/auditoría de la búsqueda por identificador (D5). Ver ADR-0043 |
 | F19-RBAC-004, 005, 006, 007 | Abiertos; sin cambios por esta documentación |
 | F19-MASS-001 | Abierto; ver T11 |

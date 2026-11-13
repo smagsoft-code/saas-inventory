@@ -348,3 +348,24 @@ J-1 a J-5…». **`APROBADA — DISEÑO`, exclusivamente de diseño: no autoriza
   invitaciones), con `pepper_version` como puerta de esquema (sin `DEFAULT` y `NOT NULL` tras la transición), peppers antiguos
   deshabilitados salvo necesidad forense concreta y **doble aceptación temporal de invitaciones** durante la transición, como
   preferencia. El código vigente sigue usando el pepper único descrito arriba.
+
+## Addendum (2026-11-12) — Aprovisionamiento autenticado y retirada del registro público (ADR-0030)
+
+**`APROBADA — DISEÑO` por el propietario el 2026-11-12, exclusivamente de diseño: no autoriza implementación.** Fuente: addendum
+de la misma fecha en [ADR-0030](0030-authentication-foundation.md). Texto histórico conservado arriba.
+
+- El onboarding de este ADR es el camino autorizado de creación de empresas. **Invariante de aprovisionamiento (dirección de
+  diseño).** (1) Ninguna ruta sin autenticar permite crear empresas, usuarios ni membresías. (2) La aceptación pública de una
+  invitación válida, de un solo uso y con caducidad permite establecer la credencial de una identidad pendiente cuya membresía
+  fue creada previamente y abrir la sesión inmediata prevista en el onboarding; no crea empresas, usuarios ni membresías y, por
+  tanto, no es una excepción a (1). (3) Las vías que sí crean empresas, usuarios o membresías requieren autorización
+  autenticada: el SuperAdmin para el onboarding, incluida su rama de identidad activa, y el administrador de la empresa para la
+  vinculación unilateral de identidades conforme a D1, que conserva el riesgo aceptado C-1.
+- **Precisión sobre este ADR:** `POST /auth/accept-invitation` **no crea la membresía**: esta se crea en el paso 3 del
+  onboarding, antes de la invitación. La rama `active` (sin invitación) sigue siendo una actuación del SuperAdmin y **no se
+  modifica**.
+- Las referencias de este ADR a `register()` (Decisión, y la brecha de compensación de `/auth/register` en Consecuencias) se
+  conservan como histórico. Esa brecha solo dejará de ser aplicable cuando la retirada esté implementada y verificada; **hoy no
+  lo está**.
+- **No cambian:** los addenda de D3/D4 y H-6 de 2026-11-11 ni la decisión de Tenant Support. D2 permanece bloqueado: ver el
+  addendum de 2026-11-12 de ADR-0030 y el registro de pendientes.

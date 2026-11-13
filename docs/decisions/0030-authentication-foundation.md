@@ -160,3 +160,33 @@ nada de lo siguiente autoriza cambios de código, DDL ni migraciones.**
   limitaba a indicar «sin cambios» para los refresh tokens opacos rotados. Este anexo recoge la decisión de diseño aprobada.
   **El código vigente no se modifica y no debe considerarse actualizado por esta documentación**: conserva el
   comportamiento descrito arriba.
+
+## Addendum (2026-11-12) — Retirada del registro público de empresas (decisión de diseño del propietario)
+
+**`APROBADA — DISEÑO` por el propietario el 2026-11-12, exclusivamente de diseño: no autoriza implementación, cambios de
+código, pruebas, configuración ni despliegue.** Texto histórico conservado arriba.
+
+- **Comportamiento actual (no cambia):** `POST /auth/register` sigue existiendo y siendo público: crea empresa y administrador y,
+  si el identificador ya tiene identidad global, la conserva y crea una membresía activa sin verificar la contraseña
+  (`auth.controller.ts:63-79`, `auth.service.ts:146-178`; lectura estática, no verificado en ejecución). **Esta decisión no
+  implica que el sistema cumpla ya lo que sigue.**
+- **Decisión:** la decisión «Self-service registration provisions a tenant» queda **superada como diseño objetivo**. Se aprueba la
+  retirada definitiva de `POST /auth/register`. La creación de empresas es la del onboarding del SuperAdmin
+  ([ADR-0036](0036-tenant-onboarding-and-support.md)).
+- **Invariante de aprovisionamiento (dirección de diseño).** (1) Ninguna ruta sin autenticar permite crear empresas, usuarios ni
+  membresías. (2) La aceptación pública de una invitación válida, de un solo uso y con caducidad permite establecer la
+  credencial de una identidad pendiente cuya membresía fue creada previamente y abrir la sesión inmediata prevista en el
+  onboarding; no crea empresas, usuarios ni membresías y, por tanto, no es una excepción a (1). (3) Las vías que sí crean
+  empresas, usuarios o membresías requieren autorización autenticada: el SuperAdmin para el onboarding, incluida su rama de
+  identidad activa, y el administrador de la empresa para la vinculación unilateral de identidades conforme a D1, que conserva
+  el riesgo aceptado C-1.
+- **Bloqueo adicional de D2.** D2 permanece bloqueado, además de por D2-T7/D2-F1, por el riesgo de aprovisionamiento no
+  autorizado. Ese bloqueo adicional se mantiene hasta que: (a) `POST /auth/register` haya sido retirado; (b) su retirada haya sido
+  verificada mediante pruebas en un entorno desechable; y (c) se haya comprobado que no existe otra ruta pública alternativa de
+  aprovisionamiento no autorizado. Cumplir (a)–(c) **no desbloquea automáticamente D2**: D2-T7, D2-F1 y los demás pendientes de D2
+  conservan sus propias condiciones de cierre. D1 y C-1 no son condiciones para resolver este bloqueo adicional.
+- **No cambia:** D1, C-1 (`ACCEPTED_RISK`, no resuelto), la rama de identidad activa del onboarding y el resto de este ADR.
+- **Pendiente:** implementación de la retirada y su verificación; sustitución de las pruebas que dependen de `register`.
+  Ninguna medida transitoria de contención está aprobada ni implementada. **Riesgo residual:** hasta la implementación subsiste el
+  aprovisionamiento no autenticado actual; después subsisten D1/C-1 y la ausencia de prueba de propiedad de un identificador
+  nuevo (no existe verificación de correo).

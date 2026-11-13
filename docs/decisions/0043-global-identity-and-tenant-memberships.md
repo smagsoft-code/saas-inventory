@@ -162,6 +162,11 @@ distintas. El propietario confirmó y ratificó este comportamiento y aceptó el
 
 Esta facultad **no** autoriza a cambiar membresías, roles ni permisos de otras empresas.
 
+*(Nota informativa de 2026-11-12, sin efecto normativo: además de D2-T7/D2-F1, la implementación de D2 tiene un bloqueo adicional
+asociado al aprovisionamiento no autorizado; sus condiciones constan en el addendum de 2026-11-12 de
+[ADR-0030](0030-authentication-foundation.md) y en el registro de pendientes. Cumplirlas no desbloquea automáticamente D2. Esta
+nota no modifica D2, D2-T7, D2-F1, C-1 ni C-2.)*
+
 **Permiso específico (C-2, `APPROVED` / `IMPLEMENTATION_PENDING`):**
 `core.users.reset_global_password`.
 
@@ -1043,6 +1048,9 @@ Ninguna de estas observaciones es un hecho implementado.
   resuelve en código aquí; siguen abiertos. **F19-RBAC-002** se trata aparte: ver
   [Trazabilidad de F19-RBAC-002](#trazabilidad-de-f19-rbac-002-decisión-del-propietario-2026-11-11).
   Ningún otro hallazgo F19 se cierra por este documento.
+  *(Nota de vigencia 2026-11-12: el propietario aprobó, como decisión de diseño, la retirada definitiva de `POST /auth/register` y
+  la invariante de aprovisionamiento; ver los addenda de la misma fecha en [ADR-0030](0030-authentication-foundation.md) y
+  [ADR-0036](0036-tenant-onboarding-and-support.md). La implementación sigue pendiente y F19-RBAC-001/003 siguen abiertos.)*
 - Verificar que todas las rutas `GET` permitidas bajo una sesión de soporte sean realmente de solo
   lectura (F19-RBAC-007); no se asume.
 - Un **código interno de empleado por empresa** es una idea no aprobada.

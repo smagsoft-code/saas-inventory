@@ -170,6 +170,13 @@ and get it agreed before implementing.
 > included (ADR-0022 amendment, 2026-10-26); serialized/lot-tracked variants are out of the MVP
 > scope and rejected with 422 and no side effects (ADR-0039).
 
+> **Public tenant registration (note of 2026-11-12).** `POST /auth/register` (Prompt 04, described below as "self-service tenant
+> provisioning") **still exists and is still public**. On 2026-11-12 the owner approved, as a **design decision only**, its
+> definitive retirement and the provisioning invariant recorded in the 2026-11-12 addenda of
+> [ADR-0030](docs/decisions/0030-authentication-foundation.md) and
+> [ADR-0036](docs/decisions/0036-tenant-onboarding-and-support.md). **Implementation is neither authorised nor done.** D2 stays
+> blocked; the conditions of the additional block are in [docs/roadmap/pending-register.md](docs/roadmap/pending-register.md).
+
 The PostgreSQL persistence layer (schema, migrations, RLS, constraints — Prompt 03) is
 implemented. Authentication (Prompt 04) is implemented — registration (self-service tenant
 provisioning), login, logout, session refresh/rotation, `GET /auth/me`, the guard chain
@@ -1299,7 +1306,7 @@ was never touched; API unit 608/608 (unchanged count — only existing specs' mo
 6 new components); lint/typecheck clean on both apps. Not pushed.
 
 The LOGIN + USUARIOS UI/UX block removed the "Crear empresa"/"Crear cuenta" CTA from `/login`
-(tenant creation is invitation-only now, ADR-0036) and relaxed the user-creation identifier: the
+(the UI entry point for creating a company was removed; **the public `POST /auth/register` endpoint was not retired and is still publicly reachable** — its definitive retirement is approved as a design decision only and is not implemented; tenant onboarding by invitation is the ADR-0036 path, see the 2026-11-12 note at the top of "Current project status") and relaxed the user-creation identifier: the
 UI now calls it "Usuario" instead of "Correo" and accepts any 10+ character string, not only a
 valid email address. Audited first — architecturally unblocked, not a `PENDING DECISION`:
 ADR-0033's `identities.email` (the login identifier's actual backing store, shared by every
@@ -1317,7 +1324,7 @@ principle CLAUDE.md §7.7 already applies to DB columns. `UpdateUserDto` has no 
 (pre-existing — the identifier is set once, at creation, never edited), so no login-affecting edit
 path exists to re-check. `/register`, `POST /auth/register`, and `RegisterDto.email` (`@IsEmail()`)
 are **unchanged** — out of this block's explicit scope; the login page's CTA to it was removed, the
-route/endpoint itself is untouched, still directly reachable, and middleware.ts's
+route/endpoint itself is untouched, still directly reachable (**update 2026-11-12:** its retirement is approved as a design decision and is not implemented — see the note at the top of "Current project status"), and middleware.ts's
 `TENANT_PUBLIC_PATHS` still lists it (audited: no other in-app caller referenced the removed link).
 **Search:** `GET /users` gained `?q=` — free-text, case-insensitive, partial match against
 `fullName` only (never `email`), resolved server-side (`UsersRepository.findManyByTenant`'s

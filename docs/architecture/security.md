@@ -302,6 +302,11 @@ endpoints exist yet). Implemented in Prompt 04 via `@nestjs/throttler`, in-memor
 instance — a shared (Redis) store is the documented follow-up for horizontal scaling, per
 [api.md#rate-limiting](api.md#rate-limiting).
 
+> **Nota de vigencia (2026-11-12; decisión de diseño, [ADR-0030](../decisions/0030-authentication-foundation.md)).** Las menciones a
+> `register` en la exención de CSRF y en el límite por IP+identificador describen el comportamiento **actual**. La retirada de
+> `POST /auth/register` está aprobada como diseño y **no está implementada**; esta sección deberá ajustarse al retirarla. Mientras el
+> endpoint exista, el limitador por `ip:email` no limita la creación masiva de empresas con correos distintos.
+
 ## Input validation, SQL injection, XSS
 
 - **Input validation:** every endpoint validates its input via a DTO (`class-validator`), with

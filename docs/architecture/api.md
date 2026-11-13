@@ -218,6 +218,13 @@ A small, explicit set of routes don't require the normal auth/tenant guard chain
 > creación, reenvío, revocación y aceptación de invitaciones. Esta
 > lista de rutas públicas no se modifica.
 
+> **Actualización (2026-11-12; decisión de diseño — [ADR-0030](../decisions/0030-authentication-foundation.md) y
+> [ADR-0036](../decisions/0036-tenant-onboarding-and-support.md), addenda de la misma fecha).** El propietario aprobó la retirada
+> definitiva de `POST /auth/register`. **No está implementada: el endpoint sigue en la lista de rutas públicas de arriba**
+> (comportamiento actual). Cuando se retire, esa lista deberá actualizarse. La aceptación de invitación
+> (`POST /auth/accept-invitation`) es una ruta pública que **no crea empresas, usuarios ni membresías**: solo establece la
+> credencial de una identidad pendiente cuya membresía se creó previamente.
+
 Every other route requires the full guard chain shown in [Request flow](#request-flow).
 
 ## OpenAPI
