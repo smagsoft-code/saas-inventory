@@ -9,6 +9,14 @@ Este ADR es **documental**. No describe código ya escrito para estas decisiones
 lo afirma expresamente con referencia a archivo. Fecha de consolidación: 2026-11-11, rama `develop`,
 HEAD `913ae6a872ba5966fbf12c94ad16379fe4084867`.
 
+**Nota de estado acumulado (2026-11-12; la fecha de consolidación anterior se conserva como histórica).** Además de D1–D5, este ADR
+recoge decisiones **aprobadas solo como diseño** el 2026-11-11 (J-1 a J-5, H-1 a H-3, H-6, K9, C-4, M3, M8, M10, M12, M13, M15 a M17) y el
+2026-11-12 (D-1 a D-10, con las precisiones P1 a P3). **Ninguna está implementada ni verificada en ejecución**, y ninguna autoriza código,
+DDL, SQL, roles, grants, migraciones ni despliegue. Siguen abiertos, entre otros: D-3.P1 a D-3.P4, D-8.P1, la designación de la pestaña
+líder (D-7.a), los grants exactos de M9, M6, M7, K3 (dividido en K3-A/K3-B), K8 y D2-F1 (`OPEN`). **Nomenclatura:** `D-n.x` es la regla
+`x` de la decisión `D-n`; `P1`–`P3` (sin prefijo) son las precisiones aprobadas sobre D-1/D-2; `D-3.P1`–`D-3.P4` y `D-8.P1` son
+**pendientes abiertos, no decisiones**.
+
 Este ADR es la **fuente normativa principal** de las decisiones D1–D5. Los ADR
 [0010](0010-outbox-pattern.md), [0011](0011-n8n-external-automation.md),
 [0012](0012-telegram-through-n8n.md), [0030](0030-authentication-foundation.md),
@@ -540,7 +548,7 @@ modifica código, migraciones ni configuración.
     de la auditoría de propiedad, ACL, `PUBLIC`, funciones, vistas, políticas y disparadores, como especificación y sin
     ejecutarla; y los requisitos de provisión de roles y credenciales, orden de despliegue y compatibilidad de migraciones,
     copias, restauración y rollback, como requisitos y sin evidencia. Siguen condicionándola J-8 (versión de PostgreSQL y orden
-    de despliegue) y los grants exactos (M9).
+    de despliegue; *nota de vigencia 2026-11-12:* J-8 quedó aprobado como diseño en D-4, y el proveedor y la versión de producción siguen sin definirse) y los grants exactos (M9).
   - **K3-B — evidencia de entorno** (**bloqueada por ausencia de entorno**): privilegios efectivos y propiedad real de los
     objetos; atributos y membresías de roles; topología real (instancias, réplicas, poolers); provisión real de credenciales;
     verificación de rol en ejecución en un entorno; copias, restauración probada y rollback ejecutado; versión y configuración
@@ -627,7 +635,7 @@ Consecuencia sobre **P1**: con D-6.a, la inutilidad del sucesor tras una revocac
 | D-5.f | Principio de operaciones sensibles: en una operación sensible, la transacción de negocio bloquea con `FOR SHARE` la fila del perfil y la desactivación del perfil espera a que termine. Es una regla del lado tenant y **no contradice** el descarte de `FOR SHARE` sobre autoridades para la rotación (D-2). La **lista de operaciones sensibles** no se define aquí y se difiere a la planificación de la implementación; una revocación iniciada por SuperAdmin no cancela una operación tenant ya autorizada y en curso |
 
 Siguen abiertos: H-5, J-6/M11, J-8, J-9, M6, M7, M9, K3 (dividido), K8 y D2-F1. Estas decisiones **no** cierran ninguno de ellos.
-*(Nota de 2026-11-12: H-5, J-8 y J-9 pasaron a aprobados como diseño en «Decisiones D-4 y D-7».)*
+*(Nota de 2026-11-12: H-5, J-8 y J-9 pasaron a aprobados como diseño en «Decisiones D-4 y D-7», y J-6/M11 en «Decisión D-3».)*
 
 **Decisiones D-4 y D-7 (J-8; J-9 / H-5) — `APROBADA — DISEÑO`, 2026-11-12**
 
@@ -649,7 +657,7 @@ Siguen abiertos: H-5, J-6/M11, J-8, J-9, M6, M7, M9, K3 (dividido), K8 y D2-F1. 
 | D-7.b | No se fija una matriz de navegadores; solo la degradación. No se ha verificado la disponibilidad de Web Locks/BroadcastChannel frente a navegadores soportados del proyecto |
 | D-7.c | La verificación multi-pestaña requiere navegador real: es un requisito pendiente, sin evidencia |
 
-Siguen abiertos: J-6/M11, M6, M7, M9, K3 (dividido), K8 y D2-F1. Estas decisiones **no** cierran ninguno de ellos.
+Siguen abiertos: J-6/M11, M6, M7, M9, K3 (dividido), K8 y D2-F1 *(nota de vigencia 2026-11-12: J-6/M11 quedó aprobado como diseño en «Decisión D-3», más abajo; sus pendientes son D-3.P1 a D-3.P4 y la validación legal)*. Estas decisiones **no** cierran ninguno de ellos.
 
 **Decisión D-8 (M9: grants de los roles de sesión y eventos de purga) — `APROBADA — DISEÑO`, 2026-11-12**
 
@@ -670,7 +678,7 @@ El privilegio de bloqueo es conocimiento general no verificado aquí (`FOR UPDAT
 
 **Pendiente de aclaración en M9 / K3-A (2026-11-12).** Hay que precisar **dónde se leen el estado del perfil y `uv`** en los puntos de aceptación y en la validación de la rotación (D-2 M5 paso 3, D-6.a, D-6.c), y distinguir esa lectura de la **validación de los permisos del perfil en el plano tenant** (M17, P2). El texto aprobado no lo especifica, y **no se afirma** que la lectura ocurra en el plano de plataforma ni en el de tenant sin evidencia. No se introducen transacciones distribuidas ni se modifica la Arquitectura A, no se conceden permisos y **no se cierran M9 ni K3-A**.
 
-Siguen abiertos: J-6/M11, M6, M7, **los grants exactos de M9**, K3 (dividido), K8 y D2-F1. Esta decisión **no** cierra ninguno de ellos.
+Siguen abiertos: J-6/M11, M6, M7, **los grants exactos de M9**, K3 (dividido), K8 y D2-F1 *(nota de vigencia 2026-11-12: J-6/M11 quedó aprobado como diseño en «Decisión D-3», más abajo)*. Esta decisión **no** cierra ninguno de ellos.
 
 **Decisión D-3 (J-6 / M11: retención forense) — `APROBADA — DISEÑO`, 2026-11-12**
 

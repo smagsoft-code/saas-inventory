@@ -1153,7 +1153,7 @@ conversación y **no están persistidos en el repositorio**.
 | M6, M7 | Validación técnica de FK (`RESTRICT`/`NO ACTION`) y de la compatibilidad de bloqueos | `PENDIENTE DE PRUEBAS` |
 | M9 | Método, reglas (R1–R7), matriz conceptual y tabla dedicada de eventos de purga — **aprobados como diseño (D-8, 2026-11-12)**; **grants exactos y privilegio de bloqueo del Cleanup Worker pendientes** de verificación en PostgreSQL 16.15 (K3-B); **pendiente de aclaración:** plano de lectura del estado del perfil y de `uv` | `APROBADA — DISEÑO` (método) · 2026-11-12; grants exactos `PENDIENTE DE PRUEBAS` |
 | Alcance de la validación de aceptación | Aprobado como diseño (D-6, 2026-11-12): guard, refresh y recuperación comprueban estado, `sid` y `gv`/`mv`/`uv`; sellos en la sesión, JWT con `sid`; lector de aceptación (principio); rechazo de access tokens sin `sid`. Cobertura técnica en el código **sin verificar**; lista exhaustiva fuera de la cadena de autenticación, grants (M9) y contrato de API pendientes | `APROBADA — DISEÑO` · 2026-11-12 |
-| K3 | **Dividido en K3-A (especificación documental) y K3-B (evidencia de entorno)** — D-9, 2026-11-12. K3-A: requisitos y especificaciones sin evidencia de entorno. K3-B: topología, propiedad de objetos, ACL, privilegios efectivos, verificación de rol en ejecución, copias, restauración, rollback; **no hay entorno destino configurado** | **K3 no cerrado** — K3-A `PENDIENTE DE DECISIÓN` (especificaciones por aprobar, p. ej. J-8); K3-B `BLOQUEADO POR EVIDENCIA` / ausencia de entorno |
+| K3 | **Dividido en K3-A (especificación documental) y K3-B (evidencia de entorno)** — D-9, 2026-11-12. K3-A: requisitos y especificaciones sin evidencia de entorno. K3-B: topología, propiedad de objetos, ACL, privilegios efectivos, verificación de rol en ejecución, copias, restauración, rollback; **no hay entorno destino configurado** | **K3 no cerrado** — K3-A `PENDIENTE DE DECISIÓN` (especificaciones por aprobar; J-8 ya aprobado como diseño en D-4, 2026-11-12, con proveedor y versión de producción sin definir); K3-B `BLOQUEADO POR EVIDENCIA` / ausencia de entorno |
 | K8 | DDL, M9, M11 *(aprobado como diseño en D-3, 2026-11-12; validación legal y eliminación de eventos vencidos —D-3.P1/P2— siguen pendientes)*, pruebas | **No cerrado** |
 
 **Correcciones documentales de esta consolidación:** ADR-0043 (clasificación de reutilización, 5 minutos,
@@ -1161,6 +1161,9 @@ Arquitectura A, preguntas de revisión, RID), este registro (filas B y D, D2-T6,
 ADR-0013, `environments.md`, `docker.md`, `database.md` (roles), ADR-0029, ADR-0030, ADR-0033 y ADR-0036
 (anexos). **Contradicciones no resueltas por falta de evidencia:** el contenido real del catálogo de PostgreSQL
 de cualquier entorno y la configuración de despliegue real. Esta consolidación **no** cierra K3 ni K8 y **no** modifica código ni configuración.
+
+**Nomenclatura (2026-11-12).** `D-n.x` es la regla `x` de la decisión `D-n`; `P1`–`P3` (sin prefijo) son las precisiones aprobadas sobre
+D-1/D-2; `D-3.P1`–`D-3.P4` y `D-8.P1` son **pendientes abiertos, no decisiones**.
 
 #### Decisiones D-1 y D-2 (J-7) — 2026-11-12
 
