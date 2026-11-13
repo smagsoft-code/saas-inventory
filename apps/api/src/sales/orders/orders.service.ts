@@ -554,6 +554,13 @@ export class OrdersService {
         throw new ConflictException(`An order cannot be cancelled from status "${order.status}".`);
       }
 
+      // A pending exceptional-discount request has nothing left to authorize once the order is
+      // cancelled — mark it `cancelled` in the same transaction (uses the `price_approvals`
+      // `cancelled` status, database.md#soft-delete-policy "Status, not delete"). Done BEFORE the stock
+      // release so the lock order is the canonical one, `orders` -> `price_approvals` ->
+      // `inventory_balances` (F6-H2), the same as `confirm`.
+      await this.priceApprovalsRepository.cancelPendingByOrder(tx, tenantId, id);
+
       if (order.status === 'pending') {
         const items = await this.orderItemsRepository.listByOrder(tx, tenantId, id);
         for (const item of items) {
@@ -571,11 +578,6 @@ export class OrdersService {
           });
         }
       }
-
-      // A pending exceptional-discount request has nothing left to authorize once the order is
-      // cancelled — mark it `cancelled` in the same transaction (uses the `price_approvals`
-      // `cancelled` status, database.md#soft-delete-policy "Status, not delete").
-      await this.priceApprovalsRepository.cancelPendingByOrder(tx, tenantId, id);
 
       const updated = await this.ordersRepository.updateStatus(tx, tenantId, id, { status: 'cancelled' });
       if (!updated) {

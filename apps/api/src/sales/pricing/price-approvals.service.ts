@@ -73,6 +73,21 @@ function isUniqueViolation(error: unknown): boolean {
  *                                                  update; a rejected request can never authorize a
  *                                                  confirm (§65 / test P12).
  *
+ * **Location scope (owner decision, FASE 19 / F6-H1, definitive)** — holding `pricing.discount.approve` is NOT global
+ * access. Listing, opening, approving, rejecting and price-editing a request all follow the SAME rule, the one of
+ * ADR-0024/0035 applied through the parent order's location (`LocationAuthorizationService`): the founding
+ * "Administrador" (system-default role) reaches every location of its tenant without assignments; every other user —
+ * a Supervisor or any other holder of `.approve` — only the locations assigned to them (none assigned = nothing). A
+ * request of an unassigned location answers 404, exactly like a missing one. The approvers keep no SELLER scope
+ * (ADR-0040 §2/§4): they act across sellers, within their locations. The tenant boundary is untouched: every lookup is
+ * tenant-filtered and backed by RLS.
+ *
+ * **Lock order (F6-H2)** — one canonical order, shared with `OrdersService.confirm` / `cancel` and `request` above:
+ * `orders` -> `price_approvals` -> `order_items` -> `inventory_balances`. `resolve` therefore locks the parent
+ * ORDER row first (`ordersRepository.lockById`), then the approval row, and only then rewrites a line and the order
+ * totals. Taking the approval first (as it used to) inverted the order against `confirm` (deadlock) and left the totals
+ * recalculation unserialized against every other writer of the same order (lost update).
+ *
  * `min_price` in the response is gated on `pricing.floor.view` (ADR-0028, §45 / test P15).
  *
  * FASE 14: `request` / `approve` / `reject` each publish one domain event to `event_outbox` in the
@@ -111,7 +126,8 @@ export class PriceApprovalsService {
         const settings = await this.tenantSettingsRepository.find(tx, tenantId);
         dayRange = localDayRangeToUtc(query.dateFrom, query.dateTo, settings?.timezone ?? DEFAULT_TIMEZONE);
       }
-      // Same location scope as the writes (ADR-0024/0035), through the parent order's location.
+      // Same location scope as the writes (ADR-0024/0035), through the parent order's location — for EVERY audience, approvers
+      // included; the founding Administrador is the only unrestricted caller (F6-H1). `approve` / `reject` enforce the same rule.
       const readScope = await this.locationAuthorizationService.resolveReadScope(tx, tenantId, actorId, query.locationId);
       const { rows, total } = await this.priceApprovalsRepository.listByTenant(tx, tenantId, {
         page: query.page,
@@ -141,7 +157,7 @@ export class PriceApprovalsService {
       if (!row) {
         throw new NotFoundException('Price approval not found.');
       }
-      // 404, not 403, for a request whose order sits outside the caller's locations.
+      // 404, not 403, for a request whose order sits outside the caller's locations (the founding Administrador is unrestricted).
       const order = await this.ordersRepository.findById(tx, tenantId, row.orderId);
       if (order && !(await this.locationAuthorizationService.canAccess(tx, tenantId, actorId, order.locationId))) {
         throw new NotFoundException('Price approval not found.');
@@ -307,8 +323,28 @@ export class PriceApprovalsService {
     price?: number,
   ): Promise<PriceApprovalResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
+      // F6-H2 — canonical lock order `orders` -> `price_approvals` -> `order_items`:
+      //  1. read the request WITHOUT a lock, only to learn which order it belongs to (tenant-filtered; a foreign or missing id is a 404);
+      //  2. lock that ORDER first — the same first lock `confirm`, `cancel` and `request` take, so this call can neither deadlock
+      //     with them nor recalculate the order totals while another writer of the same order is mid-flight;
+      //  3. only then lock the request itself, and re-validate everything on the locked rows.
+      // The location scope (F6-H1) is decided on the LOCKED order row, before anything else is read or written and before any
+      // status-dependent answer (so not even the idempotent early return below can reveal a request of an unassigned location).
+      const probe = await this.priceApprovalsRepository.findById(tx, tenantId, id);
+      if (!probe) {
+        throw new NotFoundException('Price approval not found.');
+      }
+      const order = await this.ordersRepository.lockById(tx, tenantId, probe.orderId);
+      if (!order) {
+        throw new NotFoundException('Price approval not found.');
+      }
+      // Same rule as the reads — 404 like a missing request. The founding Administrador is unrestricted; any other approver
+      // (Supervisor, ...) needs the order's location among its assignments.
+      if (!(await this.locationAuthorizationService.canAccess(tx, tenantId, actorId, order.locationId))) {
+        throw new NotFoundException('Price approval not found.');
+      }
       const existing = await this.priceApprovalsRepository.lockById(tx, tenantId, id);
-      if (!existing) {
+      if (!existing || existing.orderId !== order.id) {
         throw new NotFoundException('Price approval not found.');
       }
       // Owner decision (ADR-0022, amendment of 2026-10-26): there is no separation-of-duties block —

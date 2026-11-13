@@ -23,7 +23,10 @@ export const VIEW_ALL_ORDERS_PERMISSION = 'sales.orders.view_all';
  *  - the **approvers** (`pricing.discount.approve`) read the whole approvals queue — it is their work queue;
  *  - the **warehouse** (`inventory.returns.manage`, the holders of inspect/resolve) read every return — they process them.
  * `sales.orders.view_all` widens the read of both (it is the "see every seller's documents" permission) but, as everywhere,
- * grants no action. The location scope (ADR-0024/0035) and the tenant boundary still apply on top. No new permission is introduced.
+ * grants no action. The tenant boundary and the location scope (ADR-0024/0035) always apply on top — for the approvers too: holding
+ * `pricing.discount.approve` is NOT global access; only the founding Administrador reaches every location without assignments, any other
+ * approver (a Supervisor, ...) only the locations assigned to them, for reading AND for resolving (owner decision, FASE 19 / F6-H1).
+ * No new permission is introduced.
  */
 export const APPROVER_PERMISSION = 'pricing.discount.approve';
 export const RETURNS_WORKFLOW_PERMISSION = 'inventory.returns.manage';

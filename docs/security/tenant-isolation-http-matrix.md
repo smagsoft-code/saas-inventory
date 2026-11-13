@@ -138,7 +138,7 @@ payments, stock, `RETURN` movements, outbox events and audit rows are unchanged.
 | APR-09 | same | anonymous; no permission | 401; 403 | ✔ |
 | APR-10 | `…/approve`, `…/reject`, `POST /orders/:id/confirm` | a seller approving/rejecting; Administrador approving; owner confirming | 403; 200; 200 (approver capabilities unchanged) | ✔ |
 | APR-11 | `GET /price-approvals[/:id]` | seller reads own vs another seller's request; filters (`orderId`, `status`); hidden vs missing | own only in list **and totals** and by id; a hidden request answers exactly like a missing one (same body); filters cannot widen | ✔ |
-| APR-12 | same | approvers (Supervisor, Administrador, seller + approver), Vendedor + `view_all`; `view_all` alone; no permission; anonymous | whole queue / 403 / 403 / 401 | ✔ |
+| APR-12 | same | approvers (Supervisor, Administrador, seller + approver), Vendedor + `view_all`; `view_all` alone; no permission; anonymous | whole queue across sellers, within the caller's location scope (these actors share the fixture's single location; the Administrador is unrestricted) / 403 / 403 / 401 | ✔ |
 | APR-13 | same | list vs by-id for every viewer; another tenant | never listed-yet-404 nor retrievable-yet-unlisted; other tenant sees nothing | ✔ |
 | APR-14 | `GET /reports/approvals-summary` | a seller | 403 (approver-only: no aggregate path around the list scope) | ✔ |
 | RET-01 | `POST /sales-returns` | owner, own confirmed order | 201; 1 return, 1 item, 1 event, 1 audit; **no stock movement until resolve** | ✔ |
@@ -160,7 +160,7 @@ payments, stock, `RETURN` movements, outbox events and audit rows are unchanged.
 
 ### Approver and warehouse workflows (cross-seller attack matrix)
 
-`approve`/`reject` and `inspect`/`resolve` are **not** seller-scoped by design: they are gated by their functional permission (and the location scope for the warehouse). Each case reads the database back after a refusal (status, dispositions, line price/total, payments, stock, `RETURN` movements, outbox events, audit).
+`approve`/`reject` and `inspect`/`resolve` are **not** seller-scoped by design: they are gated by their functional permission and by the location scope — the warehouse by the disposition location, the approvers by the order's location (the founding Administrador is unrestricted; a Supervisor or any other approver only its assigned locations — ADR-0040 amendment, 2026-11-06). Each case reads the database back after a refusal (status, dispositions, line price/total, payments, stock, `RETURN` movements, outbox events, audit).
 
 | Case | Endpoint | Probe | Expected | Observed |
 | --- | --- | --- | --- | --- |
@@ -171,6 +171,11 @@ payments, stock, `RETURN` movements, outbox events and audit rows are unchanged.
 | APV-05 | same | reject after approve; repeat; request of a cancelled order | 409; idempotent / 409; no extra event or audit | ✔ |
 | APV-06 | `…/approve` with `{ price }` | seller vs approver | seller: 403, line unchanged; approver: 200, line price updated | ✔ |
 | APV-07 | same | approve ‖ reject; approve ‖ approve; approver ‖ seller | one 200 + one 409; one event; 200 + 403 | ✔ |
+| APV-08 | `GET/POST /price-approvals[/:id[/approve\|reject]]` (F6-H1, `f6-h1-approval-location-scope`) | Administrador with no assignments, at another location: list, detail, approve with a price edit, reject | whole tenant visible; 200 / 200; line price and totals updated, a rejection leaves them untouched | ✔ (8/8, owner's F19 run) |
+| APV-09 | same | Supervisor assigned to location 1: location 1 vs location 2 (read, approve with edit, reject); Supervisor with no assignment: both locations | location 1: 200; location 2 and unassigned: 404 identical to a missing id, request / line / totals unchanged; unassigned sees an empty queue | ✔ (8/8) |
+| APV-10 | same + `GET /reports/approvals-summary` | Vendedor (request only) approving / rejecting; anonymous; another tenant; the report per audience | 403 / 401; 404 with no change; Administrador whole tenant, assigned Supervisor its location, unassigned 0, foreign `locationId` 403 | ✔ (8/8) |
+| APV-11 | `…/approve` with `{ price }` and `POST /orders/:id/confirm` (F6-H2, `f6-h2-approval-totals-concurrency`) | two concurrent edits of different lines; confirm ‖ approval-with-edit; approve ‖ approve; approve ‖ reject; a waiting approval's locks | both edits kept, totals = sums of the lines; no deadlock (confirm 409, approval 200); exactly one resolution, one event, one audit; the waiting approval holds neither the request nor the lines | ✔ (8/8, owner's F19 run) |
+| APV-12 | regression of the suites that create or resolve approvals after the location assignment of the approvers | `sales-exceptional-pricing`, `sales-events`, `sales-summary-exceptional`, `sales-transition-concurrency`, `approvals-summary` | all pass with the Supervisors assigned to the order's location | ✔ (5 files, 77/77 — run by the owner on the isolated F19 instance, no reset; per-suite split not reported) |
 | RTW-01 | `POST /sales-returns/:id/inspect|resolve` | owner and another seller | 403; nothing changes | ✔ |
 | RTW-02 | same | `view_all` alone, Vendedor + `view_all`, no permission, anonymous | 403 / 403 / 403 / 401 | ✔ |
 | RTW-03 | same | Bodega (with its location) processes another seller's return | 200 / 200; one `RETURN` movement, stock +quantity, one event, one audit each | ✔ |
@@ -181,7 +186,7 @@ payments, stock, `RETURN` movements, outbox events and audit rows are unchanged.
 
 
 **Behaviour change:** the default **Supervisor** (no `sales.orders.view_all`) can no longer **create or cancel** a return, nor confirm /
-cancel an order, for another seller's order — it keeps the whole approvals queue (`pricing.discount.approve`) and every return
+cancel an order, for another seller's order — it keeps the approvals queue across sellers (`pricing.discount.approve`, limited to its assigned locations — only the Administrador is global) and every return
 (`inventory.returns.manage`), and still approves, rejects, inspects and resolves. A tenant that wants Supervisors to act across sellers
 grants `sales.orders.view_all`. Policy and rationale: [ADR-0040](../decisions/0040-seller-scope-for-order-derived-operations.md). Sellers'
 approvals and returns screens now show their own documents only.

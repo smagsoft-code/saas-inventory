@@ -32,13 +32,14 @@ inferred.
    to its actor (the request hash includes the actor), so another user replaying a key gets a conflict, never the stored return.
 2. **Reads of price-approval requests** — a requester sees the requests on their own orders. **Approvers**
    (`pricing.discount.approve`) keep the whole queue — it is their work queue — and `view_all` widens it. List, totals and
-   lookup by id use the same predicate.
+   lookup by id use the same predicate. *"Whole queue" means across SELLERS; it does not mean across LOCATIONS — see the
+   amendment of 2026-11-06 at the end: the location scope (ADR-0024/0035) applies to approvers too.*
 3. **Reads of sales returns** — a seller sees the returns of their own orders. The **warehouse** (`inventory.returns.manage`, the
    holders of inspect/resolve) keeps every return, bounded by the location scope (ADR-0024/0035), and `view_all` widens it. The
    `returns-summary` report carries the same predicate, so an aggregate never reveals what the list hides.
 4. **Not seller-scoped, by design** — `approve` / `reject` (approvers) and `inspect` / `resolve` (warehouse) act across sellers; they
-   are gated by their functional permission (and, for the warehouse, the location scope), and a seller, `view_all` alone or
-   another tenant cannot call them.
+   are gated by their functional permission and by the location scope (the warehouse for the disposition location; the approvers for
+   the order's location — amendment of 2026-11-06), and a seller, `view_all` alone or another tenant cannot call them.
 5. **Inventory ledger references** (amendment, FASE 19, 2026-10-26) — the movement list (`GET /inventory/movements`) and the Kardex
    (`GET /reports/kardex` and its xlsx / pdf export) label order and return movements with their document number, the order uuid
    (`referenceId`) and the actor. They are `inventory.view` reads, a permission sellers hold, so they follow the same scope:
@@ -73,3 +74,27 @@ inferred.
   same location.
 - **Scope the approver / warehouse routes by seller too:** rejected — it would stop approvers and warehouse staff from doing their
   work.
+
+## Amendment (FASE 19 / F6-H1, 2026-11-06, owner decision) — price approvals follow the user's assigned locations
+
+"The approvers keep the whole queue" above is a statement about **sellers** (an approver is not limited to the orders they placed).
+It is **not** a grant of access to every location. Definitive rule for reading, approving, rejecting and price-editing a price-approval
+request (`GET /price-approvals[/:id]`, `POST /price-approvals/:id/approve|reject`) and for `GET /reports/approvals-summary`:
+
+- the founding **Administrador** (system-default role, ADR-0035's exception) reaches the requests of **every location of its tenant**,
+  with or without location assignments — the only global exception;
+- a **Supervisor**, or any other holder of `pricing.discount.approve`, reaches only the requests whose **order's location is among
+  the locations assigned to them** (ADR-0024/0035: none assigned = nothing). Holding the permission is not global access;
+- a request outside that scope answers **404**, the same as a missing one, for the reads and for `approve` / `reject` alike (the scope
+  is decided before any status-dependent answer, so even the idempotent re-resolution of a hidden request is a 404); the report answers
+  403 when a location outside the assignments is requested, and aggregates only the assigned locations otherwise;
+- a **Vendedor** files requests with `pricing.discount.request` but cannot approve or reject without `pricing.discount.approve`
+  (403 at the route); the seller scope of its own reads is unchanged;
+- no new permission and no change to RBAC; tenant isolation and every functional permission are unchanged.
+
+Verified: `apps/api/test/security/f6-h1-approval-location-scope.integration.test.ts` (8/8 on the isolated F19 profile) and
+`price-approvals.service.spec.ts` (41/41).
+
+Implementation: `PriceApprovalsService.list` / `getById` / `resolve` (`apps/api/src/sales/pricing/price-approvals.service.ts`) — `resolve`
+checks the location on the order row it has just locked. Earlier in the same phase the reads were already location-scoped and the
+resolution was not (finding H1); a brief interim version made the queue global for every approver, which this rule replaces.

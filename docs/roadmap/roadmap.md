@@ -413,7 +413,9 @@ explicit review/commit.
   cases — no cross-tenant access succeeded; two defects found and fixed (`FINDING-VA-WRITE-SCOPE` P2,
   `FINDING-IMP-FOREIGN-REF-500` P3). A follow-up sweep of `POST /price-approvals` and `POST /sales-returns` (23 cases) found
   four more intra-tenant seller-scope gaps (`FINDING-SELLER-SCOPE-APPROVALS-RETURNS`: 3 × P2, 1 × P3), all fixed. The owner then decided the **read** scope of
-  approvals (own orders; approvers keep the queue) and returns (own orders; the warehouse keeps every return; `view_all` widens both) —
+  approvals (own orders; approvers keep the queue across sellers, **within their location scope — only the Administrador is global**, ADR-0040
+  amendment of 2026-11-06; F6-H1 integration 8/8 and F6-H2 lock-order/totals 8/8 and the five affected regression suites 77/77 (5 files; run by the owner) on the isolated F19 profile —
+  `GAP-F19-RLS-IDOR-DEPTH` stays open; F6 H3–H6 stay open; FASE 19 is not closed) and returns (own orders; the warehouse keeps every return; `view_all` widens both) —
   applied and verified ([ADR-0040](../decisions/0040-seller-scope-for-order-derived-operations.md)); `approve` / `reject` / `inspect` / `resolve`
   were attacked cross-seller with no defect found. **This is not "FASE 19 complete" nor "tenant isolation validated" system-wide.**
   Closed with evidence on 2026-10-26: `GAP-F19-PARSE-UUID`, `GAP-F19-EMPTY-BODY`,

@@ -79,8 +79,9 @@ export class ApprovalsReportService {
 
     return withTenantTransaction(tenantId, async (tx) => {
       const timezone = await this.resolveTenantTimezone(tx, tenantId);
-      // Same location scope as the writes (ADR-0024/0035): a restricted caller never aggregates
-      // beyond their assigned locations, and asking for another one is a 403.
+      // Same location scope as the list, the detail and the writes of the approvals (ADR-0024/0035, F6-H1): holding
+      // `pricing.discount.approve` is not global access — only the founding Administrador aggregates every location of its
+      // tenant; any other approver never aggregates beyond their assigned locations, and asking for another one is a 403.
       const readScope = await this.locationAuthorizationService.resolveReadScope(tx, tenantId, actorId, query.locationId);
       const range = query.dateFrom ? localDayRangeToUtc(query.dateFrom, query.dateTo, timezone) : toHalfOpenRange(from, to);
 

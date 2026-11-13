@@ -56,7 +56,8 @@ function build() {
   const priceApprovalsRepository = {
     create: vi.fn().mockResolvedValue(PENDING_ROW),
     nextApprovalNumber: vi.fn().mockResolvedValue('APR-001'),
-    findById: vi.fn(),
+    // the unlocked probe `resolve` reads first, only to learn the parent order (F6-H2); tests override it where the read matters
+    findById: vi.fn().mockResolvedValue(PENDING_ROW),
     lockById: vi.fn(),
     lockByOrder: vi.fn(),
     listByTenant: vi.fn(),
@@ -112,6 +113,7 @@ function build() {
     usersRepository,
     pricePoliciesRepository,
     domainEventPublisher,
+    locationAuthorizationService,
   };
 }
 
@@ -284,6 +286,84 @@ describe('PriceApprovalsService.approve / reject', () => {
     expect(ordersRepository.updateTotals).not.toHaveBeenCalled();
   });
 
+  it('F6-H2: locks the parent ORDER before the approval row, and only then writes the line and the order totals (orders -> price_approvals -> order_items)', async () => {
+    const { service, priceApprovalsRepository, orderItemsRepository, ordersRepository } = build();
+    priceApprovalsRepository.lockById.mockResolvedValue(PENDING_ROW);
+    priceApprovalsRepository.resolveIfPending.mockResolvedValue({ ...PENDING_ROW, status: 'approved', approvedBy: APPROVER, requestedPrice: '90.00', discountAmount: '60.00' });
+    await service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META, 90);
+    const first = (mock: { mock: { invocationCallOrder: number[] } }) => mock.mock.invocationCallOrder[0]!;
+    expect(ordersRepository.lockById).toHaveBeenCalledWith(expect.anything(), TENANT, 'order-1');
+    expect(first(ordersRepository.lockById)).toBeLessThan(first(priceApprovalsRepository.lockById));
+    expect(first(priceApprovalsRepository.lockById)).toBeLessThan(first(orderItemsRepository.updatePriceWhilePending));
+    expect(first(orderItemsRepository.updatePriceWhilePending)).toBeLessThan(first(ordersRepository.updateTotals));
+  });
+
+  it('F6-H2: rejecting also locks the order first, and never touches the line or the totals', async () => {
+    const { service, priceApprovalsRepository, orderItemsRepository, ordersRepository } = build();
+    priceApprovalsRepository.lockById.mockResolvedValue(PENDING_ROW);
+    priceApprovalsRepository.resolveIfPending.mockResolvedValue({ ...PENDING_ROW, status: 'rejected', approvedBy: APPROVER });
+    await service.reject(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META);
+    expect(ordersRepository.lockById.mock.invocationCallOrder[0]!).toBeLessThan(priceApprovalsRepository.lockById.mock.invocationCallOrder[0]!);
+    expect(orderItemsRepository.updatePriceWhilePending).not.toHaveBeenCalled();
+    expect(ordersRepository.updateTotals).not.toHaveBeenCalled();
+  });
+
+  it('F6-H2: an unknown or foreign request id is a 404 decided BEFORE any lock is taken', async () => {
+    const { service, priceApprovalsRepository, ordersRepository } = build();
+    priceApprovalsRepository.findById.mockResolvedValue(undefined);
+    await expect(service.approve(TENANT, APPROVER, APPROVE_PERMS, 'missing', META)).rejects.toThrow(NotFoundException);
+    expect(ordersRepository.lockById).not.toHaveBeenCalled();
+    expect(priceApprovalsRepository.lockById).not.toHaveBeenCalled();
+  });
+
+  it('F6-H2: the request is re-validated after the locks — gone, or moved to another order, is a 404 and nothing is written', async () => {
+    const { service, priceApprovalsRepository, ordersRepository } = build();
+    priceApprovalsRepository.lockById.mockResolvedValue(undefined);
+    await expect(service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META)).rejects.toThrow(NotFoundException);
+    priceApprovalsRepository.lockById.mockResolvedValue({ ...PENDING_ROW, orderId: 'another-order' });
+    await expect(service.reject(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META)).rejects.toThrow(NotFoundException);
+    ordersRepository.lockById.mockResolvedValue(undefined);
+    await expect(service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META)).rejects.toThrow(NotFoundException);
+    expect(priceApprovalsRepository.resolveIfPending).not.toHaveBeenCalled();
+  });
+
+  it('F6-H1: approving, price-editing and rejecting follow the location scope — a request of an unassigned location is a 404 and nothing is written', async () => {
+    const { service, priceApprovalsRepository, orderItemsRepository, ordersRepository, locationAuthorizationService } = build();
+    ordersRepository.lockById.mockResolvedValue({ id: 'order-1', status: 'pending', tenantId: TENANT, placedByUserId: REQUESTER, locationId: 'loc-1' });
+    locationAuthorizationService.canAccess.mockResolvedValue(false);
+    priceApprovalsRepository.lockById.mockResolvedValue(PENDING_ROW);
+    await expect(service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META)).rejects.toThrow(NotFoundException);
+    await expect(service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META, 90)).rejects.toThrow(NotFoundException);
+    await expect(service.reject(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META)).rejects.toThrow(NotFoundException);
+    expect(locationAuthorizationService.canAccess).toHaveBeenCalledWith(expect.anything(), TENANT, APPROVER, 'loc-1');
+    expect(priceApprovalsRepository.lockById).not.toHaveBeenCalled(); // refused before the approval row is even locked
+    expect(priceApprovalsRepository.resolveIfPending).not.toHaveBeenCalled();
+    expect(orderItemsRepository.updatePriceWhilePending).not.toHaveBeenCalled();
+    expect(ordersRepository.updateTotals).not.toHaveBeenCalled();
+  });
+
+  it('F6-H1: the scope answer precedes the idempotent answer — an already-approved request of an unassigned location is a 404, not a 200', async () => {
+    const { service, priceApprovalsRepository, locationAuthorizationService } = build();
+    locationAuthorizationService.canAccess.mockResolvedValue(false);
+    priceApprovalsRepository.findById.mockResolvedValue({ ...PENDING_ROW, status: 'approved', approvedBy: APPROVER });
+    priceApprovalsRepository.lockById.mockResolvedValue({ ...PENDING_ROW, status: 'approved', approvedBy: APPROVER });
+    await expect(service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META)).rejects.toThrow(NotFoundException);
+  });
+
+  it('F6-H1: the order is locked first and its location is checked on the LOCKED row, then the approval is locked (orders -> price_approvals)', async () => {
+    const { service, priceApprovalsRepository, ordersRepository, locationAuthorizationService } = build();
+    priceApprovalsRepository.lockById.mockResolvedValue(PENDING_ROW);
+    priceApprovalsRepository.resolveIfPending.mockResolvedValue({ ...PENDING_ROW, status: 'approved', approvedBy: APPROVER });
+    ordersRepository.lockById.mockResolvedValue({ id: 'order-1', status: 'pending', tenantId: TENANT, placedByUserId: REQUESTER, locationId: 'loc-9' });
+    await service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META);
+    expect(locationAuthorizationService.canAccess).toHaveBeenCalledWith(expect.anything(), TENANT, APPROVER, 'loc-9');
+    const order = ordersRepository.lockById.mock.invocationCallOrder[0]!;
+    const access = locationAuthorizationService.canAccess.mock.invocationCallOrder[0]!;
+    const approval = priceApprovalsRepository.lockById.mock.invocationCallOrder[0]!;
+    expect(order).toBeLessThan(access);
+    expect(access).toBeLessThan(approval);
+  });
+
   it('discards a computed price edit when the approval CAS loses the race', async () => {
     const { service, priceApprovalsRepository, orderItemsRepository, ordersRepository } = build();
     priceApprovalsRepository.lockById.mockResolvedValue(PENDING_ROW);
@@ -425,6 +505,39 @@ describe('PriceApprovalsService — read scope (owner decision: seller own / app
     const missing = await service.getById(TENANT, REQUESTER, REQUEST_PERMS, 'pa-x').catch((e: Error) => e);
     expect(hidden).toBeInstanceOf(NotFoundException);
     expect((hidden as Error).message).toBe((missing as Error).message);
+  });
+
+  it('F6-H1 list: approvers get the location scope too (not a global queue) — the scope is resolved for them and passed to the query', async () => {
+    const { service, priceApprovalsRepository, locationAuthorizationService } = build();
+    priceApprovalsRepository.listByTenant.mockResolvedValue(EMPTY_PAGE);
+    locationAuthorizationService.resolveReadScope.mockResolvedValue({ locationIds: ['loc-1'] } as never);
+    await service.list(TENANT, 'approver-1', APPROVE_PERMS, QUERY);
+    expect(locationAuthorizationService.resolveReadScope).toHaveBeenCalledWith(expect.anything(), TENANT, 'approver-1', undefined);
+    expect(priceApprovalsRepository.listByTenant.mock.calls[0]![2]).toMatchObject({ locationIds: ['loc-1'] });
+    // still no SELLER scope for an approver (ADR-0040): the whole queue of the locations it may see
+    expect((priceApprovalsRepository.listByTenant.mock.calls[0]![2] as { placedByUserId?: string }).placedByUserId).toBeUndefined();
+  });
+
+  it('F6-H1 list: an unrestricted caller (the founding Administrador) gets no location narrowing', async () => {
+    const { service, priceApprovalsRepository } = build();
+    priceApprovalsRepository.listByTenant.mockResolvedValue(EMPTY_PAGE);
+    await service.list(TENANT, 'admin-1', APPROVE_PERMS, QUERY); // the default mock models the unrestricted answer: {}
+    expect(priceApprovalsRepository.listByTenant.mock.calls[0]![2]).toMatchObject({ locationId: undefined, locationIds: undefined });
+  });
+
+  it('F6-H1 getById: an approver outside the request\'s location gets the 404 of a missing request; with access it reads it', async () => {
+    const { service, ordersRepository, priceApprovalsRepository, locationAuthorizationService } = build();
+    priceApprovalsRepository.findById.mockResolvedValue(PENDING_ROW);
+    ordersRepository.findById.mockResolvedValue({ ...OWN_ORDER, locationId: 'loc-2' });
+    locationAuthorizationService.canAccess.mockResolvedValue(false);
+    const hidden = await service.getById(TENANT, 'approver-1', APPROVE_PERMS, 'pa-1').catch((e: Error) => e);
+    priceApprovalsRepository.findById.mockResolvedValue(undefined);
+    const missing = await service.getById(TENANT, 'approver-1', APPROVE_PERMS, 'pa-x').catch((e: Error) => e);
+    expect(hidden).toBeInstanceOf(NotFoundException);
+    expect((hidden as Error).message).toBe((missing as Error).message);
+    priceApprovalsRepository.findById.mockResolvedValue(PENDING_ROW);
+    locationAuthorizationService.canAccess.mockResolvedValue(true);
+    await expect(service.getById(TENANT, 'approver-1', APPROVE_PERMS, 'pa-1')).resolves.toBeDefined();
   });
 
   it('getById: an approver and a view_all holder read a request on another seller\'s order', async () => {

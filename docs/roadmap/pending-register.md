@@ -299,8 +299,9 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   list) — those reads were scoped by location only (`ISO-APR-11` / `ISO-RET-12` observations).
 - **Decision (owner):** approvals — **option B** with an exception for approvers; returns — **option C**. Recorded as
   [ADR-0040](../decisions/0040-seller-scope-for-order-derived-operations.md); **no new permission**.
-  - Approval requests: a seller sees only the requests on their own orders; `pricing.discount.approve` keeps the whole queue; `view_all`
-    widens it; `view_all` alone does not open the queue (still needs `pricing.discount.request` or `.approve`) and grants no action.
+  - Approval requests: a seller sees only the requests on their own orders; `pricing.discount.approve` keeps the queue across sellers
+    (**within the holder's location scope** — see the 2026-11-06 amendment below); `view_all` widens the seller scope; `view_all` alone does
+    not open the queue (still needs `pricing.discount.request` or `.approve`) and grants no action.
   - Sales returns: a seller sees the returns of their own orders; `inventory.returns.manage` (warehouse) keeps every return, bounded by its
     location scope; `view_all` widens it; it grants no inspect/resolve. The `returns-summary` aggregate carries the same predicate.
   - Common: the scope is a SQL predicate (list **and totals**) and a 404 by id with the **same body as a missing resource**; tenant
@@ -312,7 +313,42 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 - **Behaviour change / tests touched:** the default Supervisor keeps the queue and every return; sellers' screens show only their own
   documents. One existing test (`GET /price-approvals is gated by @RequireAnyPermission`) had the Administrador file the request and a
   Vendedor read it — it now has the Vendedor own the order, so it still proves the permission gate.
-- **Status:** `closed-with-evidence`.
+- **Amendment 2026-11-06 (F6-H1, owner decision — location scope of the approvers):** "keeps the queue" is about **sellers**, not locations.
+  The founding **Administrador** reaches every location of its tenant (ADR-0035's exception); a **Supervisor** or any other holder of
+  `pricing.discount.approve` reaches only the requests whose order's location is **among its assigned locations** (none = nothing), for
+  list, by-id read, `approve`, `reject`, the price edit and `GET /reports/approvals-summary` alike; out of scope = 404 (403 for a foreign
+  `locationId` filter on the report). A Vendedor may file requests but never approve/reject. Before this, `resolve` did not check the
+  location while the reads did (finding H1 of the F6 audit). Code: `PriceApprovalsService.list/getById/resolve`. Tests rewritten:
+  `f6-h1-approval-location-scope.integration.test.ts`; existing suites whose Supervisors approve now assign them the order's location. See the
+  amendment of [ADR-0040](../decisions/0040-seller-scope-for-order-derived-operations.md).
+- **Evidence (F6-H1, 2026-11-06):** `f6-h1-approval-location-scope.integration.test.ts` **8/8** — Administrador global within its tenant (list, detail,
+  approve with price edit, reject at another location); Supervisor assigned to location 1 resolves location 1 and gets 404 (identical to a missing id,
+  no write) on location 2; Supervisor with no assignment sees nothing; Vendedor 403 / anonymous 401; other tenant 404; `approvals-summary` follows the
+  same scope — run with the F19 profile without reset (`vitest.integration.f19.noreset.f6.config.ts`) against `127.0.0.1:55460/saas_inventory_f19_test`
+  (results supplied by the owner); `price-approvals.service.spec.ts` 41/41; ESLint and both `tsc` passes clean.
+- **Regression evidence (executed by the owner, not by the assistant):** the five suites touched by the new location assignments —
+  `sales-exceptional-pricing`, `sales-events`, `sales-summary-exceptional`, `sales-transition-concurrency`, `approvals-summary` — were run with the
+  no-reset configuration `vitest.integration.f19.noreset.regression.config.ts` against the isolated F19 instance
+  `127.0.0.1:55460/saas_inventory_f19_test`: **Test Files 5 passed (5); Tests 77 passed (77); 0 failed** (started 11:41:47, duration 39.20 s). The
+  per-suite split was not reported; the result is the aggregate above.
+- **Status:** `closed-with-evidence` (2026-10-26 part); the 2026-11-06 amendment is **verified**: H1 integration 8/8, five regression suites 77/77 (owner's runs),
+  unit 41/41. This does not close FASE 19 nor `GAP-F19-RLS-IDOR-DEPTH`.
+
+### FINDING-F6-H2-APPROVAL-LOCK-ORDER *(new, 2026-11-06 — F6 audit H2-A / H2-B; fixed and verified)*
+
+- **Found (dynamic, before the fix):** two concurrent approvals editing different lines of one order left `orders.subtotal/discount_total/total`
+  at 148 / 92 / 148 while the lines summed to 153 / 87 / 153 (lost update); an approval-with-edit racing `confirm` made PostgreSQL abort the
+  confirmation with a deadlock (HTTP 500). Cause: `PriceApprovalsService.resolve` locked `price_approvals` first and rewrote the order totals without
+  the `orders` lock, inverting the documented order of `confirm`.
+- **Fix:** one canonical order for every writer, `orders` → `price_approvals` → `order_items` → `inventory_balances`; `resolve` reads the request
+  unlocked, locks the order, locks the request and re-validates; `OrdersService.cancel` marks pending requests `cancelled` before releasing stock.
+- **Evidence:** `f6-h2-approval-totals-concurrency.integration.test.ts` **8/8** (owner's run on the F19 profile without reset): both edits kept and
+  totals equal the sums of the lines; `confirm` ‖ approval-with-edit with no deadlock (confirm 409, approval 200); a waiting approval holds neither the
+  request nor the lines; approve ‖ approve and approve ‖ reject resolve exactly once (one event, one audit row). Unit 41/41.
+- **Still open from the same audit (not touched):** H3 no default hard floor, H4 best-effort audit, H5 stale self-approval wording, H6 flat
+  `.approve` grant. **`GAP-F19-RLS-IDOR-DEPTH` stays open; FASE 19 is not closed.**
+- **Status:** `closed-with-evidence` for H2 (8/8); the regression suites of the previous entry passed (5 files, 77 tests, owner's run on F19).
+  H3, H4, H5, H6 and `GAP-F19-RLS-IDOR-DEPTH` remain **open**.
 
 ### FINDING-APPROVER-WAREHOUSE-WORKFLOWS *(new — result of the cross-seller attack matrix, no defect)*
 
