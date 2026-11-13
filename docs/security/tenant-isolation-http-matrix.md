@@ -338,10 +338,128 @@ The evidence is the **text extracted from the real PDF** (`pdfText`), never the 
 
 Observation (not a leak, pre-existing): with ids that do not belong to the caller's tenant the export answers **200 with an empty PDF** rather than 404 (the same contract as the xlsx, `ISO-EXP-07`). It is indistinguishable from an unknown id and echoes only the `locationId` the caller sent.
 
+## Database-level RLS traceability matrix (FASE 19, `GAP-F19-RLS-IDOR-DEPTH` — **OPEN**, 2026-11-06)
+
+Documentation only. The table list is `TENANT_TABLES_CHILDREN_FIRST` / `TENANT_TABLE_NAMES` of `apps/api/src/database/tenant-tables.ts` (45 tables, in that file's order);
+the per-table cells were read from the test sources (`SWEEP`, `COVERED_ELSEWHERE` and `cases` of the suites, the DELETE fixtures), not from any SQL result. All run results are
+**supplied by the owner (run on the isolated F19 instance); none was executed by Claude**; the results of S1/S2 are as recorded by the static audit of 2026-11-06 (owner-reported,
+not re-verified here).
+
+**Facts reported by the owner (catalog queries run by the owner, not by Claude):**
+- Role `app_tenant`: `rolcanlogin=true`, `rolsuper=false`, `rolbypassrls=false`, `rolinherit=true`, `rolcreaterole=false`, `rolcreatedb=false`, no additional memberships.
+  (Migration `0000` creates it with `CREATE ROLE app_tenant WITH LOGIN` and no explicit attributes — the values come from PostgreSQL defaults, observed, not declared.)
+- 45 tenant tables; RLS enabled 45/45; RLS forced 45/45; 0 pending.
+- Effective privileges of `app_tenant`: SELECT 45/45, INSERT 45/45, UPDATE on `tenant_id` 33/45, DELETE 12/45.
+
+**Suites (legend).** *Corrected 2026-11-06 after a static audit of the connection types.* S1 `rls-sweep`, S2 `multi-tenancy-rls` and I `rls-insert-check` (187/187) connect **directly** through
+`getAppTenantClient()` (`TEST_APP_TENANT_DATABASE_URL`). U `rls-update-check` (138 passed, 48 skipped) and S3 `rls-select-delete-check` (44/44) use `f19_admin` + `SET LOCAL ROLE app_tenant`.
+The direct suites do **not** assert `current_user` inside the session: that the role is `app_tenant` is **inferred** from the URL validated by `target-guard.ts` (which requires it to name `app_tenant`).
+(An earlier version of this section listed I as `SET ROLE`; that was wrong.)
+- **I:** 45 POSITIVE + 45 CONTROL + 45 NEGATIVE foreign `tenant_id` + 45 NEGATIVE no-context + 2 `NULL` (`audit_log`, `event_outbox`) + 5 guards. Rejection = `42501` with no constraint name,
+  RLS attributed by exclusion (INSERT granted, no INSERT trigger, CONTROL valid). Only the NEGATIVE cases are isolation evidence.
+- **U:** 33 tables with UPDATE on `tenant_id`. DYNAMIC: `session_replication_role = replica` silences `prevent_tenant_id_change` so the A→B change reaches RLS `WITH CHECK` (`42501`);
+  CONTRAST with the trigger active: `P0001` (trigger, **not** RLS). **Attribution limit:** replica mode is a superuser-only device that isolates RLS from the trigger; it is not how
+  `app_tenant` runs in production, and a direct `app_tenant` login cannot reproduce it. 12 tables are skipped (no UPDATE on `tenant_id`). LEGIT/CONTROL are not isolation proof.
+- **S3:** A/B scope on `event_outbox` and `audit_log` (each tenant sees exactly its 2 own rows, none of the other tenant's, no global `NULL` rows; the superuser sees the controls);
+  no-context SELECT empty on 7 tables (`categories`, `brands`, `customers`, `users`, `tenant_settings`, `tenant_logos`, `event_outbox`); DELETE on 12 tables (foreign DELETE refused/0 rows,
+  target intact; own DELETE succeeds, B intact — positive control); `auth_refresh_tokens` and `event_outbox`: DELETE `42501` = **GRANT, not RLS**.
+
+| # | Table | RLS+FORCE | SELECT (evidence · suite) | INSERT | UPDATE | DELETE | Notes |
+|---|---|---|---|---|---|---|---|
+| 1 | `tenant_settings` | yes | own-only + PK: S2; no-context empty: S3 | I | U dynamic; foreign UPDATE 0 rows: S2 | GRANT-only (`42501`, S2) | singleton per tenant |
+| 2 | `tenant_logos` | yes | own-only + PK: S2; no-context empty: S3 | I | U dynamic; foreign UPDATE 0 rows: S2 | **dynamic**: S2 (0 rows) + S3 (foreign refused, own deleted) | one of the 12 DELETE tables |
+| 3 | `auth_refresh_tokens` | yes | own-only + PK + no-context: S2 | I | U dynamic; foreign revoke 0 rows: S2 | GRANT-only (`42501`, S3-D) | no DELETE privilege |
+| 4 | `import_job_rows` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 5 | `import_jobs` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 6 | `import_mapping_templates` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | **dynamic**: S1 + S3 | |
+| 7 | `sales_return_items` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 8 | `sales_returns` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 9 | `price_approvals` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 10 | `order_payments` | yes | S1 | I | **excluded** (no UPDATE; GRANT-only, S1 `42501`) | GRANT-only (S1) | append-only |
+| 11 | `order_items` | yes | S1 | I | **excluded** (UPDATE only on 4 columns, migration 0040; foreign 0 rows on a granted column: S1) | **dynamic**: S1 + S3 | |
+| 12 | `orders` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 13 | `cart_items` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | **dynamic**: S1 + S3 | |
+| 14 | `carts` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | **dynamic**: S1 + S3 | |
+| 15 | `inventory_transfer_receipt_items` | yes | S1 | I | **excluded** (GRANT-only, S1 `42501`) | GRANT-only (S1) | append-only |
+| 16 | `inventory_transfer_receipts` | yes | S1 | I | **excluded** (GRANT-only, S1 `42501`) | GRANT-only (S1) | append-only |
+| 17 | `inventory_transfer_items` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | **dynamic**: S1 + S3 | |
+| 18 | `inventory_transfers` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 19 | `inventory_movements` | yes | S1 | I | **excluded** (GRANT-only, S1 `42501`) | GRANT-only (S1) | append-only ledger |
+| 20 | `inventory_balances` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 21 | `product_price_history` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 22 | `product_images` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | **dynamic**: S1 + S3 | |
+| 23 | `product_serials` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | out of MVP scope (ADR-0039) |
+| 24 | `product_lots` | yes | S1 | I | **excluded** (GRANT-only, S1 `42501`) | GRANT-only (S1) | out of MVP scope (ADR-0039) |
+| 25 | `product_variants` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 26 | `products` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 27 | `category_attributes` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | **dynamic**: S1 + S3 | composite key, no `id` |
+| 28 | `attribute_options` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 29 | `attribute_definitions` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 30 | `categories` | yes | own-only + PK: S2; no-context empty: S3 | I | U dynamic; foreign 0 rows: S2 | GRANT-only (`42501`, S2) | soft-delete table |
+| 31 | `brands` | yes | own-only + PK: S2; no-context empty: S3 | I | U dynamic; foreign 0 rows: S2 | GRANT-only (`42501`, S2) | soft-delete table |
+| 32 | `suppliers` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 33 | `tenant_price_policies` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 34 | `user_location_assignments` | yes | S1 | I | **excluded** (GRANT-only, S1 `42501`) | **dynamic**: S1 + S3 | composite key, no `id` |
+| 35 | `locations` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 36 | `warehouses` | yes | own-only + PK + no-context: S2 | I (also S2 foreign INSERT) | U dynamic; foreign 0 rows: S2 | GRANT-only (`42501`, S2) | |
+| 37 | `customers` | yes | own-only + PK: S2; no-context empty: S3 | I | U dynamic; foreign 0 rows: S2 | GRANT-only (`42501`, S2) | soft-delete table |
+| 38 | `qr_codes` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | `app_public_resolver` is a separate role, not covered here |
+| 39 | `user_roles` | yes | S1 | I | **excluded** (GRANT-only, S1 `42501`) | **dynamic**: S1 + S3 | composite key, no `id` |
+| 40 | `role_permissions` | yes | S1 | I | **excluded** (GRANT-only, S1 `42501`) | **dynamic**: S1 + S3 | composite key, no `id` |
+| 41 | `roles` | yes | S1 | I | U dynamic; foreign 0 rows: S1 | GRANT-only (S1) | |
+| 42 | `users` | yes | own-only + PK: S2; no-context empty: S3 | I | U dynamic; foreign 0 rows: S2 | GRANT-only (`42501`, S2) | soft-delete table |
+| 43 | `idempotency_keys` | yes | S1 | I | **excluded** (GRANT-only, S1 `42501`) | **dynamic**: S1 + S3 | |
+| 44 | `event_outbox` | yes | mixed scope own/foreign/global: S3 (A/B); no-context empty: S3; direct read: `event-processor.integration.test.ts:333` (A sees none of B's rows; does not assert A sees any, no global rows) | I (+ `NULL` case) | **excluded** (no UPDATE privilege; no S1/S2 probe) | GRANT-only (`42501`, S3-D) | no S1 case; the `event-processor` isolation read is already cited in the pending register and is not the processor's claim read (`app_event_processor`) |
+| 45 | `audit_log` | yes | mixed scope own/foreign/global: S3 (A/B); control, no-context, read: S1 | I (+ `NULL` case) | **excluded** (append-only, S1 `42501`) | GRANT-only (S1) | |
+
+**Reading the matrix.**
+- "RLS+FORCE yes" is the owner-reported catalog result (45/45), also asserted by `migrations.integration.test.ts` and the UPDATE and SELECT/DELETE suites; it is **structural**, not dynamic.
+- "Foreign UPDATE 0 rows" / "foreign DELETE 0 rows" in S1/S2 are RLS evidence (the privilege exists); "GRANT-only" cells mean the privilege is absent and a `42501` refusal proves the GRANT
+  model, **not** RLS. For those cells there is **no dynamic RLS evidence** for that operation.
+- UPDATE dynamic evidence: 33 tables. DELETE dynamic evidence: 12 tables. The other 12 UPDATE and 33 DELETE cells are GRANT-protected only.
+- No table has a *complete* dynamic proof of all four operations (by construction, via privileges): do not read the INSERT column as per-table coverage of anything but INSERT.
+- Tables without an exact one-to-one correspondence: per-table **no-context** SELECT for `warehouses`/`auth_refresh_tokens` rests on S2 only, and for the 36 S1 tables on S1's no-context test;
+  `event_outbox` has S3 plus the direct isolation read of `event-processor.integration.test.ts:333`; S1/S2 results were not re-verified in this pass.
+- **Per-operation coverage by connection type (static audit, 2026-11-06).** *UPDATE, direct, negative only* (foreign rows → 0 rows): S1 on 26 tables (25 whole-table + `order_items`, column-level) and S2 on 8
+  (`warehouses`, `categories`, `brands`, `customers`, `users`, `tenant_settings`, `tenant_logos`, `auth_refresh_tokens`) = 34; **no positive own-row UPDATE** in either. This 34 is **not** the 33 of U: U tests
+  the `tenant_id` change (`WITH CHECK`, trigger silenced vs active) on 33 tables via `SET ROLE`. *DELETE:* S1 11 tables and S2 `tenant_logos` — foreign DELETE → 0 rows, **no** positive own-row DELETE (direct);
+  S2 `warehouses`/`categories`/`brands`/`customers`/`users`/`tenant_settings` → `42501` (GRANT); S3 (via `SET ROLE`) is the only suite with the positive own-row DELETE, on 12 tables. *INSERT:* I, direct, 45 tables.
+- **Structural catalog assertion (executed by U and S3 — not a pending item).** Both check RLS enabled and forced and exactly one policy applying to `app_tenant`/PUBLIC, `FOR ALL`, not PUBLIC, with `app.tenant_id` in
+  the text (`USING` in S3; `WITH CHECK` in U, which also requires `WITH CHECK` present and identical to `USING`). They do **not** validate the full expression (`nullif(...)::uuid`, comparison against the `tenant_id`
+  column), permissive vs restrictive, or the policies of other roles.
+
+**Limitations kept open.** (1) U and S3 use `SET ROLE app_tenant` from `f19_admin`; S1, S2 and I connect directly, but none of the direct suites asserts `current_user` (role inferred from the validated URL).
+(2) Dynamic UPDATE `WITH CHECK`: 33 tables (a direct login cannot silence the trigger). (3) Dynamic DELETE: 12 tables; own-row DELETE only via `SET ROLE`. (4) SELECT evidence is spread over S1/S2/S3 and its
+per-table trace is the table above. (5) `app_tenant` attributes are observed (owner-reported) but not declared in a migration nor asserted by an automated test. **Pending:** own-row DELETE and own-row UPDATE
+through a direct connection; optionally an explicit `current_user` assertion in S1/S2/I. **`GAP-F19-RLS-IDOR-DEPTH` stays OPEN; FASE 19 is NOT closed.**
+
+### Full run of 2026-11-10 (`COMUNICADO`)
+
+The HTTP and RLS suites of this matrix are part of the four-phase full run on the isolated F19 instance reported by the owner on 2026-11-10 (parallel ×2: 74/74 files, 1470 passed, 48 skipped, 0 failed; serial ×2:
+3/3 files, 31 passed, 0 failed). These are communicated figures: the original outputs and exit codes are not preserved and the 48 skips are not individually identified, so no case above is promoted to `VERIFICADO`
+on F19 by this run. The matrix rows keep the evidence class recorded with each of them; the endpoints without a nominal test stay open. Record and open items: `docs/roadmap/pending-register.md`, `PG-VERIFY-FULL-RUN`.
+
 ## What this does NOT prove (not verified in this sweep)
 
 - **FASE 19 as a whole.** Threat-model re-validation, RBAC review beyond these surfaces, mass-assignment and concurrency
   regression across the whole API, dependency review, and the remaining pending-register items are not covered here.
+- **Database-level RLS, per operation.** The HTTP cases above are application + RLS combined (the repositories also filter by tenant), so a 404
+  here is **not** counted as RLS evidence. A static audit of 2026-11-06 (no test executed) found direct RLS proof for SELECT on 45/45 tenant tables,
+  UPDATE on 34/45, DELETE on 12/45 and INSERT `WITH CHECK` on 1/45 (`warehouses`); the 25 `rls-sweep` "moves its own rows" cases are `P0001` trigger evidence,
+  not RLS `WITH CHECK`. See `docs/roadmap/pending-register.md` (`GAP-F19-RLS-IDOR-DEPTH`, update of 2026-11-06).
+  **Update (2026-11-06, executed by the owner on the isolated F19 instance, not by Claude):** `rls-insert-check.integration.test.ts` via
+  `vitest.integration.f19.noreset.rls-insert.config.ts` passed **187/187** (1 file, 0 failures, 2.36 s). INSERT `WITH CHECK` with a foreign `tenant_id` and with
+  no tenant context is now evidenced for **45/45** tenant-owned tables (plus `tenant_id = NULL` for `audit_log` and `event_outbox`), under the suite's
+  attribution criterion (SQLSTATE `42501`, no constraint name, GRANT/trigger/integrity ruled out by guards and CONTROL). This covers INSERT only; the HTTP
+  cases above remain not RLS evidence, and UPDATE `WITH CHECK` (independent of the `prevent_tenant_id_change` trigger) stays unproven. The GAP stays open.
+  **Consolidation (2026-11-06, results run and reported by the owner; not executed by Claude):** (the "UPDATE stays unproven" sentence above is superseded for 33 tables)
+  `rls-update-check` — 138 passed + 48 skipped, 0 failed: dynamic UPDATE `WITH CHECK` evidence (trigger silenced via replica mode → `42501`; trigger active → `P0001`) on the
+  33 tables with UPDATE on `tenant_id`; the other 12 are protected by GRANT only. `rls-select-delete-check` — 44/44: `event_outbox`/`audit_log` A/B see exactly their own
+  rows (no foreign, no global); no-context SELECT empty on 7/7 (`categories`, `brands`, `customers`, `users`, `tenant_settings`, `tenant_logos`, `event_outbox`); DELETE
+  isolation dynamic (cross-tenant refused, own delete as positive control) on the 12 tables with DELETE; `auth_refresh_tokens`/`event_outbox` `42501` is GRANT, not RLS;
+  the other 31 tables have no dynamic DELETE evidence. Structural: 45/45 RLS + FORCE + `FOR ALL` policy on `app.tenant_id` (not dynamic proof). A/B snapshots unchanged.
+  Connection types (corrected): U and S3 use `f19_admin` + `SET ROLE app_tenant`; INSERT (I), `rls-sweep` and `multi-tenancy-rls` connect directly — see the section above. **Not claimed:** complete dynamic evidence of
+  SELECT/INSERT/UPDATE/DELETE for all 45 tables. Pending: executable role-attribute verification, own-row DELETE/UPDATE through a direct connection, the GRANT-only tables' decision. The GAP stays open; FASE 19 is not closed.
 - **Ledger — beyond order and return references:** transfer codes, import numbers and typed reasons were attacked over HTTP (`ISO-LED-08…12`);
   the typed reason of receipts / adjustments is shown as written **by decision** (accepted risk). Attacked over HTTP in the
   third pass (`ISO-LED-13…18`): `sales-summary`, `payments` (+ export), `movements-summary`, `transfers-summary`, `imports-summary`, the transfers

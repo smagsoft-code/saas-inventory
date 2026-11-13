@@ -1426,6 +1426,67 @@ run for the current tree (see `PG-VERIFY-FULL-RUN` in the pending register). Mig
   passed (77), 0 failed** (started 11:41:47, 39.20 s) — a regression run **executed by the owner** against the isolated F19 instance
   `127.0.0.1:55460/saas_inventory_f19_test` (result reported to the assistant; not executed by it). `GAP-F19-RLS-IDOR-DEPTH` stays **open** and FASE 19 is **not** closed. Still open from the F6 audit: H3 (no default hard floor),
   H4 (best-effort audit), H5 (stale self-approval wording), H6 (flat `.approve` grant).
+- **Static audit of the RLS coverage (`GAP-F19-RLS-IDOR-DEPTH`), 2026-11-06 — read-only, nothing executed.** All 45 tables of `TENANT_TABLE_NAMES`
+  have a `FOR ALL TO app_tenant` isolation policy (same `USING` / `WITH CHECK`, `nullif` form) and FORCE RLS. Direct, existing evidence (results reported by the
+  owner, not re-run): SELECT 45/45, UPDATE-by-RLS 34/45 (the other 11 give `app_tenant` no UPDATE privilege — GRANT, not RLS), DELETE-by-RLS 12/45
+  (31 more are refused by the missing GRANT, `42501`, which is not RLS evidence), INSERT `WITH CHECK` with a foreign `tenant_id` 1/45 (`warehouses`, SQLSTATE not
+  asserted). The 25 `rls-sweep` cases about moving rows to another tenant return `P0001` from the `prevent_tenant_id_change` trigger and are **not** RLS
+  `WITH CHECK` proof. **The GAP stays open** (missing: INSERT `WITH CHECK` for 44 tables, a live catalog assertion of the policy shape and of `app_tenant`'s
+  attributes, UPDATE `WITH CHECK` beyond the trigger, a non-vacuous `event_outbox` SELECT assertion). FASE 19 is not closed.
+  **Static follow-up (same date, nothing executed or implemented):** DELETE reconciled table by table — RLS 0-rows evidence for 12 tables, `42501` by missing GRANT
+  (not RLS) for 31, no test for 2 (`auth_refresh_tokens`, `event_outbox`), none protected by trigger (the trigger is `BEFORE UPDATE` only); lists in
+  `pending-register.md`. INSERT `WITH CHECK` tests for the 45 tables are designed (explicit per-table fixtures, positive control + negative control that must raise
+  `42501` carrying the table name, spare parents for pair-unique tables, fresh tenants for singletons; `jsonb_populate_record` rejected).
+  **Implemented statically on 2026-11-06, NOT executed:** `apps/api/test/database/rls-insert-check.integration.test.ts` (45 explicit builders; per table POSITIVE,
+  CONTROL, NEGATIVE foreign `tenant_id`, NEGATIVE no context, plus NULL `tenant_id` for `audit_log` / `event_outbox`; guards: one builder per table, INSERT
+  privilege on all 45, no INSERT trigger, builders vs `information_schema`), the shared fixtures `apps/api/test/database/rls-fixtures.ts` (extracted verbatim from
+  the sweep, which now imports them; plus spare parents and bare tenants) and the no-reset F19 configuration
+  `apps/api/vitest.integration.f19.noreset.rls-insert.config.ts`. Every insert runs in a transaction that always rolls back. No result exists yet — the
+  `WITH CHECK` coverage stays 1/45 until the suite is run and passes; `GAP-F19-RLS-IDOR-DEPTH` stays open.
+  **Static final review of that suite (2026-11-06, inspection only — nothing executed, no connection, no result):** no blocking defect found by reading; two low
+  findings (no non-vacuity guard for the migrator-side `snapshot()`; the `information_schema` guard does not flag builder keys that are not columns) and one
+  informational note (`tenantId.slice(0, 8)` is not a discriminator for UUIDv7). Only a run can confirm `table_name` on RLS errors, builder validity against
+  unknown constraints, parameter binding of `ANY(...)`, lint and typecheck. Details in `docs/roadmap/pending-register.md`. Not validation: coverage stays 1/45.
+  **Guards corrected, run NOT performed (2026-11-06, Claude):** non-vacuity guard (`users` of A/B visible to the migrator) and a builder-keys-are-columns check were
+  added to the suite; the authorized execution was refused by the destination guard (`TEST_MIGRATOR_DATABASE_URL` not set in the assistant's shell) before any
+  connection — 0 tests ran, no result exists. Needs the owner to run it (or expose the F19 variables).
+  **Owner's first run (reported, not executed by Claude): 187 tests, 95 passed, 92 failed.** RLS `WITH CHECK` errors carry **no** `table_name` (the earlier claim
+  that they do was wrong); `expectRls` now asserts `42501` + no constraint name and logs `table_name`/`routine`/`file:line`/message, attribution by exclusion
+  (INSERT grants, no INSERT triggers, CONTROL/POSITIVE). Corrected in the test only, not re-run: INSERT coverage stays 1/45, `GAP-F19-RLS-IDOR-DEPTH` open.
+  **Superseded — owner's re-run after the correction (not executed by Claude): `rls-insert-check` 1 file, 187/187 passed, 0 failed, 2.36 s** (45 POSITIVE + 45 CONTROL
+  + 45 NEGATIVE foreign + 45 NEGATIVE no-context + 2 NULL + 5 guards). INSERT `WITH CHECK` coverage is now **45/45** under the suite's criterion (`42501`, no
+  constraint name; GRANT/trigger/integrity excluded by guards and CONTROL); diagnostics (`routine`, `file:line`, message) were logged but not shared, so not inspected.
+  Still open: independent UPDATE `WITH CHECK` evidence (apart from the `prevent_tenant_id_change` trigger), live policy-catalog assertion, role-attribute
+  verification and the rest of the GAP — **`GAP-F19-RLS-IDOR-DEPTH` stays open, FASE 19 is not complete.**
+  **Consolidation of the RLS suites, 2026-11-06 (results run and reported by the owner on the isolated F19 instance; NOT executed by Claude, which only edited
+  documents; an attempt by Claude to run the SELECT/DELETE suite was refused by the destination guard, 0 tests).** **Connection types (corrected the same day by a static audit):**
+  `rls-update-check` and `rls-select-delete-check` use `f19_admin` + `SET LOCAL ROLE app_tenant`; `rls-insert-check`, `rls-sweep` and `multi-tenancy-rls` connect **directly** through
+  `TEST_APP_TENANT_DATABASE_URL` (the role is inferred from the URL validated by `target-guard.ts`; none of them asserts `current_user`). Direct UPDATE evidence is negative only (foreign rows → 0 rows)
+  on 34 tables (26 in the sweep + 8 in `multi-tenancy-rls`; no own-row UPDATE) — not the same set as the 33 tables of the UPDATE `WITH CHECK` suite; direct DELETE is foreign-refusal only (sweep 11 +
+  `tenant_logos`), the own-row DELETE control exists only in the `SET ROLE` suite. **INSERT `WITH CHECK`:** 45/45 tables, `rls-insert-check` 187/187 (the 187 cases are
+  POSITIVE/CONTROL/guards plus the negatives; only the foreign-tenant and no-context NEGATIVE cases, plus the two `NULL` cases, are isolation evidence — not 187
+  independent proofs). **UPDATE `WITH CHECK`:** `rls-update-check`, 186 tests = 138 passed + 48 skipped (the skips are the 12 tables without UPDATE on `tenant_id`,
+  by design), 0 failed; dynamic evidence for the **33** tables that have the privilege (DYNAMIC with the `prevent_tenant_id_change` trigger silenced via
+  `session_replication_role = replica`: A→B refused with `42501`; CONTRAST with the trigger active: `P0001`); the 12 other tables have **no** dynamic UPDATE RLS
+  evidence (GRANT only); LEGIT/CONTROL are not isolation proof. **SELECT:** `rls-select-delete-check` **44/44**; `event_outbox` and `audit_log` — A and B each see
+  exactly their two own rows, none of the other tenant's and none of the global (`NULL`) ones; no-context SELECT returns nothing on 7/7 tables (`categories`, `brands`,
+  `customers`, `users`, `tenant_settings`, `tenant_logos`, `event_outbox`); the superuser sees the control rows (non-vacuous). **DELETE:** dynamic on the **12** tables
+  with `DELETE` for `app_tenant` (`category_attributes`, `cart_items`, `carts`, `idempotency_keys`, `import_mapping_templates`, `inventory_transfer_items`,
+  `order_items`, `product_images`, `role_permissions`, `tenant_logos`, `user_location_assignments`, `user_roles`): A cannot delete B's rows (B intact) and A can
+  delete its own (positive control, B intact); `auth_refresh_tokens` and `event_outbox` have no DELETE — their `42501` is **GRANT**, not RLS; the other 31 tables
+  without DELETE have **no** dynamic DELETE isolation evidence. **Structural (not a substitute for dynamic proof):** 45/45 tables have RLS + FORCE and an
+  `app_tenant` `FOR ALL` policy on `app.tenant_id` (executed by the UPDATE and SELECT/DELETE suites; it checks RLS+FORCE, a single `FOR ALL` policy, and `app.tenant_id` in the text —
+  plus, in the UPDATE suite, `WITH CHECK` present and identical to `USING` — but not the full expression, permissive/restrictive, or other roles' policies). `event_outbox` also has a direct
+  isolation read in `event-processor.integration.test.ts:333` (A sees none of B's rows; it does not assert A sees any). **Rollback/integrity:** the UPDATE and SELECT/DELETE suites compared A/B snapshots of the 45 tables with their
+  initial state — identical, no persistent change from the transactional fixtures (the two twin tenants per suite are committed by design and kept).
+  **Therefore it is NOT claimed that the 45 tables have complete dynamic evidence for SELECT, INSERT, UPDATE and DELETE.** Open in `GAP-F19-RLS-IDOR-DEPTH`:
+  verification of the security attributes of the roles (`app_tenant` etc., incl. not superuser / no `BYPASSRLS`); own-row DELETE and own-row UPDATE through a direct
+  `app_tenant` connection (a direct INSERT suite already exists); optionally an explicit `current_user` assertion in the direct suites; dynamic UPDATE (12) and DELETE (33) evidence for tables the role cannot touch (GRANT-protected, a design property rather than a test gap, to be
+  accepted explicitly or covered); remaining F6 H3–H6; the HTTP surfaces outside the sweep. **`GAP-F19-RLS-IDOR-DEPTH` stays open; FASE 19 is not closed.**
+  **Full run, 2026-11-10 (`COMUNICADO` by the owner; not executed by Claude).** `test:integration:f19` / `:f19:serial` run twice each on the isolated F19 instance, working tree HEAD `913ae6a` (uncommitted, 107 files, manifest
+  SHA-256 `1af266d8…5b59`, unchanged after the runs): parallel 74/74 files, 1470 passed, 48 skipped, 0 failed (twice); serial 3/3 files, 31 passed, 0 failed (twice); totals 3,002 passed, 96 skipped, 0 failed, 154 file executions.
+  Not available: the original Vitest outputs, the exit codes, the nominal list of the 48 skips (their match with the 12 × 4 scenarios of `rls-update-check` is an inference). Full record and open items (evidence, owner decisions, audits,
+  preservation) in `docs/roadmap/pending-register.md`, `PG-VERIFY-FULL-RUN`. **`GAP-F19-RLS-IDOR-DEPTH` and `PG-VERIFY-FULL-RUN` are not closed by this result; FASE 19 is not complete.**
 - **UI/UX spec closure (owner, option B):** `UI-UX-SPEC-001` is closed with a delivered/deferred table
   (its §0); a tokens + blue primary block is scheduled after FASE 19 and before FASE 22.
 - **Migration identity, history integrity and data migrations under RLS (ADR-0041 — Proposed, 2026-10-28).** Synthetic-cluster

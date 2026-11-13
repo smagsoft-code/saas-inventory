@@ -418,6 +418,36 @@ explicit review/commit.
   `GAP-F19-RLS-IDOR-DEPTH` stays open; F6 H3–H6 stay open; FASE 19 is not closed) and returns (own orders; the warehouse keeps every return; `view_all` widens both) —
   applied and verified ([ADR-0040](../decisions/0040-seller-scope-for-order-derived-operations.md)); `approve` / `reject` / `inspect` / `resolve`
   were attacked cross-seller with no defect found. **This is not "FASE 19 complete" nor "tenant isolation validated" system-wide.**
+  Static RLS-coverage audit of 2026-11-06 (no test executed for it): SELECT isolation is directly proven for 45/45 tenant tables, UPDATE for 34/45,
+  DELETE for 12/45 and INSERT `WITH CHECK` for 1/45 (`warehouses`); the 25 "moves its own rows" sweep cases are trigger (`P0001`) evidence, not RLS — so
+  `GAP-F19-RLS-IDOR-DEPTH` stays **open** (details in `pending-register.md`). Static follow-up: DELETE reconciled by name (12 RLS / 31 GRANT-only / 2 untested)
+  and the INSERT `WITH CHECK` tests for the 45 tables designed and now **implemented** (`rls-insert-check.integration.test.ts`, shared `rls-fixtures.ts`,
+  no-reset F19 config `vitest.integration.f19.noreset.rls-insert.config.ts`) — written statically, **not executed**: no result is recorded and the INSERT
+  coverage stays 1/45 until it passes. A **static final review** of that suite (2026-11-06, inspection only, nothing executed) found no blocking defect and
+  two low findings, listed in `pending-register.md`; it is a review, not a validation. Both findings' guards were then added; the controlled run was **refused
+  by the destination guard (F19 `TEST_*` variables unset in the assistant's shell) — 0 tests ran, no result**; coverage stays 1/45. The owner's first run of the suite: 187 tests, 95 passed, 92 failed
+  (reported); the 92 are inferred to be the RLS negatives, which failed because RLS errors carry no `table_name` — the criterion was corrected in the test
+  (`42501` + exclusion by grants/triggers/CONTROL), not re-run. **Superseded:** the owner's re-run (not by Claude) passed **187/187** (1 file, 2.36 s) —
+  INSERT `WITH CHECK` coverage **1/45 → 45/45** under that criterion. `GAP-F19-RLS-IDOR-DEPTH` stays **open** (UPDATE `WITH CHECK` independent of the trigger,
+  live policy catalog, role attributes and the rest pending) and FASE 19 is not complete. Details in `pending-register.md`.
+  **Consolidation 2026-11-06 (results run and reported by the owner on the isolated F19 instance; not executed by Claude, who only edited documents; Claude's own run of
+  the SELECT/DELETE suite was refused by the destination guard, 0 tests).** Connection types (corrected by a static audit the same day): `rls-update-check` and `rls-select-delete-check` use
+  `SET ROLE app_tenant` from `f19_admin`; `rls-insert-check`, `rls-sweep` and `multi-tenancy-rls` connect directly via `TEST_APP_TENANT_DATABASE_URL` (the role is inferred from the URL validated by `target-guard`;
+  none asserts `current_user`). Direct UPDATE evidence is negative only (34 tables: 26 in the sweep + 8 in `multi-tenancy-rls`, foreign rows → 0 rows, no own-row UPDATE) and is not the 33 tables of the UPDATE
+  `WITH CHECK` suite; direct DELETE is foreign-refusal only (11 + `tenant_logos`), the own-row DELETE control exists only in the `SET ROLE` suite (12 tables). `event_outbox` also has a direct isolation read
+  in `event-processor.integration.test.ts:333`. The catalog shape check (RLS+FORCE, one `FOR ALL` policy with `app.tenant_id`) is executed by the UPDATE and SELECT/DELETE suites; it does not validate the full expression.
+  INSERT `WITH CHECK` 45/45 (`rls-insert-check` 187/187 — positives, controls and guards included, not 187 isolation proofs). UPDATE `WITH CHECK`
+  (`rls-update-check`, 138 passed + 48 skipped = 186, 0 failed): dynamic evidence for the 33 tables with UPDATE on `tenant_id` (trigger silenced → `42501`;
+  contrast with trigger → `P0001`); the 12 others are GRANT-only. SELECT/DELETE (`rls-select-delete-check`, 44/44): `event_outbox`/`audit_log` mixed-scope isolation, empty
+  no-context SELECT on 7/7 tables, dynamic DELETE isolation (cross-tenant refused + own delete as positive control) on the 12 tables with DELETE;
+  `auth_refresh_tokens`/`event_outbox` `42501` is GRANT, and the other 31 tables have no dynamic DELETE evidence. Structural: 45/45 RLS + FORCE + `FOR ALL` policy
+  on `app.tenant_id` (not a substitute for dynamic proof). Snapshots A/B of the 45 tables unchanged. **Not claimed:** complete dynamic evidence of all four operations
+  on all 45 tables. Pending: executable verification of the role attributes, own-row DELETE and own-row UPDATE through a direct `app_tenant` connection (a direct INSERT suite already exists), an explicit decision on the GRANT-only tables, HTTP
+  surfaces outside the sweeps, F6 H3–H6. **`GAP-F19-RLS-IDOR-DEPTH` stays open; FASE 19 is not closed.** Details in `pending-register.md`.
+  **2026-11-10 — full run on F19 (`COMUNICADO` by the owner; not executed by Claude):** two parallel runs (74/74 files, 1470 passed, 48 skipped, 0 failed each) and two serial runs (3/3 files, 31 passed, 0 failed each) —
+  3,002 passed, 96 skipped, 0 failed, 154 file executions — on the uncommitted tree (HEAD `913ae6a`, 107-file manifest `1af266d8…5b59`, unchanged afterwards). Original outputs and exit codes are not preserved and the 48
+  skips are not individually identified. Open: external read-only SQL, owner decisions (F6-APR-H3…H6, IMG-H3…H6, GRANT-only tables, HTTP surfaces without nominal tests), audits (dependencies, threat model, RBAC,
+  mass assignment, workers, imports/exports, platform support), preservation in Git and a backup restore test. **FASE 19 is not complete.** Record: `pending-register.md`, `PG-VERIFY-FULL-RUN`.
   Closed with evidence on 2026-10-26: `GAP-F19-PARSE-UUID`, `GAP-F19-EMPTY-BODY`,
   `DEFECT-TZ-DEFAULT-UNSETTABLE`, `PG-VERIFY-FULL-RUN`, `DEFECT-INTEGRATION-STALE-TESTS`,
   `DEFECT-API-TEST-TYPECHECK`, `TEST-FLAKY-DEADLOCKS`, `GAP-F19-RLS-IDOR-DEPTH` (for the listed surfaces only),

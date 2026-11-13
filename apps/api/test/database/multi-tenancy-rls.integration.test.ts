@@ -68,6 +68,8 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
       table: string;
       insertColumns: string[];
       insertValuesFor: (tenantId: string, rowId: string) => unknown[];
+      /** Whether the migrations GRANT DELETE on this table to app_tenant (source cited at each case). A table without it is never hard-deleted by design. */
+      deleteGranted: boolean;
     };
 
     const cases: IsolationCase[] = [
@@ -75,17 +77,20 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         table: 'warehouses',
         insertColumns: ['id', 'tenant_id', 'name', 'code'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, 'Isolation WH', `ISO-WH-${rowId.slice(0, 8)}`],
+        deleteGranted: false, // 0005_inventory.sql:118 — GRANT SELECT, INSERT, UPDATE (soft-delete table)
       },
       {
         table: 'categories',
         // `slug` became `code` (migration 0042): a per-tenant, case-insensitively unique code.
         insertColumns: ['id', 'tenant_id', 'name', 'code'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, 'Isolation Cat', `ISO-CAT-${rowId.slice(0, 8)}`],
+        deleteGranted: false, // 0003_catalog.sql:319 — GRANT SELECT, INSERT, UPDATE (soft-delete table)
       },
       {
         table: 'brands',
         insertColumns: ['id', 'tenant_id', 'name'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, `Isolation Brand ${rowId.slice(0, 8)}`],
+        deleteGranted: false, // 0003_catalog.sql:317 — GRANT SELECT, INSERT, UPDATE (soft-delete table)
       },
       {
         table: 'customers',
@@ -93,11 +98,13 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         // `display_name` is GENERATED from first_name/last_name (migration 0037) — never inserted.
         insertColumns: ['id', 'tenant_id', 'type', 'first_name', 'last_name'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, 'pasaporte', 'Isolation', 'Customer'],
+        deleteGranted: false, // 0009_sales.sql:245 — GRANT SELECT, INSERT, UPDATE (soft-delete table, never physically removed)
       },
       {
         table: 'users',
         insertColumns: ['id', 'tenant_id', 'email', 'password_hash', 'full_name'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, `iso-${rowId.slice(0, 8)}@example.com`, 'x', 'Isolation User'],
+        deleteGranted: false, // 0002_core_rbac_audit.sql:113 — GRANT SELECT, INSERT, UPDATE (users are soft-deleted / disabled, never removed)
       },
       {
         // FASE 11 — tenant_settings (migration 0022). Singleton per tenant (unique(tenant_id)), so
@@ -107,12 +114,14 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         table: 'tenant_settings',
         insertColumns: ['id', 'tenant_id'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId],
+        deleteGranted: false, // 0022_administration_tenant_settings.sql:37-40 — "mutable config, never deleted ... no DELETE grant, ever"
       },
       {
         // Company logo (migration 0048) — one row per tenant (unique(tenant_id)), like tenant_settings.
         table: 'tenant_logos',
         insertColumns: ['id', 'tenant_id', 'storage_key', 'mime_type'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, `tenant-logos/${tenantId}/${rowId}.png`, 'image/png'],
+        deleteGranted: true, // 0048_tenant_logos.sql:26 — GRANT SELECT, INSERT, UPDATE, DELETE: here RLS alone must stop a cross-tenant DELETE
       },
     ];
 
@@ -229,27 +238,31 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         });
 
         it("Tenant A cannot DELETE Tenant B's row", async () => {
-          // Two DIFFERENT, both-valid ways the database can make this "impossible", depending on
-          // the table's soft-delete-policy category (database.md#soft-delete-policy): a
-          // hard-deletable table (e.g. cart_items) rejects it via RLS — 0 rows affected, no
-          // error. A soft-delete table (all 5 representative tables here: warehouses, categories,
-          // brands, customers, users) has no DELETE grant for app_tenant AT ALL — an even
-          // stronger guarantee, surfaced as "permission denied" rather than a 0-row result.
-          // Confirmed by running this for real (PROMPT 03-A) — the original assertion only
-          // accepted the RLS outcome and failed on these tables' GRANT-level rejection, which is
-          // not a weaker guarantee, just a different one.
-          let permissionDenied = false;
-          let rowsAffected: number | undefined;
-          try {
+          // Two DIFFERENT, both-valid ways the database makes this "impossible", fixed per table by what the
+          // migrations GRANT (`deleteGranted`, database.md#soft-delete-policy), and each one is asserted
+          // explicitly — an outcome that does not match the table's design is a failure, not a pass:
+          //  - DELETE granted (tenant_logos): the cross-tenant DELETE is stopped by RLS alone — 0 rows
+          //    affected and no error.
+          //  - DELETE NOT granted (soft-delete / never-deleted tables): the database rejects ANY DELETE
+          //    by app_tenant with SQLSTATE 42501 (insufficient_privilege). The code is checked, never the
+          //    message: PostgreSQL localises it ("permission denied" / "permiso denegado"). RLS isolation
+          //    for these tables is proven by the SELECT and UPDATE tests above, which ARE granted.
+          // The privilege model is not changed to make this pass: these tables have no DELETE grant on purpose.
+          if (testCase.deleteGranted) {
             const result = await withTenantSql(appTenant, tenantAId, async (tx) => {
               return tx.unsafe(`delete from ${testCase.table} where id = $1`, [rowBId]);
             });
-            rowsAffected = result.count;
-          } catch (error) {
-            permissionDenied = /permission denied/.test((error as Error).message);
-            if (!permissionDenied) throw error;
+            expect(result.count, 'RLS must make a cross-tenant DELETE affect 0 rows').toBe(0);
+          } else {
+            const failure: unknown = await withTenantSql(appTenant, tenantAId, async (tx) => {
+              return tx.unsafe(`delete from ${testCase.table} where id = $1`, [rowBId]);
+            }).then(
+              () => undefined,
+              (error: unknown) => error,
+            );
+            expect(failure, 'DELETE must be rejected: app_tenant has no DELETE grant on this table').toBeDefined();
+            expect((failure as { code?: string }).code, 'SQLSTATE 42501 = insufficient_privilege').toBe('42501');
           }
-          expect(permissionDenied || rowsAffected === 0, `expected 0 rows affected or a permission-denied rejection`).toBe(true);
 
           // Prove the row is genuinely still there — not actually deleted — by reading it back
           // as its own tenant.

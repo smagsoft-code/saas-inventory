@@ -182,13 +182,15 @@ describe.skipIf(!integrationTestsEnabled)('migrations', () => {
   it('app_tenant has no grant at all on identities/tenant_memberships (016-B, ADR-0033)', async () => {
     // Same posture as `tenants` itself — a tenant-scoped connection must not be able to even
     // attempt a query against the global-identity tables, regardless of RLS. Asserted as an actual
-    // permission-denied query via the real app_tenant connection, not just a catalog lookup, so
+    // rejected query via the real app_tenant connection, not just a catalog lookup, so
     // this fails the same way the RLS suite's DELETE-grant checks do if a future migration ever
-    // adds a GRANT here by accident.
+    // adds a GRANT here by accident. The rejection is identified by its SQLSTATE (42501 =
+    // insufficient_privilege), never by its message: PostgreSQL localises the text
+    // ("permission denied" / "permiso denegado a la tabla ...").
     const appTenant = getAppTenantClient();
     try {
-      await expect(appTenant.unsafe('select 1 from identities limit 1')).rejects.toThrow(/permission denied/);
-      await expect(appTenant.unsafe('select 1 from tenant_memberships limit 1')).rejects.toThrow(/permission denied/);
+      await expect(appTenant.unsafe('select 1 from identities limit 1')).rejects.toMatchObject({ code: '42501' });
+      await expect(appTenant.unsafe('select 1 from tenant_memberships limit 1')).rejects.toMatchObject({ code: '42501' });
     } finally {
       await appTenant.end();
     }
