@@ -984,3 +984,313 @@ declared fully validated.
 `GAP-NOTIF-RETRY-BACKEND`; `FINDING-N8N-RESPOND-INVALID` and `GAP-NOTIF-COVERAGE` (n8n side, unverifiable from the repo);
 `QA-EVIDENCE-PERSISTENCE` / `QA-VISUAL-REGRESSION`; `UIUX-SPEC-VS-IMPLEMENTATION`; the credential still present in Git
 history (`OBS-DEV-CREDENTIAL-IN-SPEC`: QA access rotated on 2026-10-30; the exposure in published history remains); repeated-run stability of the integration suite not demonstrated.
+
+---
+
+## J. Identity, credentials and memberships (ADR-0043) — decided, documented, not implemented
+
+*(Nueva sección, 2026-11-11.)* Fuente normativa:
+[ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md). Esta sección es **seguimiento**:
+no repite la norma. **Ninguna de estas decisiones está implementada como tal ni verificada en ejecución** (donde el código ya hace algo equivalente, como la entrega manual del enlace de D4, se indica en su fila); ninguna fase se
+marca como completada por haberse documentado. FASE 19 **no** está completa. Ningún hallazgo F19 se
+cierra por este registro, salvo la reclasificación de F19-RBAC-002 decidida expresamente por el
+propietario (ver la tabla F19 de esta sección).
+
+Los estados usan el vocabulario del ADR-0043 (`ACCEPTED_RISK`, `APPROVED`, `DECIDED`,
+`FUNCTIONAL_RULE_APPROVED`, `IMPLEMENTATION_PENDING`, `TECHNICAL_REVIEW_PENDING`, `FUTURE_WORK`,
+`DOCUMENTATION_DRIFT`); `FUTURE_WORK` es trabajo aplazado por decisión expresa del propietario, que no
+es requisito de la etapa actual. El resto equivalen a `open` del vocabulario de este registro salvo las
+decisiones cerradas, que no requieren evidencia de cierre sino de implementación.
+
+### Decisiones funcionales aprobadas (cerradas, implementación pendiente)
+
+| Decisión | Resumen | Estado |
+| --- | --- | --- |
+| D1 | Vinculación directa y unilateral de una identidad existente por el administrador; directorio y administración tenant-scoped; el nombre no identifica | Aprobada · `IMPLEMENTATION_PENDING` |
+| D2 | Restablecimiento global con contraseña temporal, cambio obligatorio y revocación de sesiones en todas las empresas; permiso `core.users.reset_global_password`. Diseño técnico D2-T1 a D2-T7 aprobado el 2026-11-11 (ver «Diseño técnico de D2» más abajo y ADR-0043); bloqueado por la rotación atómica del refresh (D2-T7 / D2-F1) | Aprobada · `IMPLEMENTATION_PENDING` · no cerrada |
+| D3 | Revisión bilateral por empresa de membresías heredadas ambiguas; SuperAdmin no interviene | Aprobada · `IMPLEMENTATION_PENDING` |
+| D4 | Invitación inicial del administrador: **entrega manual vigente** (el SuperAdmin genera la invitación y entrega el enlace por un medio externo; la API genera y custodia el token; una invitación por empresa). La automatización por n8n queda **aplazada** como trabajo futuro (decisión expresa del propietario, 2026-11-11) | Aprobada (entrega manual) · parcialmente existente en código según lectura estática; brechas en ADR-0043 D4 · no verificado en runtime |
+| D5 | Identificador global único, inmutable, ≥5 caracteres en nuevos, correo solo si está verificado | Aprobada · `IMPLEMENTATION_PENDING` |
+
+### C-1 a C-10
+
+| ID | Prioridad | Observación | Decisión | Estado | Siguiente acción |
+| --- | --- | --- | --- | --- | --- |
+| C-1 | Alta | Toma de control de identidad global por D1 + D2 | D1, D2 | **`ACCEPTED_RISK`** (no resuelto) | Implementar y probar los controles compensatorios aprobados: notificación al correo verificado, auditoría visible a las empresas afectadas, límites de frecuencia, alerta tras vinculación reciente, permiso dedicado, bloqueo del autorrestablecimiento |
+| C-2 | Alta | Permiso `core.users.reset_global_password`, solo Administrador, sin autorrestablecimiento | D2 | `APPROVED` / `IMPLEMENTATION_PENDING` | Alta, concesión (empresas existentes incluidas) y pruebas |
+| C-3 | Media | Alcance de D3 limitado a membresías heredadas ambiguas sin procedencia demostrable | D3 | `DECIDED` | Criterios exactos tras una auditoría de datos autorizada |
+| C-4 | Alta | Red privada n8n–API y credencial dedicada, distinta de `N8N_EVENTS_AUTH_TOKEN` | D4 | `APPROVED` / `IMPLEMENTATION_PENDING` | Diseño de topología; hoy Caddy publica `/api/*` y n8n es externo |
+| C-5 | Alta | **Automatización futura (n8n):** enlace compartido con n8n, custodia de `K_link`, reobtención controlada, destinatario del correo, expiración y un solo uso en esa integración. **No bloquea la entrega manual** (ver ADR-0043, D4) | D4 | `FUTURE_WORK` | Aplazado por decisión expresa del propietario (2026-11-11); retomar solo si se reactiva la automatización |
+| C-6 | Media | **Automatización futura (n8n):** evento de invitación en el catálogo, contratos, pruebas y workflow n8n versionado (no hay workflow de correo en el repositorio, revisado 2026-11-11). **No bloquea la entrega manual** | D4 | `FUTURE_WORK` | Aplazado por decisión expresa del propietario (2026-11-11); retomar solo si se reactiva la automatización |
+| C-7 | Alta | Colisión identificador / correo verificado de otra identidad; canonicalización, constraints, concurrencia | D5 | `FUNCTIONAL_RULE_APPROVED` / `IMPLEMENTATION_PENDING` | Diseño de la restricción de unicidad |
+| C-8 | Media | Respuestas que no revelen si una identidad existe (alta nueva frente a vinculación) | D1, D5 | `IMPLEMENTATION_PENDING` | Normalizar respuestas, límites y auditoría |
+| C-9 | Media | Auditoría global del restablecimiento visible a cada empresa afectada sin exponer datos entre empresas | D2 | `IMPLEMENTATION_PENDING` | Diseñar el mecanismo (el servicio de auditoría de plataforma fija el actor como administrador de plataforma). Diseño aprobado en D2-T5 (actor administrador de empresa, registro aislado por empresa); el mecanismo sigue pendiente |
+| C-10 | Baja | Contradicciones entre ADR-0033, ADR-0036, ADR-0030 y `database.md`/`security.md`/`api.md` | — | `DOCUMENTATION_DRIFT` | **Anotado** con addenda y notas de vigencia el 2026-11-11; los textos históricos no se reescribieron |
+
+### T1 a T11
+
+| ID | Estado | Nota breve |
+| --- | --- | --- |
+| T1 | `FUTURE_WORK` | El dispatcher valida el catálogo antes del handler; el evento de invitación deberá integrarse al catálogo. Aplica solo a la automatización futura de D4 |
+| T2 | `DECIDED` | Sin superconjuntos ni jerarquías de permisos (ADR-0031/0034) |
+| T3 | `TECHNICAL_REVIEW_PENDING` | Una membresía pendiente no debe verse como usuario activo; coordinar `users.status` y `tenant_memberships.status` |
+| T4 | `FUNCTIONAL_RULE_APPROVED` | Ningún identificador pasa a correo verificado sin verificación |
+| T5 | `DECIDED` | La confirmación de la persona no activa una membresía ambigua |
+| T6 | Informativo | `SameSite=Lax` verificado en código; sin cambios |
+| T7 | `IMPLEMENTATION_PENDING` | `purpose` en `JwtAuthGuard`; `createdAt` ausente en la consulta de refresh (para D2 la revocación global es la versión, D2-T1, no `createdAt`) |
+| T8 | `DOCUMENTATION_DRIFT` | Anotado; la migración `0029` no se modifica |
+| T9 | `DECIDED` | Permiso exacto `core.users.reset_global_password` |
+| T10 | `DOCUMENTATION_DRIFT` | Aclarado con addendum en ADR-0012; el workflow de correo no está construido |
+| T11 | `TECHNICAL_REVIEW_PENDING` | MASS-001 (`variant.cost`, recibos masivos, importaciones): fase independiente, **no** resuelto aquí |
+
+### Otros pendientes técnicos derivados de D1–D5
+
+| Pendiente | Estado |
+| --- | --- |
+| No se asume atomicidad entre la escritura de plataforma y la de tenant; idempotencia, reparación y consistencia ante fallos parciales (para el evento de invitación, solo si se retoma la automatización de D4) | `TECHNICAL_REVIEW_PENDING` |
+| TTL de la contraseña temporal y almacenamiento seguro de su hash | `TECHNICAL_REVIEW_PENDING` |
+| Revocación global: `identities.session_version` aprobada como fuente única el 2026-11-11 (D2-T1 a D2-T7); quedan pendientes los detalles de diseño de la sección «Diseño técnico de D2» | `APPROVED` — `IMPLEMENTATION_PENDING` (detalles `TECHNICAL_REVIEW_PENDING`) |
+| Visibilidad de la auditoría global para cada empresa sin leer `tenant_memberships` ajenas (D2-T5, C-9) | `TECHNICAL_REVIEW_PENDING` |
+| **D2-F1:** doble uso concurrente del refresh token (`auth.service.ts:277,307-327`; `refresh-tokens.repository.ts:42-47`): dos solicitudes simultáneas con el mismo token pueden emitir dos sesiones. Hallazgo técnico independiente, bloqueo y prerrequisito de D2 (D2-T7). **No corregido ni probado.** Diseño técnico aprobado (ver «Diseño técnico aprobado de D2-F1»); implementación pendiente | `OPEN` |
+| Distinguir reutilización confirmada de un refresh de dos solicitudes legítimas concurrentes (D2-T6); se diseña junto con D2-T7. Diseño técnico aprobado (clasificación `SUSPICIOUS_UNCONFIRMED` / `REUSE_CONFIRMED`, condiciones de confirmación); implementación pendiente | `APPROVED` — `IMPLEMENTATION_PENDING` |
+| Propuestas de diseño detallado de D2-F1 **no aprobadas**, pendientes de revisión del propietario (13 puntos —las 4 preguntas de revisión ya tienen resolución o regla desde el 2026-11-11: (a) resuelta en sentido contrario, (b) y (d) aprobadas como diseño, (c) regida por J-1; ver ADR-0043—: modelo físico, nombres, restricciones e índices, orden de bloqueos, preparación de tokens candidatos y cifrado, RLS o funciones restringidas, privilegios, transición de sesiones existentes, auditoría y retención, limpieza, fingerprint, concurrencia, KMS); detalle en ADR-0043. La frontera de base de datos quedó resuelta a nivel de arquitectura (arquitectura A aprobada), no su realización física | `TECHNICAL_REVIEW_PENDING` |
+| `identity_id` en `auth_refresh_tokens` (D2-T1): se evalúa; tratamiento de filas históricas y migración de datos sin estrategia aprobada ni evidencia que la fundamente | `TECHNICAL_REVIEW_PENDING` |
+| Canonicalización, mayúsculas y caracteres permitidos del identificador; separar `login_identifier` de `verified_email`; `users.email NOT NULL`; verificación del correo | `TECHNICAL_REVIEW_PENDING` |
+| Backfill `0029`: no copiar hashes ni fusionar identidades; tratamiento de `unset:*`, identidades sin correo y membresías ambiguas | `TECHNICAL_REVIEW_PENDING` |
+| Estado `pending_review` (o equivalente) sin acceso y permiso con el que cada administrador decide su membresía | `TECHNICAL_REVIEW_PENDING` |
+| Reobtener el mismo enlace de invitación (D4, reglas 2 y 6): hoy el enlace se devuelve solo al crear o reenviar y reenviar crea una invitación nueva; mecanismo no diseñado; según la lectura estática no impide la entrega inicial | `TECHNICAL_REVIEW_PENDING` |
+| Emitir siempre la invitación al crear la empresa (D4, regla 1): hoy no se emite si la identidad del correo del administrador ya está activa | `IMPLEMENTATION_PENDING` |
+| Destinatario del correo de la invitación (C-5 / C-6): no está definido cómo n8n obtendría la dirección sin que el Outbox la contenga. Pertenece a la automatización futura; no se decide solución ni se inventa endpoint, contrato, campo o mecanismo. Deberá garantizar las cinco condiciones de ADR-0043 (D4) | `FUTURE_WORK` |
+| Código interno de empleado por empresa | Idea **no aprobada**; no es un requisito |
+
+### Diseño técnico de D2 (aprobado el 2026-11-11)
+
+Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), «Diseño técnico de
+D2». Se designan **D2-T1 a D2-T7** para no confundirlos con la tabla «T1 a T11». Todos: `APPROVED` —
+`IMPLEMENTATION_PENDING`. **Ninguno está implementado ni verificado:** el esquema y los mecanismos descritos
+no existen en el repositorio (lectura estática del 2026-11-11). Los nombres de columnas y claims son
+propuestos. D2 **no** se cierra por este registro.
+
+| ID | Resumen | Estado | Pendiente de diseño |
+| --- | --- | --- | --- |
+| D2-T1 | `identities.session_version` fuente única de revocación global; cada refresh guarda la versión al emitirse y la renovación rechaza si no coincide; `credentials_changed_at` solo complementario; se evalúa `identity_id` en el refresh | `APPROVED` — `IMPLEMENTATION_PENDING` | Forma de `identity_id`, filas históricas (sin estrategia de backfill aprobada), tokens existentes, migración |
+| D2-T2 | Reactivar identidad sube la versión global; reactivar membresía sube una versión propia (solo esa empresa); la local no sustituye a la global; ~~los tokens permiten comprobar ambas~~ (**anotación 2026-11-11, H-3:** ahora tres versiones independientes —`gv`, `mv`, `uv`, nombres propuestos—; H-1 (protección frente al replay y estado de la sesión) hace depender la invalidación efectiva de los access tokens de que los puntos de aceptación protegidos comprueben en vivo `sid`; H-3 aprueba el modelo de tres versiones, pero el alcance exacto de su comprobación en cada punto de aceptación está pendiente de definición (no consta una decisión que exija comprobar las tres en cada punto); su cobertura técnica en el código está pendiente de verificación y no se afirma que exista hoy; y M17 se limita a la revalidación autoritativa del tenant tras la rotación en plataforma; ver ADR-0043); reactivar nunca revive tokens anteriores | `APPROVED` — `IMPLEMENTATION_PENDING` | Dónde se guarda la versión local en el refresh y los claims (sigue pendiente); ~~si deshabilitar también incrementa~~ (resuelto a nivel de diseño por H-3, 2026-11-11: deshabilitar y reactivar incrementan las versiones correspondientes) |
+| D2-T3 | El token de selección lleva la versión global y se valida al canjearlo; uno anterior al restablecimiento se rechaza | `APPROVED` — `IMPLEMENTATION_PENDING` | Claim y momento de lectura |
+| D2-T4 | Sin borrado físico obligatorio; la comparación de versiones es el mecanismo efectivo; marcar filas es solo complementario | `APPROVED` — `IMPLEMENTATION_PENDING` | Si se marcan filas al restablecer |
+| D2-T5 | Actor administrador de empresa (no `platform_admin`); auditoría distingue ambos actores; un registro aislado por empresa afectada; cada empresa solo ve el suyo; el registro global conserva el contexto | `APPROVED` — `IMPLEMENTATION_PENDING` | Escritura sin transacción común, consulta, notificación (C-9); hoy `AuditLogService` y `PlatformAuditLogService` no ofrecen auditoría de actor de tenant desde una operación de plataforma |
+| D2-T6 | Reutilización confirmada de un refresh consumido → incremento de `identities.session_version` y registro del incidente; detección a escala de identidad (**precisión J-1, 2026-11-11:** «confirmada» exige evidencia criptográfica verificable; un replay bearer ambiguo se trata conforme a H-1, con revocación de la familia, y no incrementa por sí solo la versión global) | `APPROVED` — `IMPLEMENTATION_PENDING` | Diseño técnico aprobado (D2-F1); decisiones de implementación abiertas, ver más abajo |
+| D2-T7 | Rotación atómica: exactamente una solicitud consume un refresh; reclamación atómica y condicional a vigente y no revocado. **Prerrequisito de implementación de D2** | `APPROVED` — `IMPLEMENTATION_PENDING` | Diseño técnico y arquitectura A aprobados (D2-F1); forma física de la reclamación y del registro sin decidir |
+| D2-F1 | Defecto actual de doble uso concurrente del refresh; hallazgo independiente, bloqueo de D2 | `OPEN` (no corregido) | Diseño técnico aprobado; falta implementación, corrección y pruebas |
+
+#### Diseño técnico aprobado de D2-F1 (rotación atómica e idempotente del refresh)
+
+Fuente normativa: ADR-0043, apartado «Diseño técnico aprobado de D2-F1». **Diseño aprobado por el
+propietario (requisitos A a G y arquitectura A); consolidación documental realizada; D2-F1 sigue `OPEN` con
+el diseño detallado pendiente de completar; implementación pendiente de autorización; migraciones no
+autorizadas; D2 no completado; FASE 19 no completa.** Nada de lo siguiente existe en el repositorio (la búsqueda de cifrado AES-GCM, KMS,
+`rotation_request_id`, Web Locks y `BroadcastChannel` en `apps/` no dio resultados). Los nombres son
+propuestos.
+
+| Bloque | Decisión aprobada (resumen) | Estado |
+| --- | --- | --- |
+| Arquitectura A | `app_platform` (**plano lógico de autoridad de plataforma**, no una credencial compartida; en la arquitectura objetivo cada servicio tiene su rol, K9/J-3 — **anotación 2026-11-11**) es la autoridad transaccional de la renovación: refresh tokens y registros de idempotencia en el plano de plataforma; identidad y membresía validadas contra sus registros autoritativos allí; una única transacción PostgreSQL en el plano de plataforma para consumo del token de origen, token sustituto, registro idempotente y resultado principal; `app_tenant` conserva perfiles, roles y permisos y no es la autoridad de renovación; sin transacciones distribuidas; la auditoría secundaria entre bases usa mecanismos durables, recuperables e idempotentes; la renovación nunca restaura una sesión revocada. **No aprueba** esquema, índices, restricciones, privilegios ni código. Hoy `auth_refresh_tokens` es una tabla de tenant con RLS (lectura estática) | `APPROVED` (arquitectura) — `IMPLEMENTATION_PENDING` |
+| A. Rotación | `rotation_request_id` UUID aleatorio por renovación lógica; los reintentos lo reutilizan; ligado a identidad y token de origen; no reutilizable con datos diferentes; un token de origen, una rotación exitosa; consumo, nuevo refresh y registro idempotente atómicos; la base de datos decide el único ganador | `APPROVED` — `IMPLEMENTATION_PENDING` |
+| B. Registro cifrado | Registro idempotente vinculado a `rotation_request_id`, identidad y token de origen; access y refresh cifrados conjuntamente, nunca en claro; cifrado autenticado con AAD (identidad, token de origen, operación, propósito; incluir explícitamente `rotation_request_id` es una **recomendación pendiente de confirmación, no aprobada**); recuperación 2 min; margen operativo inicial **provisional** de 5 min para purgar el contenido cifrado (J-2, 2026-11-11; sustituye «retención máxima 5 min»; no es retención forense); el contenido cifrado incluye también el `csrf_token` (H-2); la seguridad no depende de la limpieza física | `APPROVED` — `IMPLEMENTATION_PENDING` |
+| C. Revocación en la ventana | Antes de devolver la respuesta: identidad activa, membresía activa, `identities.session_version` y versión local sin cambios; si falla, no se devuelve e invalida el registro; si no se puede comprobar, falla seguro con error operativo; una respuesta idempotente nunca restaura una sesión revocada | `APPROVED` — `IMPLEMENTATION_PENDING` |
+| D. Reutilización | `SUSPICIOUS_UNCONFIRMED` (**actualizado 2026-11-11, H-1/M15:** rechaza y revoca la familia de la sesión, sin incrementar por sí solo la versión global; texto original: «rechaza y registra, sin incrementar la versión») frente a `REUSE_CONFIRMED` (**reservado, J-1:** exige evidencia criptográfica verificable; con ella rechaza, audita e incrementa `session_version`); cinco condiciones de confirmación; IP/navegador/User-Agent no bastan; los fallos de infraestructura, base de datos o KMS no se clasifican como reutilización confirmada | `APPROVED` — `IMPLEMENTATION_PENDING` |
+| E. Pestañas | Una renovación activa por sesión; Web Locks + BroadcastChannel; sin `localStorage` como sustituto de seguridad; sin BroadcastChannel se verifica el estado de autenticación; es una optimización, la garantía es del servidor y de la base de datos | `APPROVED` — `IMPLEMENTATION_PENDING` |
+| F. Criptografía | AES-256-GCM, nonce único por cifrado; KMS o gestor administrado, claves fuera de PostgreSQL/repositorio/logs; una clave activa y las anteriores solo de descifrado mientras haya registros vigentes; clave no disponible al inicio revierte sin consumir el token; en un reintento, error temporal sin incrementar la versión | `APPROVED` — `IMPLEMENTATION_PENDING` |
+| G. Auditoría y limpieza | Eventos con correlación (creación, recuperación, expiración, invalidación, rechazos, clasificación, ciclo de vida de claves, errores operativos); nunca claves, tokens ni respuestas descifradas; la limpieza física no determina la validez | `APPROVED` — `IMPLEMENTATION_PENDING` |
+
+La frontera de base de datos que este diseño había dejado abierta quedó **resuelta a nivel de arquitectura**
+(arquitectura A). **Siguen abiertas y no aprobadas** las propuestas de diseño detallado (fila «Propuestas de
+diseño detallado de D2-F1 no aprobadas» de «Otros pendientes técnicos»; lista completa en ADR-0043), y las
+cuatro preguntas de revisión: una sesión por identidad y membresía; revocar todas las sesiones de una
+identidad en una empresa al revocar su membresía; los detalles adicionales del incremento global ante
+reutilización (el incremento ante reutilización **confirmada** sí está aprobado, D2-T6); y el servicio de
+autenticación como único con privilegios de modificación sobre sesiones y refresh tokens.
+
+**Actualización (2026-11-11):** la primera (una sesión por identidad y membresía) quedó **resuelta en sentido
+contrario** (se aprueban varias sesiones simultáneas por identidad y membresía); la segunda y la cuarta quedaron
+**aprobadas como diseño** (la cuarta mediante K9, sujeta a la validación futura del esquema; la exclusividad se refiere a las operaciones de autenticación, emisión, rotación, revocación lógica y gestión ordinaria de sesiones y no impide el mantenimiento y la purga física del Cleanup Worker); la tercera se rige
+por J-1. Ver la consolidación más abajo y ADR-0043.
+
+Reglas de consistencia (ADR-0043): la contraseña, la versión global, el cambio obligatorio y la auditoría
+global son atómicos en la conexión de plataforma (hoy `app_platform`; en el diseño objetivo, la del servicio correspondiente, K9/J-3); esa conexión y `app_tenant` no comparten transacción; la auditoría y
+la notificación por empresa requieren consistencia recuperable, idempotencia y reparación; un fallo de
+notificación no revierte el cambio confirmado; una solicitud con una versión obsoleta no puede producir una
+sesión utilizable tras un restablecimiento confirmado; D2-T6 y D2-T7 se diseñan juntas.
+
+**Entradas que no se modificaron por no vincularse a este diseño:** C-1 (riesgo aceptado), C-2 (el permiso no
+cambia), D1, D3, D4 y D5, y la tabla F19.
+
+#### Consolidación de decisiones J-1 a J-5 y decisiones de diseño asociadas (2026-11-11)
+
+Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), apartado «Consolidación
+documental de las decisiones J-1 a J-5…». Los informes de revisión (R9, R10 y anteriores) se presentaron en la
+conversación y **no están persistidos en el repositorio**.
+
+> **La aprobación de estas decisiones es exclusivamente de diseño. No autoriza implementación, cambios de código, DDL, SQL, roles, grants, migraciones, acceso o modificación de bases de datos, despliegue ni operaciones de infraestructura.**
+
+| ID | Resumen | Estado · fecha | Pendientes asociados |
+| --- | --- | --- | --- |
+| J-1 | `REUSE_CONFIRMED` reservado a evidencia criptográfica verificable de incumplimiento de una vinculación de emisor; un replay bearer ambiguo no demuestra quién actuó, revoca la familia (H-1) y no incrementa por sí solo `gv`; la revocación de familia no invalida access tokens sin validación activa de `sid` y versiones | `APROBADA — DISEÑO` · 2026-11-11 | Mecanismo de prueba de posesión (no decidido); validación de aceptación del estado de la sesión `sid` (H-1); alcance exacto de la comprobación de versiones por punto de aceptación (modelo en H-3) pendiente de definición |
+| J-2 | Ventana de recuperación de 2 min; margen operativo **provisional** de 5 min para purgar ciphertext, a validar técnicamente; no es retención forense; el contenido cifrado incluye access, refresh y `csrf_token` (H-2) | `APROBADA — DISEÑO` · 2026-11-11 | M11 y M13 etapa 2 (los 5 min no las resuelven); validación técnica del margen |
+| J-3 | Catálogo **conceptual** de roles por servicio: `app_tenant`, `app_auth`, `app_import_worker` + lector de plataforma específico, `app_auth_cleanup`, `app_public_resolver`, `app_event_processor`, `app_migrator`; credenciales, conexiones y pools separados; roles de ejecución no propietarios; sin `BYPASSRLS`/`SUPERUSER`/`CREATEROLE` por conveniencia; `app_auth` autoridad de las operaciones de autenticación, emisión, rotación, revocación lógica y gestión ordinaria de sesiones (su exclusividad se refiere a esas operaciones y no impide el mantenimiento y la purga física aprobados asignados al Cleanup Worker); `app_auth_cleanup` limitado a mantenimiento y purga física aprobados (M8/M13), restringida a los registros y familias que cumplan los criterios de elegibilidad aprobados en M8/M13 (purga del ciphertext y eliminación posterior de familias son etapas distintas; una familia solo se elimina cumplidas la expiración y el margen aplicables y si no es una familia activa; plazos definitivos y retención forense pendientes de M11), que no constituyen emisión, rotación ni revocación lógica de sesiones, y sin modificar versiones de seguridad; grants exactos pendientes (M9), ningún privilegio descrito como existente ni aprobado; todo sujeto a la validación del esquema; verificación del rol efectivo en tiempo de ejecución como requisito pendiente | `APROBADA — DISEÑO` · 2026-11-11 | **Grants exactos pendientes** (M9); privilegios del reclamo `SELECT … FOR UPDATE SKIP LOCKED` en PostgreSQL 16 por verificar; K3. `app_auth`, `app_auth_cleanup` y el lector **no existen** |
+| J-4 | RID: UUID generado por el cliente por operación lógica, en el encabezado `X-Rotation-Request-Id`; los reintentos reutilizan RID y refresh token de origen; operación nueva, RID nuevo; no es una credencial; sin RID no hay rotación nueva y el servidor no lo genera. Tokens heredados: solo se migran los verificables sin ambigüedad (cadenas independientes), el resto se invalida y exige reautenticación; no se conserva un protocolo sin RID | `APROBADA — DISEÑO` · 2026-11-11 | Detalle y plazo de la migración de datos (sin backfill aprobado); H-5 |
+| J-5 | PostgreSQL gestionada es el modelo **previsto** para producción; Docker Compose con PostgreSQL es andamiaje local o de desarrollo | `APROBADA — DISEÑO` · 2026-11-11 | Proveedor, configuración, credenciales, copias, restauración y despliegue: pendientes de evidencia (J-8, K3). Staging y producción siguen «no configurados» |
+| H-1, H-2, H-3, H-6, K9, C-4, M3, M8, M10, M12, M13, M15, M16, M17 | Conservadas; ver el detalle y su relación con el texto anterior en ADR-0043 | `APROBADA — DISEÑO` · 2026-11-11 | Ver la tabla siguiente |
+
+**Pendientes abiertos — no aprobados**
+
+| ID | Asunto | Estado |
+| --- | --- | --- |
+| J-6 / M11 | Retención forense en tres niveles (D-3, 2026-11-12): F = 90 días tras expirar el último token, eventos de seguridad y de purga 24 meses, auditoría fuera de D-3; decisiones de ingeniería, **no** requisitos legales | `APROBADA — DISEÑO` · 2026-11-12 (validación legal, retención legal y quién purga los eventos: pendientes) |
+| J-7 / M2, M4, M5 | Catálogo de restricciones; orden de bloqueos «sesión primero»; relectura tras bloquear — **aprobados como diseño (D-1 y D-2, 2026-11-12)**; D-1.e sujeta a M6; DDL, nombres e índices exactos pendientes | `APROBADA — DISEÑO` · 2026-11-12 (M6 y M7 siguen `PENDIENTE DE PRUEBAS`) |
+| J-8 | Versión de PostgreSQL objetivo (16.x, ≥ 16.15) y orden de despliegue por fases — **aprobados como diseño (D-4, 2026-11-12)**; proveedor y versión de producción sin definir | `APROBADA — DISEÑO` · 2026-11-12 |
+| J-9 / H-5 | Coordinación entre pestañas sin Web Locks — **aprobada como diseño (D-7, 2026-11-12)**; verificación multi-pestaña pendiente | `APROBADA — DISEÑO` · 2026-11-12 |
+| H-4 | Revalidación de la autorización de actores en workers — **aprobada como diseño (D-5, 2026-11-12)**; lista de operaciones sensibles, estado de pausa exacto y columnas del lector en M9 pendientes | `APROBADA — DISEÑO` · 2026-11-12 |
+| M6, M7 | Validación técnica de FK (`RESTRICT`/`NO ACTION`) y de la compatibilidad de bloqueos | `PENDIENTE DE PRUEBAS` |
+| M9 | Método, reglas (R1–R7), matriz conceptual y tabla dedicada de eventos de purga — **aprobados como diseño (D-8, 2026-11-12)**; **grants exactos y privilegio de bloqueo del Cleanup Worker pendientes** de verificación en PostgreSQL 16.15 (K3-B) | `APROBADA — DISEÑO` (método) · 2026-11-12; grants exactos `PENDIENTE DE PRUEBAS` |
+| Alcance de la validación de aceptación | Aprobado como diseño (D-6, 2026-11-12): guard, refresh y recuperación comprueban estado, `sid` y `gv`/`mv`/`uv`; sellos en la sesión, JWT con `sid`; lector de aceptación (principio); rechazo de access tokens sin `sid`. Cobertura técnica en el código **sin verificar**; lista exhaustiva fuera de la cadena de autenticación, grants (M9) y contrato de API pendientes | `APROBADA — DISEÑO` · 2026-11-12 |
+| K3 | **Dividido en K3-A (especificación documental) y K3-B (evidencia de entorno)** — D-9, 2026-11-12. K3-A: requisitos y especificaciones sin evidencia de entorno. K3-B: topología, propiedad de objetos, ACL, privilegios efectivos, verificación de rol en ejecución, copias, restauración, rollback; **no hay entorno destino configurado** | **K3 no cerrado** — K3-A `PENDIENTE DE DECISIÓN` (especificaciones por aprobar, p. ej. J-8); K3-B `BLOQUEADO POR EVIDENCIA` / ausencia de entorno |
+| K8 | DDL, M9, M11, pruebas | **No cerrado** |
+
+**Correcciones documentales de esta consolidación:** ADR-0043 (clasificación de reutilización, 5 minutos,
+Arquitectura A, preguntas de revisión, RID), este registro (filas B y D, D2-T6, preguntas de revisión),
+ADR-0013, `environments.md`, `docker.md`, `database.md` (roles), ADR-0029, ADR-0030, ADR-0033 y ADR-0036
+(anexos). **Contradicciones no resueltas por falta de evidencia:** el contenido real del catálogo de PostgreSQL
+de cualquier entorno y la configuración de despliegue real. Esta consolidación **no** cierra K3 ni K8 y **no** modifica código ni configuración.
+
+#### Decisiones D-1 y D-2 (J-7) — 2026-11-12
+
+Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), apartado «Decisiones D-1 y D-2…».
+
+> **La aprobación de estas decisiones es exclusivamente de diseño. No autoriza implementación, cambios de código, DDL, SQL, roles, grants, migraciones, acceso o modificación de bases de datos, despliegue ni operaciones de infraestructura.**
+
+| ID | Resumen | Estado · fecha | Pendientes asociados |
+| --- | --- | --- | --- |
+| D-1.a | FK de la sesión a la clave única existente de la membresía; sin unicidad adicional por identidad y empresa | `APROBADA — DISEÑO` · 2026-11-12 | DDL |
+| D-1.b | Token: un sucesor por origen, un token no consumido ni revocado por sesión, linaje dentro de la misma sesión | `APROBADA — DISEÑO` · 2026-11-12 | DDL; orden de D-2 |
+| D-1.c | Rotación: RID obligatorio y único por identidad, una rotación por origen, resultado vinculado a un sucesor; el margen provisional de 5 min no se graba en el esquema | `APROBADA — DISEÑO` · 2026-11-12 | DDL |
+| D-1.d | Eventos de seguridad sin FK a sesiones, con datos suficientes para interpretarlos tras la purga | `APROBADA — DISEÑO` · 2026-11-12 | DDL |
+| D-1.e | `NO ACTION` y sin `CASCADE`; purga de la familia completa por tablas y en orden | `APROBADA — DISEÑO` (diseño preferente) · 2026-11-12 | **Sujeta a M6**; si M6 lo refuta, se vuelve a decidir |
+| D-2 (M4, M5) | «Sesión primero»; la rotación no bloquea identidad, membresía ni perfil; relectura tras bloquear; `READ COMMITTED` | `APROBADA — DISEÑO` · 2026-11-12 | M6 y M7; sin valores de `lock_timeout` ni `statement_timeout` |
+| P1 | Una revocación posterior a la validación y anterior al commit deja un sucesor inservible, no revertido | `APROBADA — DISEÑO` · 2026-11-12 | Alcance de la validación de aceptación (pendiente) |
+| P2 | Aplicación de M17: rechazo si el perfil no autoriza; permisos vigentes si solo cambian; rechazo sin revocar si la autoridad no está disponible | `APROBADA — DISEÑO` · 2026-11-12 | Contrato de API |
+| P3 | En la recuperación tras una revocación prima el estado de la sesión sobre la clasificación de replay | `APROBADA — DISEÑO` · 2026-11-12 | Contrato de API |
+
+Siguen abiertos y sin cambios: M6, M7, M9, M11, J-6, J-8, J-9, H-5, K3 (dividido, D-9), K8 y D2-F1 (H-4 y el alcance de la validación de aceptación pasaron a aprobados como diseño en D-6/D-5, abajo). M9 puede concretar columnas
+sobre este catálogo; sigue pendiente además la verificación en PostgreSQL 16 del privilegio que exige `FOR UPDATE SKIP LOCKED`.
+
+#### Decisiones D-6 y D-5 (alcance de la validación de aceptación; H-4) — 2026-11-12
+
+Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), apartado «Decisiones D-6 y D-5…».
+
+> **La aprobación de estas decisiones es exclusivamente de diseño. No autoriza implementación, cambios de código, DDL, SQL, roles, grants, migraciones, acceso o modificación de bases de datos, despliegue ni operaciones de infraestructura.**
+
+| ID | Resumen | Estado · fecha | Pendientes asociados |
+| --- | --- | --- | --- |
+| D-6.a | Guard, refresh y recuperación: estado vivo + `sid` + `gv`/`mv`/`uv`; selection token: identidad + `gv`; creación de sesión sella; `/auth/me` hereda | `APROBADA — DISEÑO` · 2026-11-12 | Verificación en el código; puntos fuera de la cadena de autenticación |
+| D-6.b | Sellos fijados al crear la sesión (inmutables), la sesión es la autoridad de `gv`/`mv`/`uv`; JWT con `sid`. **D2-T1 no se modifica**: el refresh token sigue guardando `gv` al emitirse (corrección del 2026-11-12: se retira la lectura «por derivación»; suprimir ese requisito exigiría una modificación expresa de D2-T1, no aprobada) | `APROBADA — DISEÑO` · 2026-11-12 | DDL, contrato de API |
+| D-6.c | Principio de un lector de aceptación de solo lectura, distinto de `app_auth` y del lector de workers | `APROBADA — DISEÑO` (solo principio) · 2026-11-12 | Nombre y grants (M9) |
+| D-6.d | Rechazar access tokens sin `sid`; se activa en la fase 4 de D-4.b | `APROBADA — DISEÑO` · 2026-11-12 | Implementación del orden por fases |
+| D-5.a | Revalidación por lote de tenant, perfil, membresía e identidad; pausa reanudable; sin sellos al encolar | `APROBADA — DISEÑO` · 2026-11-12 | Implementación |
+| D-5.b | Revalidar el permiso exigido al encolar | `APROBADA — DISEÑO` · 2026-11-12 | |
+| D-5.c | Pausa reanudable y automática; cancelación por administrador; indisponibilidad = pausa; eventos | `APROBADA — DISEÑO` · 2026-11-12 | Criterio de elegibilidad del reclamo |
+| D-5.d | Regla general para todo trabajo que actúe por un actor | `APROBADA — DISEÑO` · 2026-11-12 | |
+| D-5.e | Lector de C-4: solo estado (identidad y membresía), sin versiones | `APROBADA — DISEÑO` · 2026-11-12 | Columnas exactas (M9) |
+| D-5.f | Principio `FOR SHARE` sobre el perfil en operaciones sensibles; lista diferida | `APROBADA — DISEÑO` (principio) · 2026-11-12 | Lista de operaciones sensibles |
+
+**P1** deja de depender de un alcance pendiente a nivel de diseño; su verificación en el código y M6/M7 siguen pendientes. K3, K8 y D2-F1 no cambian (H-5 pasó a aprobada en D-7, abajo).
+
+#### Decisiones D-4 y D-7 (J-8; J-9 / H-5) — 2026-11-12
+
+Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), apartado «Decisiones D-4 y D-7…».
+
+> **La aprobación de estas decisiones es exclusivamente de diseño. No autoriza implementación, cambios de código, DDL, SQL, roles, grants, migraciones, acceso o modificación de bases de datos, despliegue ni operaciones de infraestructura.**
+
+| ID | Resumen | Estado · fecha | Pendientes asociados |
+| --- | --- | --- | --- |
+| D-4.a | Objetivo PostgreSQL 16.x, parche mínimo 16.15; 18.x solo compatibilidad futura; sin proveedor ni versión de producción | `APROBADA — DISEÑO` · 2026-11-12 | Proveedor (J-5, K3-B); M6/M7 en 16.15 |
+| D-4.b | Orden por fases con usuarios reales (aditivo → emisión de `sid` con tolerancia → migración de refresh heredados → guard exige `sid` y versiones → retirada del refresh antiguo); corte directo permitido antes | `APROBADA — DISEÑO` · 2026-11-12 | Implementación |
+| D-4.c | Compatibilidad y rollback: requisitos para K3-A, sin evidencia | `APROBADA — DISEÑO` · 2026-11-12 | K3-B (copias, restauración) |
+| D-7.a | Pestaña designada con BroadcastChannel; sin él, renovar solo ante un 401 con vuelo único | `APROBADA — DISEÑO` · 2026-11-12 | |
+| D-7.b | Sin matriz de navegadores; solo degradación | `APROBADA — DISEÑO` · 2026-11-12 | Matriz soportada |
+| D-7.c | Verificación multi-pestaña como requisito | `APROBADA — DISEÑO` · 2026-11-12 | Navegador real |
+
+Siguen abiertos: J-6/M11, M6, M7, M9, K3 (dividido), K8 y D2-F1.
+
+#### Decisión D-8 (M9) — 2026-11-12
+
+Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), apartado «Decisión D-8…».
+
+> **La aprobación de esta decisión es exclusivamente de diseño. No autoriza implementación, cambios de código, DDL, SQL, roles, grants, migraciones, acceso o modificación de bases de datos, despliegue ni operaciones de infraestructura.**
+
+| ID | Resumen | Estado · fecha | Pendientes asociados |
+| --- | --- | --- | --- |
+| D-8.a | Método: reglas y matriz conceptual ahora; grants exactos tras verificar en PostgreSQL 16.15 | `APROBADA — DISEÑO` · 2026-11-12 | Entorno desechable y autorización expresa |
+| D-8.b | Reglas R1–R7 (denegación por defecto, por columna, sellos inmutables, separación escritura/purga, sin lectura de identidades por mantenimiento, lectores sin escritura, justificación por operación) | `APROBADA — DISEÑO` · 2026-11-12 | |
+| D-8.c | Matriz conceptual como mínimo y límite; sin columnas ni privilegio de bloqueo | `APROBADA — DISEÑO` · 2026-11-12 | Privilegio de bloqueo (verificación 1 de D-8.f) |
+| D-8.d | Tabla dedicada de eventos de purga, sin FK, misma transacción que la purga | `APROBADA — DISEÑO` · 2026-11-12 | Nombre, DDL; retención (M11) |
+| D-8.e | Evento y purga atómicos; no se purga si el evento falla; migración privilegiada u ordinaria en K3-A | `APROBADA — DISEÑO` · 2026-11-12 | K3-A |
+| D-8.f | Siete verificaciones requeridas | `APROBADA — DISEÑO` (requisito) · 2026-11-12 | K3-B, M6, M7 |
+
+Siguen abiertos: J-6/M11, M6, M7, grants exactos de M9, K3, K8 y D2-F1 *(nota de 2026-11-12: J-6/M11 pasó a aprobado como diseño en D-3, abajo)*.
+
+#### Decisión D-3 (J-6 / M11) — 2026-11-12
+
+Fuente normativa: [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), apartado «Decisión D-3…».
+
+> **La aprobación de esta decisión es exclusivamente de diseño. No autoriza implementación, cambios de código, DDL, SQL, roles, grants, migraciones, acceso o modificación de bases de datos, despliegue, activación del borrado real ni operaciones de infraestructura. Tampoco autoriza implementar el Cleanup Worker.**
+
+> **Los plazos son decisiones de ingeniería del diseño, no requisitos legales ni una afirmación de cumplimiento normativo; la política requiere validación legal antes de producción.**
+
+| ID | Resumen | Estado · fecha | Pendientes asociados |
+| --- | --- | --- | --- |
+| D-3.a | Tres niveles: operativo (ciphertext, J-2: 2 min + 5 min provisionales); forense de sesión (hashes, linaje, sesiones, metadatos; ancla = expiración del último token de la familia); evidencia (eventos de seguridad y de purga, retención propia desde su creación). Invariantes: no purgar antes de expiración + F; eventos interpretables tras la purga; eventos de purga ≥ retención de lo que documentan; plazos = mínimos garantizados | `APROBADA — DISEÑO` · 2026-11-12 | DDL, implementación |
+| D-3.b | F = 90 días tras expirar el último token; eventos de seguridad = 24 meses; eventos de purga = 24 meses; auditoría general y de plataforma fuera de D-3 | `APROBADA — DISEÑO` · 2026-11-12 | Validación legal; política de auditoría (propuesta no aprobada) |
+| D-3.c | Sin IP ni user-agent en eventos de seguridad por defecto (añadirlos exige justificación y revisión de plazos); retención legal: principio de suspender la purga con decisión auditable; supresión de titulares fuera de alcance; cambio de plazos no retroactivo a la baja | `APROBADA — DISEÑO` · 2026-11-12 | Mecanismo, permisos y liberación de la retención legal |
+| D-3.d | Primera ejecución en simulación; borrado real con activación explícita y separada; evento de purga en la misma transacción; si falla el evento no se confirma la purga | `APROBADA — DISEÑO` · 2026-11-12 | Implementación del worker (no autorizada) |
+
+**Punto abierto detectado:** la matriz conceptual de D-8.c no da al Cleanup Worker acceso a los eventos de seguridad ni permite borrar eventos de purga, y D-3 exige eliminarlos a los 24 meses. Quién los purga y con qué privilegios queda pendiente en M9/K3-A; D-8 no se modifica.
+
+**Decisión expresa del propietario (2026-11-12): D-8.c NO se amplía; el Cleanup Worker NO recibe permisos adicionales para eliminar eventos de seguridad ni de purga. La contradicción permanece ABIERTA; no se designa responsable ni mecanismo.**
+
+| ID | Pendiente | Estado |
+| --- | --- | --- |
+| D-3.P1 | Quién elimina los eventos de seguridad vencidos | `PENDIENTE DE DECISIÓN` |
+| D-3.P2 | Quién elimina los eventos de purga vencidos | `PENDIENTE DE DECISIÓN` |
+| D-3.P3 | Permisos mínimos que requiere esa operación | `PENDIENTE DE DECISIÓN` |
+| D-3.P4 | Verificación de su compatibilidad con M9 y PostgreSQL 16.15 | `PENDIENTE DE PRUEBAS` |
+
+Siguen abiertos: M6, M7, grants exactos de M9, verificación en PostgreSQL 16.15, mecanismo de retención legal, validación legal, política de auditoría, K3 (dividido), K8 y D2-F1.
+
+### Trabajo futuro — automatización de invitaciones por n8n (aplazada)
+
+**Decisión expresa del propietario, 2026-11-11:** la entrega de invitaciones es **manual por ahora**
+([ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), D4). Queda como trabajo futuro
+(`FUTURE_WORK`), sin diseño ni fecha, y **no** es requisito de la etapa actual:
+
+- envío automático de invitaciones por correo mediante n8n;
+- integración de eventos Outbox para notificar la creación de invitaciones;
+- comunicación autenticada entre n8n y la API;
+- recuperación autorizada del enlace y determinación del destinatario;
+- resolución de C-5 y C-6 y de los detalles técnicos que requiera esa integración.
+
+Deberá respetar la misma invitación y las mismas garantías del flujo manual, y no creará una invitación
+nueva por reintento. Elementos relacionados: C-5, C-6, T1 y la fila del destinatario del correo; la fila
+C-4 no se modificó. No afecta a las notificaciones comerciales de Telegram, que son independientes.
+
+### F19 relacionados (definiciones comunicadas por el propietario; no documentadas de otro modo)
+
+| Hallazgo | Estado en este registro |
+| --- | --- |
+| F19-RBAC-001, 003 | Abiertos. El registro público contradice el diseño aprobado (solo SuperAdmin crea empresas; invitación para el administrador inicial) |
+| F19-RBAC-002 | **Cerrado como hallazgo de seguridad por comportamiento autorizado, por decisión expresa del propietario (2026-11-11):** D1 autoriza la vinculación unilateral de identidades globales existentes, por lo que ese comportamiento no constituye por sí mismo una vulnerabilidad de autorización. Cierre por **reclasificación**, no por corrección de código ni pruebas ejecutadas. Conserva riesgos a gestionar, que siguen abiertos: C-1 (`ACCEPTED_RISK`; controles compensatorios pendientes de implementación y verificación), C-8, auditoría de la vinculación (D1) y límites/auditoría de la búsqueda por identificador (D5). Ver ADR-0043 |
+| F19-RBAC-004, 005, 006, 007 | Abiertos; sin cambios por esta documentación |
+| F19-MASS-001 | Abierto; ver T11 |
+
+Salvo la reclasificación expresa de F19-RBAC-002 por decisión del propietario, ningún hallazgo F19 se
+cierra por diseño ni por este documento; cerrarlos requiere implementación y pruebas ejecutadas.
+FASE 19 sigue sin estar completa.
