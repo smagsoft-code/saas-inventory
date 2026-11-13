@@ -202,7 +202,10 @@ export class RolesService {
    * assigned" the guard counts. */
   async remove(tenantId: string, actorId: string, roleId: string, meta: AuditMeta): Promise<void> {
     return withTenantTransaction(tenantId, async (tx) => {
-      const role = await this.rolesRepository.findById(tx, tenantId, roleId);
+      // F3: lock the role row FIRST and keep the lock through the count, the soft delete and the
+      // commit, so an assignment (which holds FOR SHARE on this row while it checks and inserts)
+      // can neither slip in between the count and the delete nor assign an already-deleted role.
+      const role = await this.rolesRepository.findByIdForUpdate(tx, tenantId, roleId);
       if (!role) {
         throw new NotFoundException('Role not found.');
       }

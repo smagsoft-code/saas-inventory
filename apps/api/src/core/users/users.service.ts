@@ -124,11 +124,15 @@ export class UsersService {
     const { created, roleName } = await withTenantTransaction(tenantId, async (tx) => {
       let role: { id: string; name: string } | undefined;
       if (dto.roleId) {
-        role = await this.rolesRepository.findById(tx, tenantId, dto.roleId);
+        // F3: `FOR SHARE` on the role row, held until this transaction ends — the existence /
+        // not-deleted check and the `user_roles` insert below are under one lock, and
+        // `RolesService.remove` (`FOR UPDATE` on the same row) cannot interleave with them.
+        role = await this.rolesRepository.findByIdForShare(tx, tenantId, dto.roleId);
         if (!role) {
           // Deliberately not distinguishing "no such role" from "that role belongs to another
-          // tenant" — RolesRepository.findById is already tenant-scoped, so both look identical
-          // here, same generic-error posture as everywhere else cross-tenant ids are rejected.
+          // tenant" (or was soft-deleted) — RolesRepository.findByIdForShare is already
+          // tenant-scoped, so all look identical here, same generic-error posture as everywhere
+          // else cross-tenant ids are rejected.
           throw new NotFoundException('Role not found.');
         }
       }
@@ -218,7 +222,9 @@ export class UsersService {
 
       let role: { id: string; name: string } | undefined;
       if (dto.roleId !== undefined) {
-        role = await this.rolesRepository.findById(tx, tenantId, dto.roleId);
+        // F3: same `FOR SHARE` lock as in `create` (see there); taken before the `users` row is
+        // updated, so the role row is the first row lock this flow acquires.
+        role = await this.rolesRepository.findByIdForShare(tx, tenantId, dto.roleId);
         if (!role) {
           throw new NotFoundException('Role not found.');
         }

@@ -41,6 +41,7 @@ function buildService() {
   };
   const rolesRepository = {
     findById: vi.fn(),
+    findByIdForShare: vi.fn(),
     listByTenant: vi.fn(),
     roleNamesForUsers: vi.fn().mockResolvedValue(new Map()),
     setUserRole: vi.fn(),
@@ -107,7 +108,7 @@ describe('UsersService', () => {
     it('allows changing another user role with core.roles.assign', async () => {
       const { service, usersRepository, rolesRepository } = buildService();
       usersRepository.findById.mockResolvedValue(EXISTING_USER);
-      rolesRepository.findById.mockResolvedValue(SOME_ROLE);
+      rolesRepository.findByIdForShare.mockResolvedValue(SOME_ROLE);
       rolesRepository.roleNamesForUsers.mockResolvedValue(new Map([[TARGET_ID, [SOME_ROLE.name]]]));
 
       const result = await service.update(
@@ -125,7 +126,7 @@ describe('UsersService', () => {
     it('rejects a roleId that does not resolve within the tenant (cross-tenant/nonexistent — §28 scenario D)', async () => {
       const { service, usersRepository, rolesRepository } = buildService();
       usersRepository.findById.mockResolvedValue(EXISTING_USER);
-      rolesRepository.findById.mockResolvedValue(undefined);
+      rolesRepository.findByIdForShare.mockResolvedValue(undefined);
 
       await expect(
         service.update(TENANT_ID, ACTOR_ID, ['core.roles.assign'], TARGET_ID, { roleId: 'foreign-role' }, META),

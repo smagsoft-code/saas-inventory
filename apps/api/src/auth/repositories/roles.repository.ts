@@ -90,6 +90,37 @@ export class RolesRepository {
     return row;
   }
 
+  /** `findById` that also takes a row lock on the role (`SELECT ... FOR SHARE`) held until the
+   * caller's transaction ends — F3. Used wherever a role is about to be ASSIGNED to a user
+   * (`UsersService.create`/`update`): the check "the role exists and is not soft-deleted" and the
+   * `user_roles` insert then happen under one lock, and `RolesService.remove` (which takes
+   * `FOR UPDATE` on the same row first) cannot soft-delete the role in between. If the role was
+   * soft-deleted before this lock was granted, the `deleted_at IS NULL` predicate is re-evaluated
+   * on the committed row (READ COMMITTED) and nothing is returned. Takes the role lock BEFORE any
+   * other lock in both flows, so it cannot form a lock cycle with `findByIdForUpdate`. */
+  async findByIdForShare(tx: TenantTransaction, tenantId: string, roleId: string): Promise<RoleRow | undefined> {
+    const [row] = await tx
+      .select({ id: roles.id, name: roles.name, description: roles.description, isSystemDefault: roles.isSystemDefault })
+      .from(roles)
+      .where(and(eq(roles.tenantId, tenantId), eq(roles.id, roleId), isNull(roles.deletedAt)))
+      .for('share');
+    return row;
+  }
+
+  /** `findById` that takes an exclusive row lock on the role (`SELECT ... FOR UPDATE`) held until
+   * the caller's transaction ends — F3. `RolesService.remove` calls it first, then counts the
+   * assigned users and soft-deletes under the same lock: it waits for any in-flight assignment
+   * (`findByIdForShare`) to commit and then counts with a fresh READ COMMITTED snapshot, and any
+   * assignment that starts afterwards waits for the delete to finish. */
+  async findByIdForUpdate(tx: TenantTransaction, tenantId: string, roleId: string): Promise<RoleRow | undefined> {
+    const [row] = await tx
+      .select({ id: roles.id, name: roles.name, description: roles.description, isSystemDefault: roles.isSystemDefault })
+      .from(roles)
+      .where(and(eq(roles.tenantId, tenantId), eq(roles.id, roleId), isNull(roles.deletedAt)))
+      .for('update');
+    return row;
+  }
+
   /** Same tenant-scoped lookup as `findById`, plus its current permission grants — used wherever a
    * caller needs one role's full state (e.g. before/after audit snapshots in RolesService). */
   async findByIdWithPermissions(tx: TenantTransaction, tenantId: string, roleId: string): Promise<RoleWithPermissions | undefined> {
@@ -142,7 +173,7 @@ export class RolesRepository {
     const rows = await tx
       .select({ userId: userRoles.userId, roleName: roles.name })
       .from(userRoles)
-      .innerJoin(roles, and(eq(roles.id, userRoles.roleId), eq(roles.tenantId, tenantId)))
+      .innerJoin(roles, and(eq(roles.id, userRoles.roleId), eq(roles.tenantId, tenantId), isNull(roles.deletedAt)))
       .where(and(eq(userRoles.tenantId, tenantId), inArray(userRoles.userId, userIds)));
     for (const row of rows) {
       const existing = result.get(row.userId) ?? [];
