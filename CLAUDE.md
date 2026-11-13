@@ -1524,3 +1524,15 @@ run for the current tree (see `PG-VERIFY-FULL-RUN` in the pending register). Mig
   marker points to. The QA admin password is never in the repository: `QA_ADMIN_PASSWORD` (required, no default). The literal that earlier lived in
   `dev-server.ts` / `seed-qa-data.ts` remains in the public Git history and must be treated as exposed (`OBS-DEV-CREDENTIAL-IN-SPEC`).
 - **Read-only QA diagnostic role (D-8E.26-B4.11, ADR-0042 — Proposed; PREPARED, NOT APPLIED).** Migration `0051_qa_readonly_role` (privileged, like `0019`) creates `app_qa_readonly`: `NOLOGIN`, no `BYPASSRLS`, no memberships, `SELECT` only on an explicit list of tables/columns (no credentials, QR tokens or customer contact data), with policies pinned through a `security_barrier` view to the tenant **UUID** held in the empty-by-default, privileged-only table `qa_readonly_tenant_config` (migration `0052`, B4.11.3 — no longer the slug `qa-dev-tenant`; unconfigured → the role reads nothing; configuring it is a separate, explicit, privileged operation, qa-readonly-role.md §11.4) instead of the session variable `app.tenant_id`, so the role cannot switch tenant. Proved on disposable PostgreSQL 16.15 and 18.4 (`tools/pg-verify/qa-readonly-role.embedded.test.ts`, 38 tests; `QA_RO_PG16_BIN` selects the 16.15 binaries), never on a real database; no cost / minimum-price column is granted; `tenant_memberships` (no RLS) is deliberately not granted; the migration refuses to adopt a privileged, entangled or object-owning role of that name. Being the first privileged migration after 0019 it changed the CI migration-harness (historical scenarios run on a frozen copy of the first 51 migrations; new section 12 covers 0051). See [docs/security/qa-readonly-role.md](docs/security/qa-readonly-role.md). Applying it, enabling its login and reading real data each need a separate explicit authorization.
+
+- **Identity, credentials and memberships (ADR-0043 — approved functionally 2026-11-11; documentation only, nothing implemented).**
+  [ADR-0043](docs/decisions/0043-global-identity-and-tenant-memberships.md) is the normative source for decisions D1–D5:
+  direct linking of employees to a company by an administrator with a per-company, tenant-scoped directory (D1); a global
+  password reset with the dedicated permission `core.users.reset_global_password` (Administrador only, no self-reset) whose
+  combination with D1 is an **accepted risk** (C-1, `ACCEPTED_RISK` — not resolved); a bilateral, per-company review of
+  ambiguous legacy memberships in which SuperAdmin takes no part (D3); the initial administrator's invitation delivered
+  manually by the SuperAdmin — n8n/e-mail automation is deferred as `FUTURE_WORK` and is not a current requirement (D4);
+  and a globally unique, immutable identifier that need not be an
+  e-mail (D5). ADR-0010/0011/0012/0030/0031/0033/0034/0036 carry an addendum pointing to it. **No code, schema, migration or
+  test exists for any of this**, and nothing is verified at runtime; FASE 19 is unchanged and not complete. Tracking:
+  [pending-register.md](docs/roadmap/pending-register.md) section J.
