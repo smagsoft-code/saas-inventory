@@ -371,10 +371,27 @@ small, explicit, auditable set of connections rather than a flag inside the app:
 | --- | --- | --- | --- |
 | `app_migrator` | Drizzle Kit (CI/deploy) | table owner, but **not exempt** from RLS: a non-superuser role without `BYPASSRLS` is subject to the policies on tables with `FORCE ROW LEVEL SECURITY` (see [below](#effect-on-app_migrator-and-migrations)) | DDL owner of every table |
 | `app_tenant` | NestJS API, all normal tenant-scoped requests | subject to RLS, `FORCE ROW LEVEL SECURITY` | every table the API needs, filtered by policy to `tenant_id = app.tenant_id` |
-| `app_platform` | NestJS API, SuperAdmin-only service methods | `BYPASSRLS` | `tenants`, `platform_admins`, `platform_admin_refresh_tokens` (FASE 11), plus explicit read access to tenant tables for cross-tenant admin aggregation (never through the `app_tenant` path — see [multi-tenancy.md#administrative--cross-tenant-queries](multi-tenancy.md#administrative--cross-tenant-queries)) and `INSERT` on `audit_log` (FASE 11/ADR-0032 — auditing platform-admin actions) |
+| `app_platform` | NestJS API — **the single platform connection used today by every platform-scoped repository** (corrected 2026-11-11; the earlier wording «SuperAdmin-only service methods» understated its use): SuperAdmin and platform-admin services, tenant provisioning, support sessions, invitations, identity and login lookups, refresh-token lookups, the per-request live membership/identity/tenant/user status check of `TenantGuard`, and the import pipeline's tenant-status check. In the approved target each service has its own role (K9/J-3, see the target catalogue below) | `BYPASSRLS` | `tenants`, `platform_admins`, `platform_admin_refresh_tokens` (FASE 11), plus explicit read access to tenant tables for cross-tenant admin aggregation (never through the `app_tenant` path — see [multi-tenancy.md#administrative--cross-tenant-queries](multi-tenancy.md#administrative--cross-tenant-queries)) and `INSERT` on `audit_log` (FASE 11/ADR-0032 — auditing platform-admin actions) |
 | `app_event_processor` | Event Processor worker | subject to RLS, but granted one **permissive, table-scoped** policy (below) | `event_outbox` only — no grants on any other table |
 | `app_public_resolver` | QR public resolver endpoint (`GET /q/:code`) | subject to RLS, one narrow SELECT policy | `qr_codes` (SELECT only), plus SELECT on the specific columns of `products`/`locations` needed to render a public response |
 | `app_import_worker` | Import Worker deployable (ADR-0029, migration 0019) | subject to RLS, granted one **permissive, table-scoped** policy per table (below) | `import_jobs`/`import_job_rows` only (SELECT, UPDATE) — the actual catalog/inventory writes for a claimed job happen over a normal, per-tenant `app_tenant` connection, never this one |
+
+**Target role catalogue (decisions K9, C-4 and J-3 — `APROBADA — DISEÑO`, 2026-11-11; nothing below exists and nothing is authorised to be created).**
+The table above describes the roles **declared in the applied migrations** and the statements elsewhere in this document that
+only `app_platform` (and `app_migrator` for schema) can touch the platform-scoped tables describe that **current** state. The
+approved target is a **conceptual** catalogue with one role, connection, pool and credential per service, keeping the logical
+platform plane as the authority and **no** shared platform credential: `app_tenant` (tenant API), `app_auth` (authentication
+service — the authority for authentication, issuance, rotation, logical revocation and ordinary session management; its exclusivity concerns those operations and does not prevent the approved maintenance and physical purge operations (M8/M13) expressly assigned to the Cleanup Worker — limited to the records and families that meet the eligibility criteria approved in M8/M13 (ciphertext purge and the later deletion of families are distinct stages; a family is deleted only once the applicable expiry and margin conditions are met and it is not an active family; final periods and forensic retention remain pending, M11) — which are not issuance, rotation or logical revocation of sessions; subject to future schema validation),
+`app_import_worker` plus a **specific, read-only platform reader** (minimum columns of identity, membership, profile and tenant
+status; no credentials, refresh tokens, sessions or writes; no `BYPASSRLS`; on authority unavailability the job **pauses** and may
+resume — unavailability is never treated as authorisation), `app_auth_cleanup` (Cleanup Worker, limited to the approved cleanup
+tasks — approved maintenance and physical purge only, within the M8/M13 eligibility criteria (two distinct stages: ciphertext, then families that are not active and meet the applicable expiry and margin conditions): it neither issues tokens, nor rotates sessions, nor performs logical revocation, nor modifies security versions; its exact grants remain pending, M9, and no privilege is described as existing or approved), `app_public_resolver`, `app_event_processor` and `app_migrator`. `app_auth`, `app_auth_cleanup` and the platform reader
+are conceptual names (not present in any migration). Execution roles do not own objects, and none receives `BYPASSRLS`,
+`SUPERUSER` or `CREATEROLE` for convenience. **Exact per-table and per-column grants are pending** the schema review and PostgreSQL
+validation (M9), including which privileges the `SELECT … FOR UPDATE SKIP LOCKED` claim requires on PostgreSQL 16 (not verified
+here: no extra permission is granted by assumption). Runtime verification of the effective role, `session_user`, role attributes
+and expected database is a **pending requirement**. See [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md)
+(«Consolidación documental de las decisiones J-1 a J-5…») and [environments.md](environments.md).
 
 `FORCE ROW LEVEL SECURITY` on `app_tenant`'s tables is a deliberate belt-and-suspenders: it is
 redundant in production (where `app_tenant` never owns the tables) but protects a local/dev setup
@@ -665,6 +682,28 @@ is a global layer *above* `users` — see immediately below.
 
 ## Global identity and tenant memberships
 
+> **Nota de vigencia (2026-11-11, [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md)).**
+> Este apartado se escribió en 016-B y se conserva como antecedente. Desde entonces:
+>
+> - Las frases «nada en el flujo de autenticación lee ni escribe esta tabla todavía» y «un prompt futuro
+>   implementa el login» están **obsoletas desde 016-C**: el login por identidad global y la selección
+>   de empresa ya existen (ADR-0033, [security.md](security.md#global-identity--tenant-selection-016-c)).
+> - `identities.email` actúa de **identificador global de acceso**; según ADR-0043 (D5) no es
+>   necesariamente un correo y un **correo verificado** es un dato distinto que **hoy no existe** en el
+>   esquema (`IMPLEMENTATION_PENDING`).
+> - La afirmación del caso D/E de que `@IsEmail()` valida toda escritura es **obsoleta**: el login y la
+>   creación de usuarios aceptan identificadores sin forma de correo; la migración `0029` solo creó
+>   identidades para valores con `@` y no se modifica (`DOCUMENTATION_DRIFT`, C-10 / T8).
+> - `tenant_memberships.status` solo admite hoy `active` y `disabled`. ADR-0043 (D3) prevé un estado
+>   pendiente y sin acceso (`pending_review` u otro) para membresías heredadas ambiguas:
+>   `TECHNICAL_REVIEW_PENDING`; **no existe** en el esquema actual.
+> - El restablecimiento global de contraseña, la revocación global de sesiones y el permiso
+>   `core.users.reset_global_password` (D2) **no están implementados**.
+> - El directorio de usuarios de una empresa es tenant-scoped (RLS sobre `users`); `app_tenant` no
+>   tiene grants sobre `identities` ni `tenant_memberships`. Esto se conserva (D1).
+>
+> Nada de lo marcado como pendiente está verificado en ejecución.
+
 [ADR-0033](../decisions/0033-global-identity-tenant-memberships.md), 016-B. Database layer only —
 no auth/JWT/guard/RLS/frontend change accompanies this. `users` remains exactly as described above
 and is the tenant-scoped profile every existing relation (`user_roles`,
@@ -693,7 +732,7 @@ normalizes with `trim().toLowerCase()`, `auth/util/normalize.ts`). `password_has
 specifically to represent `pending_credential` (below); the CHECK makes "active with no password"
 structurally impossible. Nothing in the current authentication path reads or writes this table yet
 — it is populated only by the migration `0029` backfill (below) until a later prompt builds the
-email+password login on top of it.
+email+password login on top of it. **[Obsoleto desde 016-C: ver nota de vigencia (ADR-0043)]**
 
 ```
 tenant_memberships
@@ -739,7 +778,7 @@ last-resort race guard. Grouping is by **normalized email**, never by tenant:
 | A | one `users` row for a normalized email | 1 identity carrying that row's own hash, 1 membership, `active` (`disabled` if that row is) |
 | B | several rows share a normalized email **and** the same `password_hash` | 1 identity carrying that one hash, N memberships, `active` unless every row is `disabled` |
 | C | several rows share a normalized email with **different** `password_hash` values | 1 identity, `password_hash = NULL`, `status = 'pending_credential'` — **never** a pick between the candidates; N memberships are still created (their tenant access is untouched — only the *future* new login will refuse this identity until a single password is set) |
-| D/E | empty, blank, or structurally invalid (`no '@'`) email | excluded entirely — no identity, no membership, the `users` row is left completely untouched (should not occur in practice; `@IsEmail()` validates every write path) |
+| D/E | empty, blank, or structurally invalid (`no '@'`) email | excluded entirely — no identity, no membership, the `users` row is left completely untouched (should not occur in practice; `@IsEmail()` validates every write path) **[obsoleto desde 016-C: ver nota de vigencia (ADR-0043)]** |
 
 Soft-deleted `users` rows (`deleted_at IS NOT NULL`) are excluded the same way as D/E. `users`
 (including `users.password_hash`) is never written by this migration — the current login is
@@ -756,7 +795,7 @@ observes the intermediate state. Verified by
 `test/database/migrations.integration.test.ts`'s RLS-coverage check.
 
 A future, separate prompt implements the actual email+password authentication flow (identity
-lookup, tenant selection, `switch-tenant`, JWT changes) on top of this data — see ADR-0033.
+lookup, tenant selection, `switch-tenant`, JWT changes) on top of this data — see ADR-0033. **[El login ya existe desde 016-C; `switch-tenant` sigue sin construirse. Ver nota de vigencia (ADR-0043)]**
 
 ---
 

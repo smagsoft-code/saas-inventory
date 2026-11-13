@@ -241,6 +241,14 @@ re-runnable proof exists, which for most blocks it does not yet** — see
 | **Home & tenant branding** (`88acde0`, `0048`) | Home KPIs with per-warehouse filter and yearly trend chart; tenant logos. | `tenant-logo` passed in the 2026-10-26 run; home KPIs covered by web unit tests only. |
 | **UI/UX redesign** | Spanish UI, 64 px hover-expand navigation rail, mobile tab bar, and phone layouts for transfers, new sale, order detail, payments, approvals, returns and movements (≈35 web commits, 2026-10-22…26). The design tokens, blue primary and Lotes 2–3 of `UI-UX-SPEC-001` were **not** delivered; the owner chose to close the spec with a delivered/deferred table and to schedule a tokens + blue block before FASE 22 (`UIUX-SPEC-VS-IMPLEMENTATION`). | Unit tests only; no browser regression. |
 
+### Identity, credentials and memberships — ADR-0043 (documented 2026-11-11, **not started**)
+
+Las decisiones funcionales D1–D5 están aprobadas y normadas en
+[ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md). Esta entrada **solo registra
+el diseño**: no hay implementación, no hay migración y no se ha verificado nada en ejecución. No
+cambia el estado de ninguna fase numerada ni de FASE 19 (que **no** está completa). El trabajo se
+seguirá en [pending-register.md](pending-register.md#j-identity-credentials-and-memberships-adr-0043--decided-documented-not-implemented).
+
 ## Future phases
 
 None of FASE 19–24 has been started: no commit, ADR or document of this repository delivers any of
