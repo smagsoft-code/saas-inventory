@@ -167,7 +167,7 @@ describe('buildChildEnv — an explicit allow-list per child process', () => {
   });
 
   it('the lists themselves: no parent-only name, no secret-looking name in the system baseline, no wildcard, and QA_ADMIN_PASSWORD only in PARENT_ONLY_VARIABLES', () => {
-    assert.deepEqual([...PARENT_ONLY_VARIABLES], ['QA_ADMIN_PASSWORD']);
+    assert.deepEqual([...PARENT_ONLY_VARIABLES], ['QA_ADMIN_PASSWORD', 'TEST_DB_PROFILE']);
     for (const n of SYSTEM_BASELINE) assert.ok(!/PASSWORD|SECRET|TOKEN|KEY$|CREDENTIAL/i.test(n), n);
     for (const child of CHILD_PROCESS_NAMES) for (const n of allowedNames(child)) assert.ok(!n.includes('*') && n !== '' && n.toUpperCase() !== 'QA_ADMIN_PASSWORD', `${child}: ${n}`);
   });
@@ -530,5 +530,37 @@ describe('dev-server.ts (static check of the source)', () => {
 
   it('the process names used there are exactly the ones child-env.ts defines', () => {
     for (const child of CHILD_PROCESS_NAMES) assert.ok(source.includes(`childEnv('${child}')`), child);
+  });
+});
+
+// ---- TEST_DB_PROFILE (FASE 19): pg-verify must never inherit the stricter F19 destination profile from the shell ----------------------------------------------------------------
+describe('TEST_DB_PROFILE is parent-only: pg-verify and its children never inherit the F19 profile', () => {
+  it('is listed as parent-only, and no child list (or the PostgreSQL profile) allows it, in any letter case', () => {
+    assert.ok(PARENT_ONLY_VARIABLES.includes('TEST_DB_PROFILE'));
+    for (const child of [...CHILD_PROCESS_NAMES, 'postgres' as const]) {
+      assert.ok(!allowedNames(child).some((n) => n.toUpperCase() === 'TEST_DB_PROFILE'), `${child} allows TEST_DB_PROFILE`);
+    }
+  });
+
+  it('no child environment receives it even when it is in the shell, and an override cannot smuggle it in', () => {
+    const shell = { PATH: '/bin', SystemRoot: 'r', TEST_DB_PROFILE: 'f19', test_db_profile: 'f19', API_URL: 'http://127.0.0.1:4000' };
+    assert.deepEqual(sorted(Object.keys(buildChildEnv('web', shell))), ['API_URL', 'PATH', 'SystemRoot']);
+    assert.ok(!('TEST_DB_PROFILE' in buildChildEnv('postgres', shell)));
+    assert.throws(() => buildChildEnv('web', shell, { TEST_DB_PROFILE: 'f19' }), /not on the "web" list/);
+  });
+
+  it('scrubParentOnlyVariables removes it (any letter case) from the environment pg-verify spawns from, and reports names only', () => {
+    const holder = { env: { PATH: '/bin', TEST_DB_PROFILE: 'f19', Test_Db_Profile: 'baseline', QA_ADMIN_PASSWORD: fake() } as NodeJS.ProcessEnv };
+    const removed = scrubParentOnlyVariables(holder);
+    assert.deepEqual(sorted(removed), ['QA_ADMIN_PASSWORD', 'TEST_DB_PROFILE', 'Test_Db_Profile']);
+    assert.deepEqual(Object.keys(holder.env), ['PATH']);
+  });
+
+  it('the verifier scrubs it before it spawns anything and never puts it back into a step environment', () => {
+    const source = readFileSync(new URL('./verify-real-postgres.ts', import.meta.url), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    assert.ok(source.indexOf('scrubParentOnlyVariables();') > -1 && source.indexOf('scrubParentOnlyVariables();') < source.indexOf("run('db:migrate (bootstrap, from empty)'"));
+    assert.ok(!source.includes('TEST_DB_PROFILE'), 'verify-real-postgres.ts must not set or pass the F19 profile');
   });
 });

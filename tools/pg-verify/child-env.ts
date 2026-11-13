@@ -26,8 +26,17 @@ export const CHILD_PROCESS_NAMES: readonly ChildProcessName[] = ['migrate', 'boo
 /** Environment profiles: the five above plus the PostgreSQL processes started by the `embedded-postgres` library (`initdb`, `postgres`). */
 export type EnvProfile = ChildProcessName | 'postgres';
 
+/**
+ * The switch that selects the stricter FASE 19 destination rules of the apps/api integration suites (apps/api/test/database/target-guard.ts). pg-verify is the
+ * OTHER profile — its disposable server is checked by `env-guard.ts` and the baseline rules — so a value left in the shell must never reach it or anything it starts.
+ * Listing it as parent-only has three effects: `scrubParentOnlyVariables()` (the first thing `verify-real-postgres.ts` does, before it spawns anything, and `dev-server.ts`
+ * after it has read its settings) removes it from `process.env`; no child list may contain it (checked when this module loads); and so the `pnpm … test:integration`
+ * steps pg-verify spawns run with the profile UNSET. The F19 run does not go through pg-verify: it forces the profile itself in apps/api's `vitest.integration.f19*.config.ts`.
+ */
+export const TEST_DB_PROFILE_VARIABLE = 'TEST_DB_PROFILE';
+
 /** Variables that exist only for `dev-server.ts` (or other tools) and must never reach a child. Enforced when this module loads. */
-export const PARENT_ONLY_VARIABLES: readonly string[] = ['QA_ADMIN_PASSWORD'];
+export const PARENT_ONLY_VARIABLES: readonly string[] = ['QA_ADMIN_PASSWORD', TEST_DB_PROFILE_VARIABLE];
 
 interface ChildEnvSpec {
   /** Each must be present and non-empty, or building the environment fails naming the variable. */

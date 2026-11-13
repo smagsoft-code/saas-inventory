@@ -17,7 +17,7 @@ import { prepareDevCluster, type DevClusterOptions } from './dev-init';
  * the server is then asked, with `COPY ... FROM PROGRAM`, which variables ITS process has. It cannot touch the development database: every directory, port and credential is created here.
  */
 
-const PROTECTED = new Set([5432, 55432, 55433, 55440, 55450, 55470]);
+const PROTECTED = new Set([5432, 55432, 55433, 55440, 55450, 55460, 55470]); // 55460 = the isolated FASE 19 server (env-guard.ts F19_ISOLATED_SERVER_PORT)
 const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'pgv-launcher-env-')));
 after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
 

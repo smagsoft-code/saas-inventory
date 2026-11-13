@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -14,6 +14,7 @@ import {
   devInitializedMarker,
   devInitializingMarker,
   EnvironmentGuardError,
+  F19_ISOLATED_SERVER_PORT,
   PERSISTENT_MARKER,
   PROTECTED_PORTS,
   removeDisposableDir,
@@ -148,5 +149,37 @@ describe('assertServerDataDirectory', () => {
   it('rejects a server that owns a different directory, or none', () => {
     assert.throws(() => assertServerDataDirectory(path.join(root, 'other'), dev), EnvironmentGuardError);
     assert.throws(() => assertServerDataDirectory('', dev), EnvironmentGuardError);
+  });
+});
+
+describe('the isolated FASE 19 server (127.0.0.1:55460) is a protected destination for pg-verify', () => {
+  it('55460 is named explicitly in PROTECTED_PORTS and is not the default testing port', () => {
+    assert.equal(F19_ISOLATED_SERVER_PORT, 55460);
+    assert.ok(PROTECTED_PORTS.includes(55460));
+    assert.ok(!PROTECTED_PORTS.includes(DEFAULT_TESTING_PORT), 'pg-verify keeps its own default disposable port');
+  });
+
+  it('assertTestingTarget refuses 55460 for any database name', () => {
+    for (const dbName of ['saas_inventory_verify', 'saas_inventory_test', 'saas_inventory_test_f19']) {
+      assert.throws(() => assertTestingTarget(target({ port: 55460, dbName }), dev), EnvironmentGuardError);
+    }
+  });
+
+  it('the habitual testing target is still accepted', () => {
+    assert.doesNotThrow(() => assertTestingTarget(target({ port: DEFAULT_TESTING_PORT }), dev));
+  });
+
+  it('PG_VERIFY_SERVER_URL is checked against the protected ports before pg-verify opens any connection to it', () => {
+    const source = readFileSync(new URL('./verify-real-postgres.ts', import.meta.url), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    const start = source.indexOf('async function startAttached()');
+    const body = source.slice(start, source.indexOf('let failures', start));
+    assert.ok(start > -1 && body.length > 0, 'startAttached not found');
+    const protectedCheck = body.indexOf('PROTECTED_PORTS.includes(PORT)');
+    assert.ok(protectedCheck > -1, 'startAttached does not check the protected ports');
+    assert.ok(protectedCheck < body.indexOf('postgres('), 'the protected-port check must come before the first connection');
+    // the attached port is the one in the URL, and main() also passes it through assertTestingTarget
+    assert.match(source, /assertTestingTarget\(\{ port: PORT, dataDir: DATA_DIR, dbName: DB_NAME \}, DEV_DATA_DIR\)/);
   });
 });

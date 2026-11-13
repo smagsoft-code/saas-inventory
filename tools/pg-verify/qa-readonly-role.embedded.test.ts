@@ -25,7 +25,7 @@ import postgres from 'postgres';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MIGRATIONS = path.join(REPO, 'database', 'migrations');
 const ROLE = 'app_qa_readonly';
-const PROTECTED = new Set([5432, 55432, 55433, 55440, 55450, 55470]);
+const PROTECTED = new Set([5432, 55432, 55433, 55440, 55450, 55460, 55470]); // 55460 = the isolated FASE 19 server (env-guard.ts F19_ISOLATED_SERVER_PORT)
 const PLAN = JSON.parse(readFileSync(new URL('./qa-readonly-plan.json', import.meta.url), 'utf8')) as Record<string, string[] | null>;
 
 // A server somebody else started (CI / harness) needs no directory of ours: nothing is created here, so a killed run cannot leave one behind.

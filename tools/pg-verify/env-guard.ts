@@ -14,8 +14,12 @@ import path from 'node:path';
  * anything that is not provably the disposable testing target. A name or a port alone is never accepted as proof.
  */
 
+/** The independent PostgreSQL 16.15 server of FASE 19 (PG-VERIFY-FULL-RUN, 127.0.0.1:55460, database saas_inventory_f19_test). pg-verify must never create, attach to, drop or migrate it: the F19 run goes through apps/api's own
+ * test:integration:f19 scripts (target-guard.ts), not through this harness. Listed explicitly so that a protected port is the REASON for the refusal, not merely a side effect of the attached-server freshness check. */
+export const F19_ISOLATED_SERVER_PORT = 55460;
+
 /** Ports that belong to other work (the live development database, the protected verification instances, the installed service). */
-export const PROTECTED_PORTS: readonly number[] = [5432, 55432, 55433, 55440];
+export const PROTECTED_PORTS: readonly number[] = [5432, 55432, 55433, 55440, F19_ISOLATED_SERVER_PORT];
 /** The only directory names the testing side may ever delete. */
 export const DISPOSABLE_DIR_NAMES: readonly string[] = ['.verify-pgdata'];
 /** A file whose presence in a directory makes every guard refuse to delete it. */

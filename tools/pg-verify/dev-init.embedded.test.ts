@@ -20,7 +20,7 @@ import { devInitializedMarker, devInitializingMarker, EnvironmentGuardError } fr
 const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'pgv-dev-init-')));
 after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
 const password = randomBytes(12).toString('hex');
-const PROTECTED = new Set([5432, 55432, 55433, 55440, 55450, 55470]);
+const PROTECTED = new Set([5432, 55432, 55433, 55440, 55450, 55460, 55470]); // 55460 = the isolated FASE 19 server (env-guard.ts F19_ISOLATED_SERVER_PORT)
 
 async function freePort(): Promise<number> {
   for (let i = 0; i < 40; i += 1) {
