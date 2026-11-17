@@ -4,15 +4,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { isNestStartWatch, REPO_ROOT } = require('../preload.cjs');
 const { logDirProblem, isInside } = require('../lib/log.cjs');
-const { makeTmp, readEvents } = require('./helpers.cjs');
+const { makeTmp, readEvents, makeFakeRepo, childEnv } = require('./helpers.cjs');
 
+// The REAL preload is never loaded into this process: the pure function is taken from a COPY inside a throw-away repository (it activates only on FORCE / `nest start --watch`, and even then
+// its repository root would be the fake one). REPO_ROOT below is only a string used to build expectations.
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+delete process.env.NEST_WATCH_DIAG_FORCE; // never let a shell variable activate the copied preload inside this process
+const { isNestStartWatch } = require(makeFakeRepo().preload);
 const PRELOAD = path.resolve(__dirname, '..', 'preload.cjs');
 const NEST_BIN = path.join(REPO_ROOT, 'apps', 'api', 'node_modules', '@nestjs', 'cli', 'bin', 'nest.js');
 
 function runNode(args, env) {
-  return spawnSync(process.execPath, args, { env: { ...process.env, NEST_WATCH_DIAG_FORCE: '', NEST_WATCH_DIAG_DIR: '', ...env }, encoding: 'utf8', timeout: 30_000 });
+  return spawnSync(process.execPath, args, { env: childEnv({ NEST_WATCH_DIAG_FORCE: '', NEST_WATCH_DIAG_DIR: '', ...env }), encoding: 'utf8', timeout: 30_000 });
 }
 const jsonl = (dir) => (fs.existsSync(dir) ? readEvents(fs.readdirSync(dir).map((f) => path.join(dir, f))) : []);
 
@@ -35,9 +39,10 @@ test('in any other process the preload does nothing: no directory is created, ou
 });
 
 test('forced activation in a throw-away process: WATCHER_STARTED / WATCHER_STOPPED, no environment values, no process is ended', () => {
-  const dir = path.join(makeTmp(), 'logs');
+  // the allowlist only accepts <repo>/scratchpad, so the preload runs from a COPY inside a fake repository whose scratchpad is under the temporary directory
+  const { preload, logDir: dir } = makeFakeRepo();
   const sentinel = ['value', 'that', 'must', 'not', 'appear'].join('-');
-  const r = runNode(['--require', PRELOAD, '-e', 'process.exitCode = 0'], { NEST_WATCH_DIAG_FORCE: '1', NEST_WATCH_DIAG_DIR: dir, SOME_UNRELATED_VARIABLE: sentinel });
+  const r = runNode(['--require', preload, '-e', 'process.exitCode = 0'], { NEST_WATCH_DIAG_FORCE: '1', NEST_WATCH_DIAG_DIR: dir, SOME_UNRELATED_VARIABLE: sentinel });
   assert.equal(r.status, 0, r.stderr);
   const events = jsonl(dir);
   assert.deepEqual(events.map((e) => e.event), ['WATCHER_STARTED', 'WATCHER_STOPPED']);
@@ -75,17 +80,29 @@ test('forced activation with a log directory inside the watched graph is refused
   assert.equal(fs.existsSync(bad), false, 'the refused directory was never created');
 });
 
+test('forced activation with a log directory outside <repo>/scratchpad (but inside the fake repository, not in the watched graph) is refused too: the allowlist, not the denylist', () => {
+  const { fakeRepo, preload } = makeFakeRepo();
+  const outside = path.join(fakeRepo, 'somewhere-else', 'logs');
+  const r = runNode(['--require', preload, '-e', "console.log('still runs')"], { NEST_WATCH_DIAG_FORCE: '1', NEST_WATCH_DIAG_DIR: outside });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout.trim(), 'still runs');
+  assert.match(r.stderr, /disabled: the log directory is outside the allowed log root/);
+  assert.equal(fs.existsSync(outside), false, 'the refused directory was never created');
+});
+
 test('the preload returns an observed TypeScript when it is required by absolute path, as Nest does', () => {
-  const dir = path.join(makeTmp(), 'logs');
+  const { preload, logDir: dir } = makeFakeRepo();
   const tsPath = require.resolve('typescript', { paths: [path.join(REPO_ROOT, 'apps', 'api')] });
   const script = `const ts = require(${JSON.stringify(tsPath)}); process.stdout.write(ts.createWatchCompilerHost.name + '|' + typeof ts.createWatchProgram + '|' + typeof ts.sys.watchFile)`;
-  const r = runNode(['--require', PRELOAD, '-e', script], { NEST_WATCH_DIAG_FORCE: '1', NEST_WATCH_DIAG_DIR: dir });
+  const r = runNode(['--require', preload, '-e', script], { NEST_WATCH_DIAG_FORCE: '1', NEST_WATCH_DIAG_DIR: dir });
   assert.equal(r.stdout, 'createWatchCompilerHostObserved|function|function', r.stderr);
 });
 
 test('11. the default log directory is outside everything Nest/TypeScript watch or write (checked against the real configuration files)', () => {
   const defaultDir = path.join(REPO_ROOT, 'scratchpad', 'diagnostics', 'nest-watch');
-  assert.equal(logDirProblem(defaultDir, REPO_ROOT), null);
+  // the allowlist verdict is computed in a fake repository: no path of the real <repo>/scratchpad is looked up
+  const fake = makeFakeRepo();
+  assert.equal(logDirProblem(path.join(fake.fakeRepo, 'scratchpad', 'diagnostics', 'nest-watch'), fake.fakeRepo), null);
   const apiDir = path.join(REPO_ROOT, 'apps', 'api');
   const tsconfig = JSON.parse(fs.readFileSync(path.join(apiDir, 'tsconfig.json'), 'utf8'));
   const nestCli = JSON.parse(fs.readFileSync(path.join(apiDir, 'nest-cli.json'), 'utf8'));

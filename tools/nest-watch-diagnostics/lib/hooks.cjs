@@ -14,7 +14,7 @@
 const nodePath = require('node:path');
 const nodeFs = require('node:fs');
 const { sanitizeCommandLine, sanitizeText, splitCommandLine } = require('./sanitize.cjs');
-const { isInside } = require('./log.cjs');
+const { isInside, canonicalPath } = require('./log.cjs');
 
 const FILE_EVENT_KIND = { 0: 'created', 1: 'changed', 2: 'deleted' };
 const STATUS_STARTING = 6031; // "Starting compilation in watch mode..."
@@ -116,7 +116,10 @@ function createDiagnostics(ctx) {
     stats: newStats(), // REAL (post-initialization) events seen since the last compilation started: exact counters + the latest distinct paths (see newStats)
     initPending: { count: 0, paths: new Set() }, // initialization events since the last compilation started (traceable, never a cause)
     selfEventsSuppressed: 0,
-    selfEventsSinceLastBuild: 0,
+    selfEventsSinceLastBuild: 0, // inside + ancestor (the total)
+    selfInsideSinceLastBuild: 0, // about the log directory itself or a file in it
+    selfAncestorSinceLastBuild: 0, // about a strict ANCESTOR of the log directory: may be a real change and cannot be told apart
+    selfAncestorPaths: new Set(), // bounded sample of the distinct ancestor paths, so they are not silently dropped
     child: null, // { pid, startedAt, spawnedAt }
     startedAt: now(),
   };
@@ -124,10 +127,21 @@ function createDiagnostics(ctx) {
   const wrappedTypescript = new WeakMap();
   let insideExec = 0;
 
-  /** Events about the log's own directory (or an ancestor of it, whose entry changes when a log file is written) are counted, never logged: logging them would feed itself. */
-  function isSelfEvent(p) {
-    if (typeof p !== 'string') return false;
-    return isInside(p, logDir) || isInside(logDir, p);
+  /** Events about the log's own directory (or an ancestor of it, which may or may not be related to the log: an ancestor event can be a real change) are counted, never logged: logging them would feed itself. */
+  // the log directory as given AND as the file system names it (a junction, a symlink or a short 8.3 alias may make the watcher report the other spelling); computed once, never throws
+  const selfDirs = [logDir];
+  try {
+    const canonical = canonicalPath(logDir);
+    if (canonical !== logDir) selfDirs.push(canonical);
+  } catch {
+    // unverifiable: only the given spelling is compared
+  }
+  /** null (not a self event), 'inside' (the log directory or a file in it) or 'ancestor' (a strict ancestor of the log directory). */
+  function selfEventKind(p) {
+    if (typeof p !== 'string') return null;
+    if (selfDirs.some((d) => isInside(p, d))) return 'inside';
+    if (selfDirs.some((d) => isInside(d, p))) return 'ancestor';
+    return null;
   }
 
   const diskCache = new Map(); // path -> { at, value }
@@ -186,9 +200,15 @@ function createDiagnostics(ctx) {
       // TypeScript reports forward-slash paths, the operating system backslash ones: one spelling in the log
       const filePath = typeof rawFilePath === 'string' && rawFilePath !== '' ? nodePath.normalize(rawFilePath) : null;
       const watchedPath = typeof rawWatched === 'string' ? nodePath.normalize(rawWatched) : rawWatched;
-      if (filePath && isSelfEvent(filePath)) {
+      const selfKind = filePath ? selfEventKind(filePath) : null;
+      if (selfKind) {
         state.selfEventsSuppressed += 1;
         state.selfEventsSinceLastBuild += 1;
+        if (selfKind === 'inside') state.selfInsideSinceLastBuild += 1;
+        else {
+          state.selfAncestorSinceLastBuild += 1;
+          if (state.selfAncestorPaths.size < MAX_PENDING) state.selfAncestorPaths.add(filePath);
+        }
         return;
       }
       const t = now();
@@ -241,11 +261,30 @@ function createDiagnostics(ctx) {
     }
   }
 
-  function describeTrigger({ realPaths, unknownOrigin, initEvents }) {
+  /**
+   * One label per rebuild, by precedence: a concrete path, then events without a path, then initialization events, then SELF events (events about the log directory or
+   * one of its ancestors, which are counted and never logged individually, see selfEventKind). `none-observed` means that NO event of ANY class reached the hooks: it is
+   * never returned when self events were suppressed, because a rebuild caused by the diagnostics' own log would otherwise look like "TypeScript rebuilt on its own".
+   * `self-events-only` says nothing about channels that are not hooked, and an event about an ANCESTOR of the log directory may be a real change (the two cannot be told apart).
+   * This is a classification of what was observed, not an attribution of cause.
+   */
+  function describeTrigger({ realPaths, unknownOrigin, initEvents, selfEvents }) {
     if (realPaths.length > 0) return 'path-observed';
     if (unknownOrigin > 0) return 'unknown-origin-events-only';
     if (initEvents > 0) return 'initialization-events-only';
+    if (selfEvents > 0) return 'self-events-only';
     return 'none-observed';
+  }
+
+  /** EVERY class of event seen since the previous compilation (the label above keeps only the highest-precedence one, so a mixed case would hide the others). */
+  function triggerClasses({ realPaths, unknownOrigin, initEvents, selfInside, selfAncestor }) {
+    const classes = [];
+    if (realPaths.length > 0) classes.push('path');
+    if (unknownOrigin > 0) classes.push('unknown-origin');
+    if (initEvents > 0) classes.push('initialization');
+    if (selfInside > 0) classes.push('self-inside');
+    if (selfAncestor > 0) classes.push('self-ancestor');
+    return classes;
   }
 
   function onWatchStatus(diagnostic, errorCountArg) {
@@ -257,7 +296,13 @@ function createDiagnostics(ctx) {
       const stats = state.stats;
       state.stats = newStats();
       const selfEvents = state.selfEventsSinceLastBuild;
+      const selfInside = state.selfInsideSinceLastBuild;
+      const selfAncestor = state.selfAncestorSinceLastBuild;
+      const selfAncestorPaths = [...state.selfAncestorPaths].slice(0, MAX_PATHS_IN_SUMMARY);
       state.selfEventsSinceLastBuild = 0;
+      state.selfInsideSinceLastBuild = 0;
+      state.selfAncestorSinceLastBuild = 0;
+      state.selfAncestorPaths = new Set();
       const initEvents = state.initPending.count;
       const initPaths = [...state.initPending.paths];
       state.initPending = { count: 0, paths: new Set() };
@@ -284,7 +329,9 @@ function createDiagnostics(ctx) {
           initializationConcretePaths: initPaths.slice(0, MAX_PATHS_IN_SUMMARY),
           // TypeScript does not say which event caused the rebuild. true only when a CONCRETE path was delivered after initialization; null-path and initialization events never make it true
           triggerPathKnown: realPaths.length > 0,
-          triggerKind: describeTrigger({ realPaths, unknownOrigin, initEvents }),
+          triggerKind: describeTrigger({ realPaths, unknownOrigin, initEvents, selfEvents }),
+          // every class present (path / unknown-origin / initialization / self), so a mixed case keeps all of them; [] together with none-observed means no event of any class
+          triggerKinds: triggerClasses({ realPaths, unknownOrigin, initEvents, selfInside, selfAncestor }),
           // was any of those paths actually written on disk? "unmodified" = the watcher was told about a file that had not been written (event is not change)
           diskVerdict: diskVerdictOf(diskStates),
           pathsModifiedOnDisk: diskStates.filter((d) => d && d.modifiedRecently === true).length,
@@ -297,7 +344,11 @@ function createDiagnostics(ctx) {
           // configuration files (package.json, tsconfig): TypeScript rebuilds on an event about them without comparing content
           configFileEvents: configPaths.slice(0, MAX_PATHS_IN_SUMMARY),
           configFileEventCount: (stats.byClass['config:package.json'] || 0) + (stats.byClass['config:tsconfig'] || 0),
+          // events about the log directory (inside) and about its ancestors: counted, never logged one by one. An ancestor event is NOT shown to be caused by the log: it is unattributed.
           selfEventsSuppressedSinceLastBuild: selfEvents,
+          selfInsideEventsSinceLastBuild: selfInside,
+          selfAncestorEventsSinceLastBuild: selfAncestor,
+          selfAncestorPaths,
           source: 'typescript reportWatchStatus + watcher callbacks',
         });
       }
