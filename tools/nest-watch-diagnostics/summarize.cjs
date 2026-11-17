@@ -2,22 +2,98 @@
 'use strict';
 // Read-only timeline of the diagnostics runs in a log DIRECTORY:  node tools/nest-watch-diagnostics/summarize.cjs <log dir> [--run <runId>]
 // Prints one line per event and, per compilation, whether a trigger path was observed. It reads the logs and writes nothing.
-// Pass a DIRECTORY. Individual .jsonl files given as arguments are NOT read (they are ignored and the summary comes out empty with exit code 0): that is the known defect F-5 in load() (the `else` binds to the
-// inner `if`), left open by decision. A damaged JSONL line (for example the fragment of a partial write, see the README) makes JSON.parse throw and aborts the whole summary: finding F-13, also open.
+// Inputs: a DIRECTORY (every entry ending in .jsonl is read, the other entries are ignored) or individual .jsonl files. Nothing is thrown for a bad input: a path that does not exist, an entry that cannot be read
+// and a damaged line are collected as PROBLEMS (kind, file, code, line numbers; never the text of the line or the message of the error), the records that could be read are still summarised, the problems are listed in the
+// section "Input problems", and the exit code is 1 (it is 0 only when nothing went wrong, 2 for a usage error). F-5 (the dangling `else` that ignored direct files and read directories as files) and F-13 (one damaged
+// line aborting everything, raw messages, a record that is not an object breaking the sort) are fixed here.
 // A run with no warning in the "Runs" section is NOT proven complete: only losses that left a trace (sequence-number gaps, the counters of WATCHER_STOPPED) can be reported.
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const path = require('node:path');
 
+/** the error code of a failure as a harmless token ("EACCES"), or "ERROR": the message of an error (it carries paths and sometimes text of the file) is never kept. Total: it cannot throw. */
+function codeOf(error) {
+  try {
+    const code = error !== null && typeof error === 'object' ? error.code : undefined;
+    return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,30}$/.test(code) ? code : 'ERROR';
+  } catch {
+    return 'ERROR';
+  }
+}
+const MAX_PROBLEM_LINES = 5;
+/** the order of the records: the same run by seq, different runs by ts. A value that cannot be compared (no ts, no seq, not a string / number) never throws: it compares as equal. */
+function byRunThenTime(a, b) {
+  if (a.runId === b.runId) return Number.isFinite(a.seq) && Number.isFinite(b.seq) ? a.seq - b.seq : 0;
+  return typeof a.ts === 'string' && typeof b.ts === 'string' ? a.ts.localeCompare(b.ts) : 0;
+}
+/**
+ * Reads log records from directories (entries ending in .jsonl) and from .jsonl files. Returns the records, sorted; the array has a non-enumerable `problems` property listing everything that could not be read, one
+ * entry per kind and file, each with `kind` and `file` and, as it applies, `code` (an error code), `count` and `lines` (the first line numbers, 1-based):
+ *   input-missing (the path does not exist), input-error (it could not be examined), directory-error (it could not be listed), file-error (it could not be opened or read: permission, I/O, it is a directory ...),
+ *   not-a-log-file (a direct file that is not .jsonl), not-a-file-or-directory, invalid-json (a line that is not JSON), not-a-record (valid JSON that is not an object).
+ * A problem with one input or one line never stops the others, and a damaged line is never counted as a record.
+ */
 function load(inputs) {
+  const problems = [];
+  const events = [];
   const files = [];
   for (const input of inputs) {
-    if (fs.statSync(input).isDirectory()) for (const f of fs.readdirSync(input)) if (f.endsWith('.jsonl')) files.push(path.join(input, f));
-    else files.push(input);
+    let stat;
+    try {
+      stat = fs.statSync(input);
+    } catch (error) {
+      const code = codeOf(error);
+      problems.push({ kind: code === 'ENOENT' || code === 'ENOTDIR' ? 'input-missing' : 'input-error', file: input, code });
+      continue;
+    }
+    if (stat.isDirectory()) {
+      let names;
+      try {
+        names = fs.readdirSync(input);
+      } catch (error) {
+        problems.push({ kind: 'directory-error', file: input, code: codeOf(error) });
+        continue;
+      }
+      for (const name of names) if (name.endsWith('.jsonl')) files.push(path.join(input, name));
+    } else if (stat.isFile()) {
+      if (input.endsWith('.jsonl')) files.push(input);
+      else problems.push({ kind: 'not-a-log-file', file: input });
+    } else {
+      problems.push({ kind: 'not-a-file-or-directory', file: input });
+    }
   }
-  const events = [];
-  for (const file of files) for (const line of fs.readFileSync(file, 'utf8').split('\n')) if (line.trim()) events.push(JSON.parse(line));
-  return events.sort((a, b) => (a.runId === b.runId ? a.seq - b.seq : a.ts.localeCompare(b.ts)));
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+      problems.push({ kind: 'file-error', file, code: codeOf(error) });
+      continue;
+    }
+    const damaged = { 'invalid-json': { kind: 'invalid-json', file, count: 0, lines: [] }, 'not-a-record': { kind: 'not-a-record', file, count: 0, lines: [] } };
+    const note = (kind, number) => {
+      const entry = damaged[kind];
+      entry.count += 1;
+      if (entry.lines.length < MAX_PROBLEM_LINES) entry.lines.push(number);
+    };
+    const all = text.split('\n');
+    for (let i = 0; i < all.length; i += 1) {
+      if (!all[i].trim()) continue;
+      let record;
+      try {
+        record = JSON.parse(all[i]);
+      } catch {
+        note('invalid-json', i + 1);
+        continue;
+      }
+      if (isRecord(record)) events.push(record);
+      else note('not-a-record', i + 1);
+    }
+    for (const entry of Object.values(damaged)) if (entry.count > 0) problems.push(entry);
+  }
+  events.sort(byRunThenTime);
+  Object.defineProperty(events, 'problems', { value: problems, enumerable: false });
+  return events;
 }
 
 /**
@@ -258,7 +334,7 @@ function describeRuns(events, ignored = 0) {
   return lines;
 }
 
-function summarize(input) {
+function summarize(input, problems = []) {
   const events = input.filter(isRecord);
   const lines = [];
   const builds = new Map();
@@ -296,19 +372,42 @@ function summarize(input) {
     const detail = known === 'invalid' ? `the trigger cannot be determined: triggerPathKnown has an unexpected value (${safe(e.triggerPathKnown, 40)}) and is not read as true` : known === 'yes' ? `${safe(e.distinctPaths, 20)} real path(s) (${safeList(e.areas, ', ')}): ${safeList(e.paths, ' | ')}` : `NO concrete path was delivered after initialization — the trigger is unknown (${e.triggerKind ? safe(e.triggerKind, 80) : 'no classification'})`;
     lines.push(`  build ${safe(id, 40)} at ${safe(e.ts, 60)}: ${detail}; disk=${e.diskVerdict === undefined || e.diskVerdict === null ? 'n/a' : safe(e.diskVerdict, 80)} (modified ${safe(e.pathsModifiedOnDisk ?? 0, 20)}, unmodified ${safe(e.pathsUnmodifiedOnDisk ?? 0, 20)}, unverified ${safe(e.pathsUnverified ?? 0, 20)}); config-file events=${(Array.isArray(e.configFileEvents) ? e.configFileEvents : []).length}; real events=${safe(e.realEvents ?? e.eventsSinceLastBuild, 20)}, unknown-origin=${safe(e.unknownOriginEvents ?? 0, 20)}, initialization=${safe(e.initializationEvents ?? 0, 20)}; run ${runLabel(e.runId)}${identifies(e.runId) && identifies(e.buildId) ? '' : ' (this record cannot be attributed to a run and a build: it is shown on its own, never merged with another)'}`);
   }
+  if (Array.isArray(problems) && problems.length > 0) lines.push('', ...describeProblems(problems));
   return lines.join('\n');
 }
 
-if (require.main === module) {
-  const args = process.argv.slice(2);
-  const runIndex = args.indexOf('--run');
-  const runId = runIndex >= 0 ? args.splice(runIndex, 2)[1] : null;
-  if (args.length === 0) {
-    process.stderr.write('usage: summarize.cjs <log dir> [--run <runId>]   (a directory: individual files are not read, see the header)\n');
-    process.exit(2);
+/** the section "Input problems": kind, file (escaped), error code, and the first line numbers; never the text of a line or the message of an error */
+function describeProblems(problems) {
+  const out = ['Input problems (the summary above uses only the records that could be read):'];
+  for (const p of problems.slice(0, 50)) {
+    const code = typeof p.code === 'string' ? ` (${safe(p.code, 40)})` : '';
+    const lines = Array.isArray(p.lines) ? `: ${p.count} line${p.count === 1 ? '' : 's'}, line ${p.lines.map((n) => safe(n, 20)).join(', ')}${p.count > p.lines.length ? ', …' : ''}` : '';
+    out.push(`  ${safe(p.kind, 40)}${code}: ${safe(p.file, 200)}${lines}`);
   }
-  const events = load(args).filter((e) => !runId || e.runId === runId);
-  process.stdout.write(`${summarize(events)}\n`);
+  if (problems.length > 50) out.push(`  …[+${problems.length - 50} more]`);
+  return out;
 }
 
-module.exports = { load, summarize, safe };
+/** the command line without the process: returns what would be printed and the exit code (0 nothing went wrong, 1 there were problems, 2 usage) */
+function run(argv) {
+  const args = [...argv];
+  const runIndex = args.indexOf('--run');
+  const runId = runIndex >= 0 ? args.splice(runIndex, 2)[1] : null;
+  if (args.length === 0) return { stdout: '', stderr: 'usage: summarize.cjs <log dir | .jsonl file>... [--run <runId>]\n', code: 2 };
+  try {
+    const events = load(args);
+    const selected = events.filter((e) => !runId || e.runId === runId);
+    return { stdout: `${summarize(selected, events.problems)}\n`, stderr: '', code: events.problems.length > 0 ? 1 : 0 };
+  } catch (error) {
+    return { stdout: '', stderr: `summarize: unexpected error (${codeOf(error)})\n`, code: 1 };
+  }
+}
+
+if (require.main === module) {
+  const result = run(process.argv.slice(2));
+  process.stdout.write(result.stdout);
+  process.stderr.write(result.stderr);
+  process.exitCode = result.code;
+}
+
+module.exports = { load, summarize, run, safe };
