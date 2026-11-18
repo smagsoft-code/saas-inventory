@@ -205,7 +205,45 @@ To stop observing, start the watcher again without `--require`. Nothing else was
 node tools\nest-watch-diagnostics\summarize.cjs scratchpad\diagnostics\nest-watch            # every run; add --run <runId> to select one
 ```
 
-Pass a **directory**: `summarize.cjs` expects a log directory, not individual files (see the open defects below). The summary has a "Runs" section:
+**Usage syntax** (abstract notation, not a command to paste: `<...>` marks what you supply, `|` means "or", `...` means "more than one"): `summarize.cjs <log dir | .jsonl file>... [--run <runId>]`. This is the line the command line
+prints itself when it is called with no input.
+
+**Inputs.** Every argument is a directory or a `.jsonl` file, and several can be given. In a **directory** only the entries whose name ends in `.jsonl` (lower case, not recursive) are read; the other entries (a text file, a
+sub-directory) are ignored without error. A file given **directly** is read only if its name ends in `.jsonl`; any other direct file is not read and is reported. A path that does not exist, an entry that cannot be read
+and a damaged line never stop the other inputs: what could be read is summarised and what could not is listed under **Input problems**. Each file is read whole into memory, and the same file given twice (or directly and
+through its directory) is read twice, so its records appear twice. `--run <runId>` keeps only the records whose `runId` is that string (a numeric `runId` cannot be selected); it does not filter the problems, which are
+about the inputs, not about a run. `--run` with no value (as the last argument) or with an empty value applies **no filter** and prints **no warning**.
+
+**Input problems.** A section printed after the builds, only when something went wrong: `Input problems (the summary above uses only the records that could be read):` followed by one line per kind and file, `kind (CODE): file`, where the `(CODE)` segment appears **only** for the kinds that carry an error code
+(`input-missing`, `input-error`, `directory-error`, `file-error`); the others (`not-a-log-file`, `not-a-file-or-directory`, `invalid-json`, `not-a-record`) print `kind: file` with no parentheses; and, for the line-level kinds, `: N lines, line a, b, …` (the first five line numbers and `, …` when there are more). At most 50 lines are printed, then `…[+N more]`. The kinds:
+
+| Kind | Meaning |
+| --- | --- |
+| `input-missing` | the path does not exist (`ENOENT` / `ENOTDIR`) |
+| `input-error` | the path could not be examined (another error code, for example `EPERM`) |
+| `directory-error` | the directory could not be listed |
+| `file-error` | a `.jsonl` file could not be opened or read (permission, I/O, or it is a directory named `x.jsonl`) |
+| `not-a-log-file` | a file given directly whose name does not end in `.jsonl`: it is not read |
+| `not-a-file-or-directory` | the path is neither |
+| `invalid-json` | lines of a file that are not JSON: the other lines of the file are still read (partial recovery) |
+| `not-a-record` | lines that are valid JSON but not an object (`5`, `null`, an array, a string, `true`): they are never counted as records |
+
+Errors about the **input** (`input-*`, `directory-error`, `not-a-log-file`, `not-a-file-or-directory`), errors of **reading** a file (`file-error`) and lines that are **not events** (`invalid-json`, `not-a-record`) are
+told apart, and a read error is never presented as a damaged line. The damaged lines of one file are reported in one entry per kind, with the exact count.
+
+**Exit code.** `0`: nothing went wrong. `1`: there was at least one input problem (the summary of the records that could be read is still printed) or an unexpected failure (stdout stays empty and stderr gets the single line
+`summarize: unexpected error (CODE)`). `2`: usage error, that is, no input argument (the usage goes to stderr). The path in a problem line is printed as it was given (or joined with the name of the entry), escaped like any other value and **limited to 200 characters**: a longer path is cut and marked `…[+N]`, where N is the number of UTF-16 units left out.
+
+**What an error shows.** Never the text of a damaged line and never the message of an error (it can carry paths or fragments of the file). Only the kind, the file, the error **code** (kept only if it matches `[A-Z][A-Z0-9_]`
+with 2 to 31 characters, otherwise shown as `ERROR`) and the first line numbers. This is a property of what the command line prints; it does not make a log that someone crafted trustworthy.
+
+**What changed in the contract** (fix of F-5 and F-13, commit `a943598`; before, see "Known defects" below): a `.jsonl` file given directly is now read; a directory with entries that are not `.jsonl` no longer fails with `EISDIR`;
+a damaged line, a record that is not an object, an unreadable file or a missing path no longer abort the summary with an exception (exit code 1 with a partial summary instead); the usage text changed;
+the sort no longer throws on records without a usable `ts` or `seq` (the order of well-formed records is the same as before); `summarize(events, problems)` takes an optional second argument; `run(argv)` is exported (the
+command line without the process); and `load()` still returns an array of the valid records, now with a non-enumerable `problems` property: for a well-formed log it is the same array as before, but a line whose content is valid JSON that is not an object (`5`, `null`, an array,
+a string, `true`) is now **excluded** from it and reported as `not-a-record`, where before it was returned as if it were a record. The format of the event lines and the summary of a clean log are unchanged.
+
+The summary has a "Runs" section:
 - **start** is `WATCHER_STARTED.ts` only when that record can be trusted: it is the first record of the run (`seq` 1), not truncated, its `ts` is a valid time and not later than the earliest record of the run (one second of
   tolerance), `reemitted` and `truncated` are the booleans `true` / `false` or absent, and it is the only one. If the start was re-emitted (`reemitted: true`, **the boolean only**: `"false"`, `1`, `null` and the like are
   reported and never read as true) it is `originalTs`, but only if that is a valid time consistent with the run: not later than the record's own `ts`, nor than the earliest record of the run, nor than `WATCHER_STOPPED.ts` (one second of tolerance), and,
@@ -219,7 +257,7 @@ Pass a **directory**: `summarize.cjs` expects a log directory, not individual fi
   warning says so and no estimate is shown.
 - **warnings** are printed from what the log itself shows: a first `seq` above 1; sequence-number gaps (the first five positions); more than one `WATCHER_STARTED` or `WATCHER_STOPPED` in a run, which is a **sequence
   anomaly** (none is dropped, the data do not say which one is real, the first start and the last stop are the ones used, and every one is named by `seq`); a `WATCHER_STOPPED` whose `ts` is absent or invalid; and entries of
-  the input that are not log records, which **`summarize()`** counts and ignores (through the CLI, `load()` can still fail on some of them: see F-13).
+  the input that are not log records, which **`summarize()`** counts and ignores when it is called directly with such entries (through the command line, `load()` already leaves them out and lists them as `not-a-record` under "Input problems").
 - **stop** shows `uptimeMs` only if it is valid (measured since the process started, not since the preload was activated) and, only if `WATCHER_STOPPED.logStats` carries them as valid values, `dropped`, `transientRefusals`,
   `disabled` and `destinationInvalidated`: the two counters must be primitive finite numbers (an object, an array such as `[5]`, a string, a boolean or `null` is listed as present but invalid and is not used; nothing is
   ever coerced) and the other two must be strings. An absent field, an invalid one and a valid one are told apart, any loss is summarised as "the timeline is INCOMPLETE" (how many, not which), and no statistic is
@@ -254,20 +292,18 @@ Pass a **directory**: `summarize.cjs` expects a log directory, not individual fi
   (`\x0a`) is shown as the text it is, and backslashes (Windows paths) are never touched. The price: a zero-width joiner inside an emoji sequence and the variation selector after a check mark are escaped too. A file name,
   a run id or any other field with a line break or an ANSI sequence therefore cannot start a new line, forge a `stop:` or a warning, or move the cursor. **What it is not:** a bounded defence of the display of values
   taken from a log, built from those categories; not a claim that every character that can look odd or be invisible in every terminal and font is covered; not protection for anything that `summarize()` does not print itself
-  (see F-13); and it does not make a log that someone crafted trustworthy. The tests check it against a hand-written list of code points (the part that is independent of the implementation), against a sweep of **every** code point whose
+  (since the fix of F-13 the command line prints no raw error message either: see "Input problems"); and it does not make a log that someone crafted trustworthy. The tests check it against a hand-written list of code points (the part that is independent of the implementation), against a sweep of **every** code point whose
   expectation uses nearly the same Unicode property expression and therefore the same Unicode tables as the implementation (it detects a regression, not a mistake in that rule), and by decoding the output back to the input.
-**Known open defects of `summarize.cjs` (not fixed, by decision; `load()` was not changed):**
+**Known defects of `summarize.cjs` and their state** (F-5 was found by the review of 2026-11-13 and F-13 by a later review of this tool; both fixed in commit `a943598`, locally verified by `test/summarize-load.test.cjs`, 24 unit tests that call `load()` and `run()` directly; not verified against a real run):
 - **Builds with no attributable run** (a limit, not a defect to fix): see "Builds are identified by their run and their `buildId`" under "Reading a run". Records that cannot be tied to a run and a build are listed one by one, never merged.
-- **F-5** — the `else` in `load()` binds to the inner `if`: individual `.jsonl` files given as arguments are ignored and the summary comes out empty with exit code 0 (indistinguishable from "no events"); a directory that
-  holds any entry that is not `.jsonl` makes `readFileSync` throw. Pass a directory that contains only the log files.
-- **F-13** (id proposed here; **not yet recorded in `docs/roadmap/pending-register.md`**, which this work did not touch) — a damaged JSONL line, for example the fragment left by a partial write followed by the next record
-  (see "Order and exit"), makes `JSON.parse` throw inside `load()` and aborts the whole summary without output. It is independent of F-5. **Consequences that matter:** (1) the message of that exception (V8 includes a
-  snippet of the damaged line) and the messages of `readFileSync` / `readdirSync` errors (they carry a path) are printed **raw** by Node, so when `load()` fails there is **no guarantee that the output is free of control
-  characters**: `safe` protects only what `summarize()` itself prints; (2) through the CLI, `load()` can also fail on a line that is valid JSON but not an object, **depending on the other records** (observed with Node 24 on throw-away files): a lone `5` or `null` (the only record) does
-  not make it fail; `null` fails as soon as it is compared with any other record (`null.runId`); `5` fails or not depending on the order in which the sort compares it (a record followed by `5` threw a `TypeError`; `5`
-  followed by a record did not); with `--run`, `null` fails and `5` does not; and a record whose `ts` is not a string can fail when it is compared with a record of another run. `summarize()` called directly (as the tests do)
-  tolerates all of those and counts them. **Not fixed and not mitigated:** `load()` was not changed
-  (its syntax tree is identical to the one in HEAD).
+- **F-5 — fixed in `a943598`.** *Before:* the `else` in `load()` bound to the inner `if`, so individual `.jsonl` files given as arguments were ignored (the summary came out empty with exit code 0, indistinguishable from "no events")
+  and a directory with any entry that was not `.jsonl` made `readFileSync` throw `EISDIR`. *Now:* see "Inputs" under "Reading a run".
+- **F-13 — fixed in `a943598`.** *Before:* a damaged JSONL line (for example the fragment left by a partial write, see "Order and exit") made `JSON.parse` throw inside `load()` and aborted the whole summary without output;
+  the messages of the exceptions (and of `readFileSync` / `readdirSync` errors, which carry a path) were printed raw by Node; and a line that was valid JSON but not an object, or a record without a usable `ts`, could make
+  the sort throw depending on the other records (observed with Node 24 on throw-away files: a lone `5` or `null` did not fail; `null` failed as soon as it was compared with another record; `5` failed or not depending on the
+  order of the comparison). *Now:* a damaged line costs only that line, a non-object line is reported as `not-a-record`, the sort does not throw, and no raw message is printed (see "Input problems" and "What an error shows").
+- **What the fix does not cover:** `load()` called programmatically with something that is not a path string (a `Buffer`, a URL object) can still throw, as can `summarize()` called directly with a `problems` array that contains `null` or `undefined` entries (the only invalid entries identified as throwing by reading
+  the code; entries of other types were not found to throw, and none of this was tested); the command line only passes strings and catches the rest. Duplicate inputs are not detected (see "Inputs"). Test-coverage observations are tracked in `docs/roadmap/pending-register.md` (F-5 / F-13 notes).
 Correlate with the verifier by timestamp: `COMPILATION_STARTED` / `FILE_CHANGE_DETECTED` → `ON_SUCCESS_CALLED` (inferred) →
 `CHILD_TERMINATION_REQUESTED` → `CHILD_EXITED` → `CHILD_SPAWN_REQUESTED` → `CHILD_STARTED` follows one chain through `after`.
 
