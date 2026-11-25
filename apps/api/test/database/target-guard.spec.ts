@@ -9,6 +9,7 @@ import {
   TargetGuardError,
   type TargetEnvironment,
 } from './target-guard';
+import * as neutral from '../../src/database/f19-reset-veto';
 
 /**
  * Unit tests for the destination guard (FASE 19). No database, no connection, no I/O: every URL below is a placeholder
@@ -557,5 +558,112 @@ describe('createConnectionUrlVerifier — the URL an application client is about
     live['APP_PLATFORM_DATABASE_URL'] = undefined;
     live['TEST_DB_PROFILE'] = 'dev'; // the profile itself changed
     expect(() => verify('DATABASE_URL', validated['TEST_APP_TENANT_DATABASE_URL'] as string)).toThrow(TargetGuardError);
+  });
+});
+
+describe('F19-RESET-GUARD U1 — the veto lives in src/database/f19-reset-veto.ts and target-guard.ts re-exports the same references', () => {
+  it('TargetGuardError is the very same class from both paths, not an equivalent copy', () => {
+    expect(TargetGuardError).toBe(neutral.TargetGuardError);
+    const fromNeutral = new neutral.TargetGuardError('SOME_VARIABLE', 'some rule');
+    expect(fromNeutral).toBeInstanceOf(TargetGuardError);
+    expect(new TargetGuardError('SOME_VARIABLE', 'some rule')).toBeInstanceOf(neutral.TargetGuardError);
+    expect(fromNeutral).toBeInstanceOf(Error);
+    expect(fromNeutral.name).toBe('TargetGuardError');
+  });
+
+  it('assertDestructiveResetAllowed is the very same function from both paths', () => {
+    expect(assertDestructiveResetAllowed).toBe(neutral.assertDestructiveResetAllowed);
+  });
+
+  it('the destination constants are the very same references from both paths', () => {
+    expect(F19_TARGET).toBe(neutral.F19_TARGET);
+    expect(F19_TEST_URL_ROLES).toBe(neutral.F19_TEST_URL_ROLES);
+    expect(neutral.TEST_DB_PROFILE_VARIABLE).toBe('TEST_DB_PROFILE');
+  });
+
+  it('the neutral module exports exactly the moved names and nothing else', () => {
+    expect(Object.keys(neutral).sort()).toEqual(
+      ['F19_ADMIN_USER', 'F19_TARGET', 'F19_TEST_URL_ROLES', 'INHERITED_URL_ROLES', 'TEST_DB_PROFILE_VARIABLE', 'TargetGuardError', 'assertDestructiveResetAllowed'].sort(),
+    );
+    expect(neutral.F19_ADMIN_USER).toBe('f19_admin');
+    expect(neutral.F19_TARGET).toEqual({ host: '127.0.0.1', port: '55460', database: 'saas_inventory_f19_test' });
+  });
+
+  it('keeps the signature assertDestructiveResetAllowed(env = process.env): with no argument it reads process.env', () => {
+    expect(neutral.assertDestructiveResetAllowed.length).toBe(0); // a defaulted parameter does not count
+    vi.stubEnv('TEST_DB_PROFILE', 'f19');
+    try {
+      expect(() => neutral.assertDestructiveResetAllowed()).toThrow(TargetGuardError);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('never modifies the environment it receives (a frozen object works) nor process.env', () => {
+    const processEnvBefore = JSON.stringify(Object.entries(process.env).sort());
+    const refused = Object.freeze({ ...f19Env() });
+    const allowed = Object.freeze({ ...baselineEnv() });
+    const refusedBefore = JSON.stringify(refused);
+    const allowedBefore = JSON.stringify(allowed);
+    expect(() => neutral.assertDestructiveResetAllowed(refused)).toThrow(TargetGuardError); // a write to the frozen object would be a TypeError instead
+    expect(() => neutral.assertDestructiveResetAllowed(allowed)).not.toThrow();
+    expect(JSON.stringify(refused)).toBe(refusedBefore);
+    expect(JSON.stringify(allowed)).toBe(allowedBefore);
+    expect(JSON.stringify(Object.entries(process.env).sort())).toBe(processEnvBefore);
+  });
+});
+
+describe('F19-RESET-GUARD U1 — the rules are unchanged when the neutral module is called directly', () => {
+  function direct(env: TargetEnvironment): TargetGuardError {
+    try {
+      neutral.assertDestructiveResetAllowed(env);
+    } catch (error) {
+      expect(error).toBeInstanceOf(neutral.TargetGuardError);
+      return error as TargetGuardError;
+    }
+    throw new Error('expected the neutral veto to refuse this environment');
+  }
+
+  it('refuses TEST_DB_PROFILE=f19 first, with the same variable, rule and exact message', () => {
+    const error = direct(f19Env());
+    expect(error.variable).toBe('TEST_DB_PROFILE');
+    expect(error.rule).toBe(
+      'the f19 profile never authorizes a reset (DROP SCHEMA / DROP ROLE / ALTER ROLE PASSWORD); use a vitest.integration.f19.noreset*.config.ts',
+    );
+    expect(error.message).toBe(`Refusing to touch the test database: ${error.variable} — ${error.rule}. Nothing was connected, dropped or migrated.`);
+    expect(direct({ TEST_DB_PROFILE: 'f19' }).variable).toBe('TEST_DB_PROFILE'); // no URL is needed for the profile to be refused
+  });
+
+  it.each(['DATABASE_URL', 'APP_TENANT_DATABASE_URL', 'APP_PLATFORM_DATABASE_URL', 'APP_PUBLIC_RESOLVER_DATABASE_URL', 'APP_IMPORT_WORKER_DATABASE_URL', 'APP_EVENT_PROCESSOR_DATABASE_URL', 'MIGRATOR_DATABASE_URL', 'MIGRATOR_BOOTSTRAP_DATABASE_URL', 'MIGRATOR_INCREMENTAL_DATABASE_URL'])(
+    'refuses the inherited variable %s when it names the F19 port, whatever its user and database',
+    (name) => {
+      const error = direct({ [name]: url('some_user', '127.0.0.1', '55460', 'any_database') });
+      expect(error.variable).toBe(name);
+      expect(error.rule).toBe('names the F19 server port, which is never a reset target');
+      expect(error.message).toBe(
+        `Refusing to touch the test database: ${name} — names the F19 server port, which is never a reset target. Nothing was connected, dropped or migrated.`,
+      );
+    },
+  );
+
+  it('refuses f19_admin on every TEST_* variable, even on a baseline-valid destination, and keeps ignoring it on inherited variables', () => {
+    for (const name of Object.keys(F19_TEST_URL_ROLES)) {
+      const error = direct({ [name]: url('f19_admin', '127.0.0.1', '55450', 'saas_inventory_verify') });
+      expect(error.variable).toBe(name);
+      expect(error.rule).toBe('authenticates as the F19 superuser, which is never used for a reset');
+    }
+    expect(() => neutral.assertDestructiveResetAllowed({ MIGRATOR_BOOTSTRAP_DATABASE_URL: url('f19_admin', '127.0.0.1', '55450', 'saas_inventory_verify') })).not.toThrow();
+  });
+
+  it('keeps its behaviour with absent, empty or unrelated variables: nothing is refused', () => {
+    expect(() => neutral.assertDestructiveResetAllowed({})).not.toThrow();
+    expect(() => neutral.assertDestructiveResetAllowed({ DATABASE_URL: undefined, MIGRATOR_BOOTSTRAP_DATABASE_URL: '', TEST_MIGRATOR_DATABASE_URL: '' })).not.toThrow();
+    expect(() => neutral.assertDestructiveResetAllowed({ SOME_OTHER_VARIABLE: url('postgres', '127.0.0.1', '55460') })).not.toThrow();
+    expect(() => neutral.assertDestructiveResetAllowed({ TEST_DB_PROFILE: '' })).not.toThrow();
+  });
+
+  it('keeps refusing an unparseable TEST_* URL and ignoring an unparseable inherited one', () => {
+    expect(direct({ TEST_APP_PLATFORM_DATABASE_URL: 'not a url' }).rule).toBe('is not a parseable URL, so a reset cannot rule out the F19 server');
+    expect(() => neutral.assertDestructiveResetAllowed({ DATABASE_URL: 'not a url' })).not.toThrow();
   });
 });

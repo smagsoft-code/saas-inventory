@@ -261,3 +261,114 @@ describe('application clients — every connection the app opens passes the veri
     expect(registrars).toEqual(['test/database/setup-guard.ts']);
   });
 });
+
+describe('F19-RESET-GUARD U1 — the neutral veto module', () => {
+  const VETO_FILE = join(API_ROOT, 'src', 'database', 'f19-reset-veto.ts');
+  const veto = code(read(VETO_FILE));
+
+  /** True when `source` (already stripped of comments by `code()`) loads another module in any form: `import … from`, a side-effect
+   * `import './m'`, `export … from`, `require()` or a dynamic `import()`. */
+  const loadsAnotherModule = (source: string): boolean =>
+    [/^\s*import\s/m, /\bimport\s*['"]/, /\bfrom\s*['"]/, /\brequire\s*\(/, /\bimport\s*\(/].some((pattern) => pattern.test(source));
+
+  /** True when `source` (comments stripped) declares `name` itself at the start of a line — an import list or a re-export does not count. */
+  const definesSymbol = (source: string, name: string): boolean =>
+    new RegExp(`^(?:export )?(?:const|let|var|function|class|type|interface) ${name}\\b`, 'm').test(source);
+
+  it('has no import, require or dynamic import at all: nothing from test/, no I/O library, no cycle possible', () => {
+    expect(veto).not.toMatch(/^\s*import\s/m);
+    expect(veto).not.toMatch(/\bfrom\s+['"]/);
+    expect(veto).not.toMatch(/\brequire\s*\(/);
+    expect(veto).not.toMatch(/\bimport\s*\(/);
+    expect(loadsAnotherModule(veto)).toBe(false); // also covers a side-effect import: import './module'
+  });
+
+  it('the module-loading detector finds every form, and ignores comments, words that merely contain "import" and plain code', () => {
+    const loads = [
+      "import './side-effect';",
+      "import'./side-effect-no-space';",
+      'import "./side-effect-double-quotes";',
+      "const a = 1; import './same-line-side-effect';",
+      "import { a } from './m';",
+      "import type { T } from '../../test/database/target-guard';",
+      "export * from './m';",
+      "export { a } from './m';",
+      "const m = require('./m');",
+      "const m = await import('./m');",
+    ];
+    for (const source of loads) expect(loadsAnotherModule(code(source)), source).toBe(true);
+    const clean = [
+      'export const a = 1;',
+      "const important = 'x';",
+      "// import './commented-out';",
+      "/* import { a } from './commented-out'; */\nexport const b = 2;",
+      'export function importRows(): void {}',
+    ];
+    for (const source of clean) expect(loadsAnotherModule(code(source)), source).toBe(false);
+  });
+
+  it('the redefinition detector finds a real declaration of each kind, and ignores imports, re-exports and longer names', () => {
+    const defined: Array<[string, string]> = [
+      ['TargetGuardError', 'export class TargetGuardError extends Error {}'],
+      ['TargetGuardError', 'class TargetGuardError extends Error {}'],
+      ['F19_TARGET', "export const F19_TARGET = { port: '55460' } as const;"],
+      ['F19_ADMIN_USER', "const F19_ADMIN_USER = 'f19_admin';"],
+      ['assertDestructiveResetAllowed', 'export function assertDestructiveResetAllowed(): void {}'],
+      ['TargetEnvironment', 'export type TargetEnvironment = Readonly<Record<string, string>>;'],
+      ['TargetEnvironment', 'type TargetEnvironment = Record<string, string>;'],
+      ['INHERITED_URL_ROLES', 'const INHERITED_URL_ROLES = {};'],
+      ['TargetGuardError', 'let x = 1;\nexport class TargetGuardError {}'],
+    ];
+    for (const [name, source] of defined) expect(definesSymbol(source, name), `${name} in: ${source}`).toBe(true);
+    const notDefined: Array<[string, string]> = [
+      ['F19_TARGET', "import {\n  F19_TARGET,\n  type TargetEnvironment,\n} from '../../src/database/f19-reset-veto';"],
+      ['TargetEnvironment', "import {\n  type TargetEnvironment,\n} from '../../src/database/f19-reset-veto';"],
+      ['TargetGuardError', "export { TargetGuardError } from '../../src/database/f19-reset-veto';"],
+      ['TargetEnvironment', "export type { TargetEnvironment } from '../../src/database/f19-reset-veto';"],
+      ['F19_TARGET', 'const F19_TARGET_EXTRA = 1;'], // a longer name is not the same symbol: the word boundary must hold
+      ['TargetGuardError', 'class TargetGuardErrorLike {}'],
+      ['F19_ADMIN_USER', "  const F19_ADMIN_USER = 'indented, not a top-level declaration';"],
+    ];
+    for (const [name, source] of notDefined) expect(definesSymbol(source, name), `${name} in: ${source}`).toBe(false);
+  });
+
+  it('the redefinition detector is not vacuous against the real neutral module: it does see the symbols declared there', () => {
+    for (const name of ['TargetGuardError', 'F19_TARGET', 'F19_TEST_URL_ROLES', 'INHERITED_URL_ROLES', 'F19_ADMIN_USER', 'TEST_DB_PROFILE_VARIABLE', 'assertDestructiveResetAllowed', 'TargetEnvironment']) {
+      expect(definesSymbol(veto, name), `${name} should be declared in the neutral module`).toBe(true);
+    }
+  });
+
+  it('opens no client, reads no file and never assigns to process.env', () => {
+    expect(veto).not.toMatch(/\bpostgres\s*\(/);
+    expect(veto).not.toMatch(/\b(?:readFileSync|writeFileSync|readFile|writeFile|existsSync|dotenv)\b/);
+    expect(veto).not.toMatch(/process\.env\s*(?:\[[^\]]*\]|\.\w+)\s*=[^=]/);
+  });
+
+  it('keeps the required signature', () => {
+    expect(veto).toContain('export function assertDestructiveResetAllowed(env: TargetEnvironment = process.env): void {');
+  });
+
+  it('no application source file imports anything from a test/ directory', () => {
+    const offenders = walk(join(API_ROOT, 'src'))
+      .filter((f) => /(?:from|import\(|require\()\s*['"](?:[^'"]*\/)?test\//.test(code(read(f))))
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('target-guard.ts takes the veto from the neutral module and defines none of it again', () => {
+    const guard = code(read(join(TEST_ROOT, 'database', 'target-guard.ts')));
+    expect(guard).toContain("from '../../src/database/f19-reset-veto'");
+    for (const name of [
+      'assertDestructiveResetAllowed',
+      'TargetGuardError',
+      'TargetEnvironment',
+      'F19_TARGET',
+      'F19_TEST_URL_ROLES',
+      'INHERITED_URL_ROLES',
+      'F19_ADMIN_USER',
+      'TEST_DB_PROFILE_VARIABLE',
+    ]) {
+      expect(definesSymbol(guard, name), `${name} must not be defined again in target-guard.ts`).toBe(false);
+    }
+  });
+});

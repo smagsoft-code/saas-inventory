@@ -21,7 +21,7 @@
  *    `f19` profile may name). Port 55450 stays allowed here only because it is pg-verify's own default disposable port;
  *    the `f19` profile refuses it.
  *
- * The F19 server is never a reset target: `assertDestructiveResetAllowed()` (below) refuses the destructive path
+ * The F19 server is never a reset target: `assertDestructiveResetAllowed()` (src/database/f19-reset-veto.ts, re-exported here) refuses the destructive path
  * (`resetAndMigrate()` and everything it runs) for the `f19` profile, for any URL on the F19 port, and for the `f19_admin`
  * login — whatever the profile says. `helpers.ts` and `global-setup.ts` call it; the `f19` profile is for the noreset configs only.
  *
@@ -32,33 +32,20 @@
  * they are written so that no database connection is opened. They do not show how the guard behaves against the real F19 server.
  */
 
-export const TEST_DB_PROFILE_VARIABLE = 'TEST_DB_PROFILE';
+// F19-RESET-GUARD U1: the destination constants, `TargetGuardError` and `assertDestructiveResetAllowed()` live in the neutral module
+// `src/database/f19-reset-veto.ts` (no import from `test/`, so scripts outside the test tree can use it). They are re-exported here
+// unchanged — same references — so every existing import of this file keeps working. The profile logic below stays here.
+import {
+  F19_TARGET,
+  F19_TEST_URL_ROLES,
+  INHERITED_URL_ROLES,
+  TEST_DB_PROFILE_VARIABLE,
+  TargetGuardError,
+  type TargetEnvironment,
+} from '../../src/database/f19-reset-veto';
 
-export const F19_TARGET = { host: '127.0.0.1', port: '55460', database: 'saas_inventory_f19_test' } as const;
-
-/** The six `TEST_*` URLs and the one role each must authenticate as in the f19 profile. */
-export const F19_TEST_URL_ROLES: Readonly<Record<string, string>> = {
-  TEST_MIGRATOR_DATABASE_URL: 'f19_admin',
-  TEST_APP_TENANT_DATABASE_URL: 'app_tenant',
-  TEST_APP_PLATFORM_DATABASE_URL: 'app_platform',
-  TEST_APP_PUBLIC_RESOLVER_DATABASE_URL: 'app_public_resolver',
-  TEST_APP_IMPORT_WORKER_DATABASE_URL: 'app_import_worker',
-  TEST_APP_EVENT_PROCESSOR_DATABASE_URL: 'app_event_processor',
-};
-
-/** Inherited connection variables. If set (non-empty) in the f19 profile they must name the same destination;
- * `undefined` = any role. The suites overwrite most of them from `TEST_*` in `beforeAll`, so a stale value is the risk. */
-const INHERITED_URL_ROLES: Readonly<Record<string, string | undefined>> = {
-  DATABASE_URL: 'app_tenant',
-  APP_TENANT_DATABASE_URL: 'app_tenant',
-  APP_PLATFORM_DATABASE_URL: 'app_platform',
-  APP_PUBLIC_RESOLVER_DATABASE_URL: 'app_public_resolver',
-  APP_IMPORT_WORKER_DATABASE_URL: 'app_import_worker',
-  APP_EVENT_PROCESSOR_DATABASE_URL: 'app_event_processor',
-  MIGRATOR_DATABASE_URL: 'f19_admin',
-  MIGRATOR_BOOTSTRAP_DATABASE_URL: 'f19_admin',
-  MIGRATOR_INCREMENTAL_DATABASE_URL: undefined,
-};
+export { assertDestructiveResetAllowed, F19_TARGET, F19_TEST_URL_ROLES, TEST_DB_PROFILE_VARIABLE, TargetGuardError } from '../../src/database/f19-reset-veto';
+export type { TargetEnvironment } from '../../src/database/f19-reset-veto';
 
 /** libpq variables that can redirect a connection that omits a field. Must be absent or equal to the target. */
 const LIBPQ_DESTINATION_VARIABLES: Readonly<Record<string, string>> = {
@@ -75,18 +62,6 @@ const BASELINE_DATABASE_NAME = /^saas_inventory_(verify|test)[a-z0-9_]*$/;
 const BASELINE_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost']);
 
 export type TargetProfile = 'f19' | 'baseline';
-export type TargetEnvironment = Readonly<Record<string, string | undefined>>;
-
-export class TargetGuardError extends Error {
-  readonly variable: string;
-  readonly rule: string;
-  constructor(variable: string, rule: string) {
-    super(`Refusing to touch the test database: ${variable} — ${rule}. Nothing was connected, dropped or migrated.`);
-    this.name = 'TargetGuardError';
-    this.variable = variable;
-    this.rule = rule;
-  }
-}
 
 interface ParsedTarget {
   readonly host: string;
@@ -178,54 +153,6 @@ export function assertTestDatabaseTargets(env: TargetEnvironment = process.env):
   if (profile !== 'f19') throw new TargetGuardError(TEST_DB_PROFILE_VARIABLE, 'is not a known profile (only "f19" or unset)');
   assertF19(env);
   return 'f19';
-}
-
-/** The F19 superuser login. A reset never runs with it (see `assertDestructiveResetAllowed`). */
-const F19_ADMIN_USER = 'f19_admin';
-
-/**
- * Veto for the DESTRUCTIVE path only (`DROP SCHEMA`, `DROP OWNED`, `DROP ROLE`, the direct migration and `ALTER ROLE ... PASSWORD` of
- * `resetAndMigrate()`). Pure: reads `env` only, no I/O. Throws `TargetGuardError` — before any connection — when any of these holds:
- *
- *  1. `TEST_DB_PROFILE` is `f19`: that profile exists for the non-destructive `vitest.integration.f19.noreset*.config.ts` runs and never
- *     authorizes a reset (the historical `test:integration:f19*` scripts therefore fail closed in the global setup).
- *  2. Any `TEST_*` URL, or any inherited connection URL that can be parsed, names the F19 port — whatever host, alias or database name it
- *     carries, with or without the `f19` profile. A `TEST_*` URL that cannot be parsed is refused too: its destination cannot be ruled out.
- *  3. Any `TEST_*` URL authenticates as `f19_admin` (percent-encoding is decoded first).
- *
- * It does not replace `assertTestDatabaseTargets()`; callers run both. It cannot see through a tunnel or a port forward that reaches the
- * F19 server from another port: only a live identity check after connecting can (not part of this guard).
- * Errors name the variable and the rule, never a value.
- */
-export function assertDestructiveResetAllowed(env: TargetEnvironment = process.env): void {
-  if (env[TEST_DB_PROFILE_VARIABLE] === 'f19') {
-    throw new TargetGuardError(
-      TEST_DB_PROFILE_VARIABLE,
-      'the f19 profile never authorizes a reset (DROP SCHEMA / DROP ROLE / ALTER ROLE PASSWORD); use a vitest.integration.f19.noreset*.config.ts',
-    );
-  }
-  const testVariables = new Set(Object.keys(F19_TEST_URL_ROLES));
-  for (const name of [...testVariables, ...Object.keys(INHERITED_URL_ROLES)]) {
-    const raw = env[name];
-    if (raw === undefined || raw === '') continue;
-    let url: URL;
-    try {
-      url = new URL(raw);
-    } catch {
-      if (testVariables.has(name)) throw new TargetGuardError(name, 'is not a parseable URL, so a reset cannot rule out the F19 server');
-      continue;
-    }
-    if (url.port === F19_TARGET.port) throw new TargetGuardError(name, 'names the F19 server port, which is never a reset target');
-    if (testVariables.has(name)) {
-      let user = url.username;
-      try {
-        user = decodeURIComponent(user);
-      } catch {
-        throw new TargetGuardError(name, 'has a user name that cannot be decoded, so a reset cannot rule out the F19 superuser');
-      }
-      if (user === F19_ADMIN_USER) throw new TargetGuardError(name, 'authenticates as the F19 superuser, which is never used for a reset');
-    }
-  }
 }
 
 /**
