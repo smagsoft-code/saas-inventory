@@ -30,7 +30,8 @@ import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import postgres from 'postgres';
 import { postgresBinaryEnv, scrubParentOnlyVariables, withPostgresProcessEnv } from './child-env';
-import { runVerifier, stopReportingFailure } from './exit-code';
+import { describeError, runVerifier, stopReportingFailure } from './exit-code';
+import { FailureLog, runWithSummary, sectionIdOf, type FailureKind } from './failure-log';
 import { DEFAULT_TIMINGS, EmbeddedShutdownError, shutdownAndRemove } from './embedded-shutdown';
 import { createRealShutdownOs, resolveEmbeddedPgCtl, snapshotKeys, windowsGracefulStop } from './embedded-shutdown-os';
 import { checkRls, isPlatformTable, PLATFORM_TABLE_NAMES, PLATFORM_TABLES, splitCatalog, type CatalogRow } from './table-classification';
@@ -160,7 +161,7 @@ async function startEmbedded(): Promise<DisposableServer> {
   } catch (error) {
     // the server is up and the directory exists: stop it safely before the original error propagates (a failing cleanup is reported, never allowed to replace the original)
     await stopReportingFailure(() => withPostgresProcessEnv(stop), (description) => {
-      failures += 1;
+      recordFailure('CLEANUP', 'stopping PostgreSQL after a failed start', description);
       console.log(`  [FAIL] stopping PostgreSQL after a failed start also failed — ${description}`);
     });
     throw error;
@@ -230,7 +231,14 @@ async function startAttached(): Promise<DisposableServer> {
   return { stop: async () => undefined };
 }
 
-let failures = 0;
+// The ONE record of what failed in this run (failure-log.ts). The number of failures is its length: there is no parallel counter. A fatal exception is not a record: it is reported
+// as the reason of an aborted run (mainWithSummary), so a timeout (recorded by run(), then thrown) is counted exactly once.
+const failureLog = new FailureLog();
+let currentSection = '0';
+
+function recordFailure(kind: FailureKind, label: string, detail = ''): void {
+  failureLog.recordFailure(kind, currentSection, label, detail);
+}
 
 /** noUncheckedIndexedAccess widens array-destructured elements to `T | undefined` — this project's
  * base tsconfig enables it, so every "exactly one row expected" query goes through this instead
@@ -244,6 +252,7 @@ function firstRowOrThrow<T>(rows: T[], context: string): T {
 }
 
 function section(title: string): void {
+  currentSection = sectionIdOf(title);
   console.log(`\n${'='.repeat(78)}\n${title}\n${'='.repeat(78)}`);
 }
 
@@ -251,7 +260,7 @@ function check(label: string, condition: boolean, detail?: string): void {
   if (condition) {
     console.log(`  [PASS] ${label}`);
   } else {
-    failures += 1;
+    recordFailure('CHECK', label, detail ?? '');
     console.log(`  [FAIL] ${label}${detail ? ` — ${detail}` : ''}`);
   }
 }
@@ -272,14 +281,17 @@ function run(label: string, args: string[], env: Record<string, string>, timeout
     timeout: timeoutMinutes * 60_000,
     killSignal: 'SIGKILL',
   });
-  const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
+  // Only the error CODE is kept (never the message, which can carry the command line): a spawn error is described by it, a timeout by ETIMEDOUT.
+  const errorCode = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  const timedOut = errorCode === 'ETIMEDOUT';
   if (timedOut) {
-    failures += 1;
+    // recorded exactly once, HERE, before the throw: the exception that follows is only the reason of the abort, never a second record
+    recordFailure('STEP', label, `did not finish within ${String(timeoutMinutes)} minutes and was killed`);
     console.log(`  [FAIL] "${label}" did not finish within ${String(timeoutMinutes)} minutes and was killed (the step hangs; later steps are skipped)`);
     throw new Error(`Step "${label}" timed out after ${String(timeoutMinutes)} minutes.`);
   }
   if (result.status !== 0) {
-    failures += 1;
+    recordFailure('STEP', label, `exited with status ${String(result.status)}${result.signal === null ? '' : ` (signal ${result.signal})`}${typeof errorCode === 'string' ? ` (error code ${errorCode})` : ''}`);
     console.log(`  [FAIL] "${label}" exited with status ${String(result.status)}`);
   } else {
     console.log(`  [PASS] "${label}" exited 0`);
@@ -404,18 +416,22 @@ async function main(): Promise<void> {
     section('Stopping PostgreSQL (data directory is wiped — persistent: false)');
     // A failing stop never replaces an error already in flight and is counted as a failed check (FASE 19, block 3).
     await stopReportingFailure(() => pg.stop(), (description) => {
-      failures += 1;
+      recordFailure('CLEANUP', 'stopping PostgreSQL', description);
       console.log(`  [FAIL] stopping PostgreSQL failed — ${description}`);
     });
   }
+}
 
-  section('SUMMARY');
-  if (failures === 0) {
-    console.log('All checks PASSED.');
-  } else {
-    console.log(`${failures} check(s) FAILED — see [FAIL] lines above.`);
-    process.exitCode = 1;
-  }
+/** main() plus the SUMMARY, printed whether main completed or was aborted by an exception (which is rethrown as the same value: runVerifier still decides the exit code). */
+async function mainWithSummary(): Promise<void> {
+  await runWithSummary(main, failureLog, {
+    print: (lines) => {
+      section('SUMMARY');
+      for (const line of lines) console.log(line);
+    },
+    describe: (error) => describeError(error), // no stack: runVerifier writes the crash report itself
+  });
+  if (failureLog.count > 0) process.exitCode = 1; // as before: only a COMPLETED run with failures sets it here; an aborted one never gets this far
 }
 
 async function verifySchema(): Promise<void> {
@@ -827,4 +843,4 @@ async function verifySeedResult(): Promise<void> {
 
 // FASE 19, block 3: importing embedded-postgres registers an async-exit-hook whose beforeExit handler calls process.exit(0) and would erase a pending process.exitCode. The process is
 // therefore ended explicitly, with the code the real outcome calls for, after stdout/stderr are flushed (see exit-code.ts).
-void runVerifier(main, () => failures);
+void runVerifier(mainWithSummary, () => failureLog.count);
