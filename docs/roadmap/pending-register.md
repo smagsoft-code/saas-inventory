@@ -909,8 +909,13 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   6. **Drizzle operations** (`db:migrate` wrapper, `drizzle-kit`, a hand-written `migrate()`): not wired to this veto; the migration-integrity wrapper has its own, different checks
      ([migration-integrity.md](../architecture/migration-integrity.md)). `PENDIENTE`.
   Related, also `PENDIENTE` and outside this entry's scope: the protected-port lists of `tools/pg-verify/env-guard.ts`, `apps/api/test/database/target-guard.ts` and
-  `apps/api/test/migration-harness/cluster.ts` are independent and not synchronised (see [qa-readonly-role.md](../security/qa-readonly-role.md) §7); obsolete code comments
-  (e.g. the `vitest.integration.f19*.config.ts` headers that still say to run `pnpm test:integration:f19`) are a separate code unit, not touched here.
+  `apps/api/test/migration-harness/cluster.ts` are independent and not synchronised (see [qa-readonly-role.md](../security/qa-readonly-role.md) §7).
+  **Unit B — `IMPLEMENTADO` (static code change; commit `a1857f5`, `test(api): complete F19 reset guard port protection`):** `55460` was added to `PROTECTED_PORTS` of
+  `apps/api/test/migration-harness/cluster.ts` and to the error message of `parseExternalEndpoint` (earlier statements that `55460` is absent from that list are superseded); the
+  `vitest.integration.f19.config.ts` / `.serial.config.ts` headers now state that those configurations fail closed and are not an operational way to run against F19, and the
+  `target-guard.ts` header comment was corrected. Evidence actually run (local only): `target-guard.spec.ts` 142/142 and `target-guard-wiring.spec.ts` 29/29, `typecheck` and `lint` clean.
+  **`NO VERIFICADO`:** the `cluster.ts` change was **not** executed with the migration harness; nothing was run against the real F19 server nor through the `f19` vitest configuration path.
+  The independence of the three port lists, the limits 1-6 above and `F19-MODEL-A-D4`/`D5` remain `PENDIENTE`; this entry is **not** resolved.
 - **Model A decisions — `APROBADA COMO DIRECCIÓN — NO IMPLEMENTADA`.** These identifiers belong to the F19 reset-protection track and are unrelated to the ADR-0043 decisions D4/D5 of section J.
   Their approval is a direction, **not** authorization to implement them; nothing below exists in code.
   - `F19-MODEL-A-D4`: bind the approval hash to a date, in the form `sha256:AAAA-MM-DD`, with strict validation.
