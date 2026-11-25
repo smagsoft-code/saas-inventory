@@ -17,8 +17,13 @@
  *  - unset — the pre-existing behaviour for the disposable `tools/pg-verify` / CI servers, tightened: only the
  *    `TEST_*` variables that are set are checked (unset = suite skipped, as before); they must be loopback, share ONE
  *    host:port:database, have no query string, use a database named `saas_inventory_(verify|test)*`, and not use a
- *    protected development port (5432, 55432, 55433, 55440, 55470). Port 55450 stays allowed here only because it is
- *    pg-verify's own default disposable port; the `f19` profile refuses it.
+ *    protected development port (5432, 55432, 55433, 55440, 55460, 55470; 55460 is the F19 server itself, which only the
+ *    `f19` profile may name). Port 55450 stays allowed here only because it is pg-verify's own default disposable port;
+ *    the `f19` profile refuses it.
+ *
+ * The F19 server is never a reset target: `assertDestructiveResetAllowed()` (below) refuses the destructive path
+ * (`resetAndMigrate()` and everything it runs) for the `f19` profile, for any URL on the F19 port, and for the `f19_admin`
+ * login — whatever the profile says. `helpers.ts` and `global-setup.ts` call it; the `f19` profile is for the noreset configs only.
  *
  * Any other `TEST_DB_PROFILE` value is refused. URLs are parsed with the WHATWG `URL` parser; nothing here ever puts a
  * URL, host, user, password or parameter value into an error message — only the variable NAME and the rule that failed.
@@ -64,7 +69,7 @@ const LIBPQ_DESTINATION_VARIABLES: Readonly<Record<string, string>> = {
 const LIBPQ_FORBIDDEN_VARIABLES = ['PGSERVICE', 'PGSERVICEFILE'] as const;
 
 const F19_PROHIBITED_PORTS: ReadonlySet<string> = new Set(['5432', '55432', '55433', '55440', '55450', '55470']);
-const BASELINE_PROHIBITED_PORTS: ReadonlySet<string> = new Set(['5432', '55432', '55433', '55440', '55470']);
+const BASELINE_PROHIBITED_PORTS: ReadonlySet<string> = new Set(['5432', '55432', '55433', '55440', '55460', '55470']);
 const BASELINE_DATABASE_NAME = /^saas_inventory_(verify|test)[a-z0-9_]*$/;
 const BASELINE_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost']);
 
@@ -172,6 +177,54 @@ export function assertTestDatabaseTargets(env: TargetEnvironment = process.env):
   if (profile !== 'f19') throw new TargetGuardError(TEST_DB_PROFILE_VARIABLE, 'is not a known profile (only "f19" or unset)');
   assertF19(env);
   return 'f19';
+}
+
+/** The F19 superuser login. A reset never runs with it (see `assertDestructiveResetAllowed`). */
+const F19_ADMIN_USER = 'f19_admin';
+
+/**
+ * Veto for the DESTRUCTIVE path only (`DROP SCHEMA`, `DROP OWNED`, `DROP ROLE`, the direct migration and `ALTER ROLE ... PASSWORD` of
+ * `resetAndMigrate()`). Pure: reads `env` only, no I/O. Throws `TargetGuardError` — before any connection — when any of these holds:
+ *
+ *  1. `TEST_DB_PROFILE` is `f19`: that profile exists for the non-destructive `vitest.integration.f19.noreset*.config.ts` runs and never
+ *     authorizes a reset (the historical `test:integration:f19*` scripts therefore fail closed in the global setup).
+ *  2. Any `TEST_*` URL, or any inherited connection URL that can be parsed, names the F19 port — whatever host, alias or database name it
+ *     carries, with or without the `f19` profile. A `TEST_*` URL that cannot be parsed is refused too: its destination cannot be ruled out.
+ *  3. Any `TEST_*` URL authenticates as `f19_admin` (percent-encoding is decoded first).
+ *
+ * It does not replace `assertTestDatabaseTargets()`; callers run both. It cannot see through a tunnel or a port forward that reaches the
+ * F19 server from another port: only a live identity check after connecting can (not part of this guard).
+ * Errors name the variable and the rule, never a value.
+ */
+export function assertDestructiveResetAllowed(env: TargetEnvironment = process.env): void {
+  if (env[TEST_DB_PROFILE_VARIABLE] === 'f19') {
+    throw new TargetGuardError(
+      TEST_DB_PROFILE_VARIABLE,
+      'the f19 profile never authorizes a reset (DROP SCHEMA / DROP ROLE / ALTER ROLE PASSWORD); use a vitest.integration.f19.noreset*.config.ts',
+    );
+  }
+  const testVariables = new Set(Object.keys(F19_TEST_URL_ROLES));
+  for (const name of [...testVariables, ...Object.keys(INHERITED_URL_ROLES)]) {
+    const raw = env[name];
+    if (raw === undefined || raw === '') continue;
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      if (testVariables.has(name)) throw new TargetGuardError(name, 'is not a parseable URL, so a reset cannot rule out the F19 server');
+      continue;
+    }
+    if (url.port === F19_TARGET.port) throw new TargetGuardError(name, 'names the F19 server port, which is never a reset target');
+    if (testVariables.has(name)) {
+      let user = url.username;
+      try {
+        user = decodeURIComponent(user);
+      } catch {
+        throw new TargetGuardError(name, 'has a user name that cannot be decoded, so a reset cannot rule out the F19 superuser');
+      }
+      if (user === F19_ADMIN_USER) throw new TargetGuardError(name, 'authenticates as the F19 superuser, which is never used for a reset');
+    }
+  }
 }
 
 /**

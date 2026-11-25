@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  assertDestructiveResetAllowed,
   assertTestDatabaseTargets,
   createConnectionUrlVerifier,
   F19_TARGET,
@@ -119,7 +120,7 @@ describe('protected ports are refused explicitly', () => {
     }
   });
 
-  it.each(['5432', '55432', '55433', '55440', '55470'])('port %s is refused by the baseline profile too', (port) => {
+  it.each(['5432', '55432', '55433', '55440', '55460', '55470'])('port %s is refused by the baseline profile too', (port) => {
     const error = refusal({
       TEST_MIGRATOR_DATABASE_URL: url('postgres', '127.0.0.1', port, 'saas_inventory_verify'),
       TEST_APP_TENANT_DATABASE_URL: url('app_tenant', '127.0.0.1', port, 'saas_inventory_verify'),
@@ -210,8 +211,13 @@ describe('profiles', () => {
     ).toBe('baseline');
   });
 
-  it('without a profile, the f19 database name is NOT accepted: the profile has to be requested explicitly', () => {
-    expect(refusal({ TEST_MIGRATOR_DATABASE_URL: url('f19_admin'), TEST_APP_TENANT_DATABASE_URL: url('app_tenant') }).rule).toMatch(/database name/);
+  it('without a profile, the F19 destination is NOT accepted: the profile has to be requested explicitly (its port is protected in the baseline)', () => {
+    expect(refusal({ TEST_MIGRATOR_DATABASE_URL: url('f19_admin'), TEST_APP_TENANT_DATABASE_URL: url('app_tenant') }).rule).toMatch(/protected port/);
+  });
+
+  it('without a profile, the f19 database name is NOT accepted on any other port either', () => {
+    const error = refusal({ TEST_MIGRATOR_DATABASE_URL: url('f19_admin', '127.0.0.1', '55450'), TEST_APP_TENANT_DATABASE_URL: url('app_tenant', '127.0.0.1', '55450') });
+    expect(error.rule).toMatch(/database name/);
   });
 
   it.each([
@@ -288,6 +294,142 @@ describe('the guard runs before any destructive operation (helpers.ts wiring)', 
       Object.assign(process.env, previous);
       vi.resetModules();
     }
+  });
+});
+
+/** A baseline-valid, disposable pg-verify style environment (profile unset). */
+function baselineEnv(overrides: Record<string, string | undefined> = {}): TargetEnvironment {
+  const base = 'saas_inventory_verify';
+  return {
+    TEST_MIGRATOR_DATABASE_URL: url('postgres', '127.0.0.1', '55450', base),
+    TEST_APP_TENANT_DATABASE_URL: url('app_tenant', '127.0.0.1', '55450', base),
+    TEST_APP_PLATFORM_DATABASE_URL: url('app_platform', '127.0.0.1', '55450', base),
+    ...overrides,
+  };
+}
+
+function resetRefusal(env: TargetEnvironment): TargetGuardError {
+  try {
+    assertDestructiveResetAllowed(env);
+  } catch (error) {
+    expect(error).toBeInstanceOf(TargetGuardError);
+    return error as TargetGuardError;
+  }
+  throw new Error('expected the reset veto to refuse this environment');
+}
+
+describe('assertDestructiveResetAllowed — the F19 server is never a reset target', () => {
+  it('refuses the f19 profile even when the whole f19 environment is valid', () => {
+    const error = resetRefusal(f19Env());
+    expect(error.variable).toBe('TEST_DB_PROFILE');
+    expect(error.rule).toMatch(/never authorizes a reset/);
+  });
+
+  it('allows a disposable pg-verify style destination without a profile, and an unset environment', () => {
+    expect(() => assertDestructiveResetAllowed(baselineEnv())).not.toThrow();
+    expect(() => assertDestructiveResetAllowed({})).not.toThrow();
+  });
+
+  it.each(['127.0.0.1', 'localhost', '[::1]', 'db.example.com'])('refuses a URL on the F19 port whatever the host (%s) and a baseline-looking database name', (host) => {
+    for (const name of Object.keys(F19_TEST_URL_ROLES)) {
+      const error = resetRefusal(baselineEnv({ [name]: url('postgres', host, '55460', 'saas_inventory_test_x') }));
+      expect(error.variable).toBe(name);
+      expect(error.rule).toMatch(/F19 server port/);
+    }
+  });
+
+  it('refuses the F19 port with a zero-padded or parameterised URL', () => {
+    expect(resetRefusal(baselineEnv({ TEST_APP_TENANT_DATABASE_URL: url('app_tenant', '127.0.0.1', '055460', 'saas_inventory_test') })).rule).toMatch(/F19 server port/);
+    expect(resetRefusal(baselineEnv({ TEST_APP_TENANT_DATABASE_URL: url('app_tenant', '127.0.0.1', '55460', 'saas_inventory_test', '?sslmode=disable') })).rule).toMatch(/F19 server port/);
+  });
+
+  it('refuses an inherited connection URL that names the F19 port, and ignores an inherited value it cannot parse', () => {
+    for (const name of ['DATABASE_URL', 'APP_PLATFORM_DATABASE_URL', 'MIGRATOR_DATABASE_URL']) {
+      expect(resetRefusal(baselineEnv({ [name]: url('postgres', '127.0.0.1', '55460', 'saas_inventory_test') })).variable).toBe(name);
+    }
+    expect(() => assertDestructiveResetAllowed(baselineEnv({ DATABASE_URL: 'not a url' }))).not.toThrow();
+  });
+
+  it('refuses a TEST_* URL it cannot parse, because the destination cannot be ruled out', () => {
+    expect(resetRefusal(baselineEnv({ TEST_MIGRATOR_DATABASE_URL: 'zzz-not-a-url' })).variable).toBe('TEST_MIGRATOR_DATABASE_URL');
+  });
+
+  it.each(['f19_admin', 'f19%5Fadmin'])('refuses any TEST_* URL that authenticates as the F19 superuser (%s), even on a baseline-valid destination', (user) => {
+    for (const name of Object.keys(F19_TEST_URL_ROLES)) {
+      const error = resetRefusal(baselineEnv({ [name]: url(user, '127.0.0.1', '55450', 'saas_inventory_verify') }));
+      expect(error.variable).toBe(name);
+      expect(error.rule).toMatch(/F19 superuser/);
+    }
+  });
+
+  it('does not treat another role, or the F19 login on an inherited variable, as a reset refusal', () => {
+    expect(() => assertDestructiveResetAllowed(baselineEnv({ TEST_MIGRATOR_DATABASE_URL: url('postgres', '127.0.0.1', '55450', 'saas_inventory_verify') }))).not.toThrow();
+    expect(() => assertDestructiveResetAllowed(baselineEnv({ MIGRATOR_DATABASE_URL: url('f19_admin', '127.0.0.1', '55450', 'saas_inventory_verify') }))).not.toThrow();
+  });
+
+  it('never puts a URL, user, password, host or port in its errors', () => {
+    const secretish = 'S3cr3t-Passw0rd-XYZ';
+    for (const env of [
+      f19Env(),
+      baselineEnv({ TEST_APP_TENANT_DATABASE_URL: `postgresql://app_tenant:${secretish}@evil.example.com:55460/saas_inventory_test` }),
+      baselineEnv({ TEST_MIGRATOR_DATABASE_URL: `postgresql://f19_admin:${secretish}@evil.example.com:55450/saas_inventory_verify` }),
+      baselineEnv({ TEST_MIGRATOR_DATABASE_URL: `zzz-secret-looking-${secretish}` }),
+    ]) {
+      const error = resetRefusal(env);
+      for (const text of [error.message, error.rule, error.variable]) {
+        expect(text).not.toContain(secretish);
+        expect(text).not.toContain('evil.example.com');
+        expect(text).not.toContain('55460');
+        expect(text).not.toContain('f19_admin');
+        expect(text).not.toContain('postgresql://');
+      }
+    }
+  });
+});
+
+describe('the reset is refused for F19 before any connection (helpers.ts and global-setup.ts wiring)', () => {
+  /** Inherited connection variables `assertDestination()` validates in the f19 profile (target-guard.ts). A shell that has any of them set
+   * would make `resetAndMigrate()` fail on THAT variable before the reset veto is reached, so the tests below clear them while they run. */
+  const INHERITED_CONNECTION_VARIABLE = /^(DATABASE_URL|APP_[A-Z_]*DATABASE_URL|MIGRATOR_[A-Z_]*|PG[A-Z_]*)$/i;
+
+  /**
+   * Runs `fn` with `process.env` set to a valid f19 environment and `postgres` mocked to throw if anything connects. The inherited
+   * connection variables are removed for the duration and the original environment is restored exactly afterwards, even if `fn` fails.
+   */
+  async function withF19Environment(fn: (postgresMock: ReturnType<typeof vi.fn>) => Promise<void>): Promise<void> {
+    vi.resetModules();
+    const previous = { ...process.env };
+    try {
+      for (const key of Object.keys(process.env)) if (INHERITED_CONNECTION_VARIABLE.test(key)) delete process.env[key];
+      process.env['TEST_DB_PROFILE'] = 'f19';
+      for (const [name, user] of Object.entries(F19_TEST_URL_ROLES)) process.env[name] = url(user);
+      const postgresMock = vi.fn(() => {
+        throw new Error('a connection was attempted');
+      });
+      vi.doMock('postgres', () => ({ default: postgresMock }));
+      await fn(postgresMock);
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in previous)) delete process.env[key];
+      Object.assign(process.env, previous);
+      vi.doUnmock('postgres');
+      vi.resetModules();
+    }
+  }
+
+  it('resetAndMigrate() refuses a fully valid f19 environment and opens no connection', async () => {
+    await withF19Environment(async (postgresMock) => {
+      const { resetAndMigrate } = await import('./helpers');
+      await expect(resetAndMigrate()).rejects.toMatchObject({ name: 'TargetGuardError', variable: 'TEST_DB_PROFILE' });
+      expect(postgresMock).not.toHaveBeenCalled();
+    });
+  });
+
+  it('the global setup (what test:integration:f19 and :f19:serial run) refuses a fully valid f19 environment and opens no connection', async () => {
+    await withF19Environment(async (postgresMock) => {
+      const { default: setup } = await import('./global-setup');
+      await expect(setup()).rejects.toMatchObject({ name: 'TargetGuardError', variable: 'TEST_DB_PROFILE' });
+      expect(postgresMock).not.toHaveBeenCalled();
+    });
   });
 });
 

@@ -64,6 +64,34 @@ describe('helpers.ts — every connection and every destructive step is guarded'
     }
   });
 
+  it('every step of the destructive path calls assertResetAllowed() right after assertDestination(), before any connection', () => {
+    const destructive = [
+      'resetAndMigrate',
+      'dropEverything',
+      'runMigrations',
+      'bootstrapAppTenantPassword',
+      'bootstrapAppPlatformPassword',
+      'bootstrapAppPublicResolverPassword',
+      'bootstrapAppImportWorkerPassword',
+      'bootstrapAppEventProcessorPassword',
+    ];
+    for (const name of destructive) {
+      const fn = functions.find((f) => nameOf(f) === name);
+      expect(fn, name).toBeDefined();
+      const statements = (fn ?? '').split('\n').slice(1).map((line) => line.trim()).filter((line) => line !== '');
+      expect(statements[0]?.startsWith('assertDestination();'), `${name}: first statement`).toBe(true);
+      expect(statements[1]?.startsWith('assertResetAllowed();'), `${name}: second statement`).toBe(true);
+    }
+  });
+
+  it('assertResetAllowed() is private and only delegates to assertDestructiveResetAllowed(), which the getters and clients never call', () => {
+    expect(helpers).not.toMatch(/export (?:async )?function assertResetAllowed/);
+    expect(helpers).toMatch(/function assertResetAllowed\(\): void \{\s*assertDestructiveResetAllowed\(\{ \.\.\.process\.env, \.\.\.LOADED_TEST_URLS \}\);\s*\}/);
+    const nonDestructive = functions.filter((fn) => /function (?:getMigratorDb|getAppTenantClient|get\w+DatabaseUrl|withTenantSql)\(/.test(fn));
+    expect(nonDestructive.length).toBeGreaterThanOrEqual(6);
+    for (const fn of nonDestructive) expect(fn, nameOf(fn)).not.toContain('assertResetAllowed');
+  });
+
   it('assertDestination() validates the values the module connects with and the live environment', () => {
     expect(helpers).toMatch(/assertTestDatabaseTargets\(\{ \.\.\.process\.env, \.\.\.LOADED_TEST_URLS \}\)/);
     expect(helpers).toMatch(/changed after the test helpers loaded/);
@@ -151,6 +179,20 @@ describe('run configuration', () => {
     expect(body.indexOf('assertTestDatabaseTargets();')).toBeGreaterThan(-1);
     expect(body.indexOf('assertTestDatabaseTargets();')).toBeLessThan(body.indexOf('integrationTestsEnabled'));
     expect(body.indexOf('assertTestDatabaseTargets();')).toBeLessThan(body.indexOf('resetAndMigrate()'));
+  });
+
+  it('the global setup refuses the F19 server as a reset target as its first statement, before the destination check', () => {
+    const setup = code(read(join(TEST_ROOT, 'database', 'global-setup.ts')));
+    const body = setup.slice(setup.indexOf('export default async function setup'));
+    const statements = body.split('\n').slice(1).map((line) => line.trim()).filter((line) => line !== '');
+    expect(statements[0]).toBe('assertDestructiveResetAllowed();');
+    expect(body.indexOf('assertDestructiveResetAllowed();')).toBeLessThan(body.indexOf('assertTestDatabaseTargets();'));
+  });
+
+  it('the non-destructive F19 global setup cannot reach the reset: it never imports helpers.ts', () => {
+    const setup = code(read(join(TEST_ROOT, 'database', 'global-setup-noreset.ts')));
+    expect(setup).not.toMatch(/from\s+['"]\.\/helpers['"]/);
+    expect(setup).not.toMatch(/\bresetAndMigrate\b|\bdropEverything\b/);
   });
 
   it('the worker setup file validates the destination, then registers the connection verifier, and does nothing else', () => {

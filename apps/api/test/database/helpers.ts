@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import * as schema from '../../src/database/schema';
-import { assertTestDatabaseTargets, TargetGuardError } from './target-guard';
+import { assertDestructiveResetAllowed, assertTestDatabaseTargets, TargetGuardError } from './target-guard';
 
 /**
  * Shared setup for the database integration suite (test/database/*.integration.test.ts).
@@ -76,6 +76,16 @@ function assertDestination(): void {
   }
 }
 
+/**
+ * Veto for every step of the destructive path (resetAndMigrate and what it runs): DROP SCHEMA / DROP ROLE, the direct migration and
+ * `ALTER ROLE ... PASSWORD`. Never authorizes the F19 server — the f19 profile, a URL on its port, the f19_admin login (target-guard.ts).
+ * Called right after assertDestination(), before the first connection of each of those functions. NOT used by the getters the
+ * non-destructive (noreset) suites call.
+ */
+function assertResetAllowed(): void {
+  assertDestructiveResetAllowed({ ...process.env, ...LOADED_TEST_URLS });
+}
+
 /** Tears the database down to a genuinely empty state — validates database.md §19's "una base
  * vacía pueda inicializarse" requirement isn't just true the first time a Postgres volume is
  * created, but on every re-run.
@@ -88,6 +98,7 @@ function assertDestination(): void {
  * `public` (including every role migration 0000 creates) stays empty. */
 async function dropEverything(): Promise<void> {
   assertDestination(); // before the first connection: this function DROPs schemas and CLUSTER-wide roles (FASE 19, target-guard.ts)
+  assertResetAllowed();
   const bootstrap = postgres(TEST_MIGRATOR_DATABASE_URL, { max: 1 });
   try {
     await bootstrap.unsafe('DROP SCHEMA IF EXISTS public CASCADE');
@@ -122,6 +133,7 @@ async function dropEverything(): Promise<void> {
  * exercises exactly the same path db:migrate uses in real environments. */
 async function runMigrations(): Promise<void> {
   assertDestination();
+  assertResetAllowed();
   const migrationClient = postgres(TEST_MIGRATOR_DATABASE_URL, { max: 1 });
   try {
     const db = drizzle(migrationClient);
@@ -136,6 +148,7 @@ async function runMigrations(): Promise<void> {
  * TEST_APP_TENANT_DATABASE_URL rather than requiring a second env var. */
 async function bootstrapAppTenantPassword(): Promise<void> {
   assertDestination();
+  assertResetAllowed();
   const parsed = new URL(TEST_APP_TENANT_DATABASE_URL);
   const password = decodeURIComponent(parsed.password);
   const bootstrap = postgres(TEST_MIGRATOR_DATABASE_URL, { max: 1 });
@@ -160,6 +173,7 @@ async function bootstrapAppTenantPassword(): Promise<void> {
  * suites are unaffected on a checkout that hasn't configured it. */
 async function bootstrapAppPlatformPassword(): Promise<void> {
   assertDestination();
+  assertResetAllowed();
   if (!appPlatformIntegrationTestsEnabled) {
     return;
   }
@@ -183,6 +197,7 @@ async function bootstrapAppPlatformPassword(): Promise<void> {
  * appPlatformIntegrationTestsEnabled above). */
 async function bootstrapAppPublicResolverPassword(): Promise<void> {
   assertDestination();
+  assertResetAllowed();
   if (TEST_APP_PUBLIC_RESOLVER_DATABASE_URL === '') {
     return;
   }
@@ -204,6 +219,7 @@ async function bootstrapAppPublicResolverPassword(): Promise<void> {
  * TEST_APP_IMPORT_WORKER_DATABASE_URL is actually set. */
 async function bootstrapAppImportWorkerPassword(): Promise<void> {
   assertDestination();
+  assertResetAllowed();
   if (TEST_APP_IMPORT_WORKER_DATABASE_URL === '') {
     return;
   }
@@ -225,6 +241,7 @@ async function bootstrapAppImportWorkerPassword(): Promise<void> {
  * TEST_APP_EVENT_PROCESSOR_DATABASE_URL is actually set (migration 0000 creates the role). */
 async function bootstrapAppEventProcessorPassword(): Promise<void> {
   assertDestination();
+  assertResetAllowed();
   if (TEST_APP_EVENT_PROCESSOR_DATABASE_URL === '') {
     return;
   }
@@ -247,6 +264,7 @@ async function bootstrapAppEventProcessorPassword(): Promise<void> {
 export async function resetAndMigrate(): Promise<void> {
   // FASE 19: the destination check comes first, before any statement; every step below re-checks it (target-guard.ts).
   assertDestination();
+  assertResetAllowed(); // the F19 server is never reset (target-guard.ts: assertDestructiveResetAllowed)
   await dropEverything();
   await runMigrations();
   await bootstrapAppTenantPassword();

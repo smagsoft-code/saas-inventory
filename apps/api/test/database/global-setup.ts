@@ -1,5 +1,5 @@
 import { integrationTestsEnabled, resetAndMigrate } from './helpers';
-import { assertTestDatabaseTargets } from './target-guard';
+import { assertDestructiveResetAllowed, assertTestDatabaseTargets } from './target-guard';
 
 /**
  * Vitest globalSetup — runs exactly ONCE for the whole `test:integration` run, before any test
@@ -15,7 +15,12 @@ import { assertTestDatabaseTargets } from './target-guard';
  * already-migrated database and only touches tenant-scoped rows it creates itself.
  */
 export default async function setup(): Promise<void> {
-  // FASE 19: first statement, even when the suite would be skipped — a requested TEST_DB_PROFILE with a missing or wrong URL must
+  // FASE 19: this global setup RESETS the database (resetAndMigrate), so it is never run for the F19 server: the f19 profile (what
+  // vitest.integration.f19.config.ts / f19.serial.config.ts and `test:integration:f19*` force), a URL on the F19 port and the f19_admin
+  // login are all refused here, before any other statement and before any connection (target-guard.ts). The non-destructive F19 runs
+  // use global-setup-noreset.ts instead.
+  assertDestructiveResetAllowed();
+  // FASE 19: first statement of the destination check, even when the suite would be skipped — a requested TEST_DB_PROFILE with a missing or wrong URL must
   // fail, not silently skip. Refuses any destination other than the authorized disposable one (target-guard.ts).
   assertTestDatabaseTargets();
   if (!integrationTestsEnabled) {
