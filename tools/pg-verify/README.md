@@ -7,10 +7,10 @@ directory, a port or a database name, and the testing side cannot delete anythin
 | | Development | Testing |
 |---|---|---|
 | Purpose | Daily work, manual QA, data you want to keep | Verification: migrations, RLS, roles, integration suites |
-| Data | **Persistent** — `scratchpad/.dev-pgdata` (or `DEV_PGDATA_DIR`) | **Disposable** — `tools/pg-verify/.verify-pgdata` |
-| Database / port | `saas_inventory_dev` / the port of `MIGRATOR_BOOTSTRAP_DATABASE_URL` (55432 today) | `saas_inventory_verify` / `PG_VERIFY_PORT` (default **55450**) |
+| Data | **Persistent** — `scratchpad/.dev-pgdata` (or `DEV_PGDATA_DIR`) | **Disposable** — `tools/pg-verify/.verify-pgdata` in **embedded mode** (the default); the other modes differ, see "Modes of `verify`" |
+| Database / port | `saas_inventory_dev` / the port of `MIGRATOR_BOOTSTRAP_DATABASE_URL` (55432 today) | `saas_inventory_verify` / `PG_VERIFY_PORT` (default **55450**; mandatory in external mode; taken from the URL in attached mode) |
 | Start | `pnpm --filter @saas-inventory/pg-verify dev` | `pnpm --filter @saas-inventory/pg-verify verify` |
-| Deleted by | **Nothing in this repository.** Only you, on purpose, after a backup | Every `verify` run, or `test:db:reset` |
+| Deleted by | **Nothing in this repository.** Only you, on purpose, after a backup | `verify` in **embedded mode**: it deletes a pre-existing `.verify-pgdata` at start — without looking for a process that may use it — and removes the directory when it stops if the verified shutdown succeeds; `test:db:reset` (deletes the directory only). External and attached modes: see "Modes of `verify`" |
 | Seeds | Only what you run (`seed:qa`); never automatic | Fixed, fictitious, inside `verify-real-postgres.ts` |
 
 ## Development
@@ -40,7 +40,7 @@ pnpm --filter @saas-inventory/pg-verify seed:qa --check   # inspect the QA tenan
   required in the environment or in the git-ignored root `.env`; there is no default, and it is never printed. `QA_ADMIN_EMAIL`
   defaults to `qa-admin@dev.local`. `seed:qa` reads the same variables and only logs in; it does not create or change the account.
   `dev-server.ts` keeps `QA_ADMIN_PASSWORD` to itself: the migrations, role bootstrap, S3 shim, API and Web processes it starts each receive **only the variables on their own allow-list**
-  (`child-env.ts`, B4.11.5.7/B4.11.5.8; nothing is inherited, a variable on no list does not arrive; the lists and how to extend them are in docs/security/secret-scanning.md). The PostgreSQL server that `embedded-postgres` starts (`initdb`, `postgres`) is covered too (B4.11.5.10): the library inherits `process.env` and has no option for it, so `dev-server.ts` removes `QA_ADMIN_PASSWORD` from `process.env` right after reading it and runs the cluster preparation with only the operating-system essentials in `process.env` (`withChildProcessEnv`); `_dev-start-postgres-only.mjs`, `verify-real-postgres.ts` and the embedded tests still inherit the shell environment unchanged. Credential scanning of the repository: [docs/security/secret-scanning.md](../../docs/security/secret-scanning.md).
+  (`child-env.ts`, B4.11.5.7/B4.11.5.8; nothing is inherited, a variable on no list does not arrive; the lists and how to extend them are in docs/security/secret-scanning.md). The PostgreSQL server that `embedded-postgres` starts (`initdb`, `postgres`) is covered too (B4.11.5.10): the library inherits `process.env` and has no option for it, so `dev-server.ts` removes `QA_ADMIN_PASSWORD` from `process.env` right after reading it and runs the cluster preparation with only the operating-system essentials in `process.env` (`withChildProcessEnv`); the launchers (`_dev-start-postgres-only.mjs`, the server start of `verify-real-postgres.ts` and the embedded tests) were isolated the same way in B4.11.5.18 (commit `913ae6a`), and commit `fee511a` does it for the in-process client that creates the testing database **in embedded mode**, so a `PGOPTIONS` left in the shell does not reach it (the external and attached modes use a `postgres` driver client created in the parent process with the shell environment; whether that driver honours `PGOPTIONS` is `[NV]`). **Still inheriting the shell environment** (scope stated in `pending-register.md`, `OBS-DEV-CREDENTIAL-IN-SPEC` and `PGV-HARDEN-A`, finding `UA-10`): the `pnpm` child steps that `verify` runs (migrations, seeds, integration suites), the API integration tests, and the `taskkill` of the `dev-server.ts` shutdown. Credential scanning of the repository: [docs/security/secret-scanning.md](../../docs/security/secret-scanning.md).
 - To start from scratch you delete the directory yourself. Never run `git clean -x`/`git stash -u` while the database is running.
 
 ### `seed:qa` — the QA seed (hardened in D-8E.26-B4.1)
@@ -136,7 +136,7 @@ seed, and the real HTTP behaviour of the API behind the QA seed; those need a ma
 >
 > **Wrapper mode (B4.11.5.2):** the same file also runs as a child of the migration harness (section 13 of `apps/api/test/migration-harness/wrapper.harness.test.ts`) with `QA_RO_PREMIGRATED_DATABASE=qa_ro_wrap_*` + a per-run `QA_RO_HARNESS_TOKEN` (must equal the database COMMENT): it applies no migration and checks what the **wrapper** produced (full bootstrap, and bootstrap-to-0051 + incremental 0052). Three tests that need the migration text on a pristine cluster are skipped there and stay in direct mode. Not a command to run by hand: the harness creates and owns the databases.
 
-Migration `0051` defines a read-only, tenant-pinned role for diagnosing `qa-dev-tenant` ([docs/security/qa-readonly-role.md](../../docs/security/qa-readonly-role.md), [ADR-0042](../../docs/decisions/0042-readonly-qa-diagnostic-role.md)). It has **not** been applied to any database and enables no access. `pnpm --filter @saas-inventory/pg-verify test:embedded` also runs `qa-readonly-role.embedded.test.ts` (38 tests): it starts its own temporary PostgreSQL (temp directory, random port 56200-56299, synthetic data, removed afterwards), applies the real migrations and attacks the role; it connects to nothing else. By default the server is the embedded PostgreSQL 18; with `QA_RO_PG16_BIN=<bin directory of an installed PostgreSQL 16.15>` it builds a NEW cluster with those binaries (`initdb`/`pg_ctl`, never the installed service or its data) and requires `server_version_num = 160015` — that is the reference-version run (38/38 passed on 16.15 in B4.11.1).
+Migration `0051` defines a read-only, tenant-pinned role for diagnosing `qa-dev-tenant` ([docs/security/qa-readonly-role.md](../../docs/security/qa-readonly-role.md), [ADR-0042](../../docs/decisions/0042-readonly-qa-diagnostic-role.md)). It has **not** been applied to any database and enables no access. `pnpm --filter @saas-inventory/pg-verify test:embedded` also runs `qa-readonly-role.embedded.test.ts` (51 tests today; it had 38 when only migration `0051` was covered, B4.11.1): it starts its own temporary PostgreSQL (temp directory, random port 56200-56299, synthetic data, removed afterwards), applies the real migrations and attacks the role; it connects to nothing else. By default the server is the embedded PostgreSQL 18; with `QA_RO_PG16_BIN=<bin directory of an installed PostgreSQL 16.15>` it builds a NEW cluster with those binaries (`initdb`/`pg_ctl`, never the installed service or its data) and requires `server_version_num = 160015` — that is the reference-version run (38/38 passed on 16.15 in B4.11.1 — as reported then; `[NV]`: no primary output of that run is preserved in the repository).
 
 ### Protect and recover development data
 
@@ -151,16 +151,37 @@ Migration `0051` defines a read-only, tenant-pinned role for diagnosing `qa-dev-
 ## Testing
 
 ```sh
-pnpm --filter @saas-inventory/pg-verify verify            # build a fresh disposable server, run everything, tear it down
-pnpm --filter @saas-inventory/pg-verify test:db:reset     # explicit rebuild: delete only .verify-pgdata (refuses if a server runs)
+pnpm --filter @saas-inventory/pg-verify verify            # embedded mode (default): build a disposable server, run everything, tear it down (other modes: see below)
+pnpm --filter @saas-inventory/pg-verify test:db:reset     # deletes ONLY .verify-pgdata (it does not rebuild: the next verify creates it); refuses if binding 127.0.0.1:<port> fails (IPv4 only)
 pnpm --filter @saas-inventory/pg-verify test              # unit tests: guards, QA credential loader, init state machine (pure, temp dirs)
 pnpm --filter @saas-inventory/pg-verify test:embedded     # opt-in: the init/recovery flows against a REAL embedded server, in temp dirs on its own ports (~40 s)
 ```
 
-`env-guard.ts` runs before anything is created or deleted (and `verify` also checks, once connected, that the server that answered owns the disposable
-directory — the real destination, not only the declared one): it rejects the protected ports (5432, 55432, 55433, 55440), any database that is
+> **Evidence and pending validation (2026-11-25).** The results of the real `verify` runs, their provenance and what is still unverified are recorded **only** in
+> [`docs/roadmap/pending-register.md`](../../docs/roadmap/pending-register.md) (`PG-VERIFY-FULL-RUN`); this README does not record the results of `verify` runs (the few test counts below, such as the qa-readonly ones, are descriptive and dated in their own paragraphs). Since commit `955a2b2` a run prints a structured summary that lists every failed
+> check, step and cleanup: **save the complete output and the exit code outside the repository** when you run it. A hardening of this harness, `PGV-HARDEN-A` (refusing a pre-existing `.verify-pgdata`, checking the server
+> identity before creating the database), was, at the time of writing (2026-11-25), a set of uncommitted local changes (`git status`), is not approved for commit according to the register, and has no recorded run against a real server `[NV]`; **it is not part of the procedure above** and its behaviour is
+> deliberately not described here until it is integrated (entry `PGV-HARDEN-A` in the register).
+
+
+### Modes of `verify`
+
+`verify` has three modes. They do **not** give the same guarantees: a protection described for one mode must not be assumed in another. (Described from the code at HEAD, `verify-real-postgres.ts`; read-only inspection, the harness was not run for this text.)
+
+| | **embedded** (default) | **external** (`PG_VERIFY_PG_BIN`) | **attached** (`PG_VERIFY_SERVER_URL`) |
+|---|---|---|---|
+| What it uses | `embedded-postgres` 18, started and stopped by `verify` | `initdb` / `pg_ctl` from the installed PostgreSQL whose `bin` directory you name (for example the 16.15 reference), started and stopped by `verify` | A server somebody else started for this run; `verify` starts and stops **nothing** |
+| Data directory | `tools/pg-verify/.verify-pgdata` | A **new temporary directory** (`saas-pgverify-…` in the OS temp directory), removed when it stops on the normal path (if the start fails midway, nothing removes it); `.verify-pgdata` is not used | None |
+| Port | `PG_VERIFY_PORT`, default 55450 | `PG_VERIFY_PORT` is **mandatory** and must not be a protected port | Taken from the URL; a protected or invalid port is refused |
+| At start | Deletes a pre-existing `.verify-pgdata` (guarded by `env-guard.ts`) without looking for a process that may use it | The same deletion of `.verify-pgdata` still runs, although this mode does not use it | Deletes nothing; accepts the server only if it is loopback, a superuser login and **fresh** (no extra non-template database, no role other than the login, no user table in the `postgres` database) |
+| Identity of the server that answered | Checked **after** the server started and the database was created (so it does not prevent that creation): `SHOW data_directory` must be the disposable directory | **Not checked** | **Not checked** (only the loopback, port and freshness checks above) |
+| Stop | Guarded shutdown: it identifies its own processes, waits for them, checks the port and the directory, and deletes the directory **only if that verified shutdown succeeds** (otherwise it keeps it and reports) | `pg_ctl stop -m immediate` and deletion of its temporary directory (the stop result is not checked) | No-op: the database and the roles that `verify` created stay on that server |
+
+`env-guard.ts` (below) runs first in all three. `test:db:reset` does not depend on the mode (it reads `PG_VERIFY_PORT`): it only deletes `.verify-pgdata`.
+
+`env-guard.ts` runs, in every mode, before anything is created or deleted: it rejects the protected ports (5432, 55432, 55433, 55440 and 55460 — the isolated FASE 19 server, which `pg-verify` must never create, attach to, drop or migrate), any database that is
 not `saas_inventory_verify*`/`saas_inventory_test*`, any directory not named `.verify-pgdata`, anything that overlaps the development data
-directory, and anything marked with a `.persistent` file. A name or a port alone is never accepted as proof. CI uses only disposable
+directory, and anything marked with a `.persistent` file. In **embedded mode only**, `verify` also checks, once connected, that the server that answered owns the disposable directory (the real destination, not only the declared one), so a name or a port alone is not accepted as proof there; the external and attached modes do not have that check (see the table above). CI uses only disposable
 databases (a fresh container per job, `PG_VERIFY_SERVER_URL`, or the embedded server) and never these development directories.
 
 ## Rebuild QA from scratch (development)
@@ -169,4 +190,4 @@ Only when you really want to discard the development data: back it up, stop the 
 `QA_ADMIN_PASSWORD`, run `dev` (it creates a new database and registers the QA admin), then `seed:qa`.
 
 > `app_qa_readonly` / migration `0051` (ADR-0042): prepared, **not applied**, `NOLOGIN`. The final risk review, the slug-pin decision and the conditions for a future
-> enablement are in `docs/security/qa-readonly-role.md` §10. `test:embedded` (the role's 38 isolation tests) is not run by CI.
+> enablement are in `docs/security/qa-readonly-role.md` §10. `test:embedded` (the role's isolation tests: 51 today, see above) is not run by CI.

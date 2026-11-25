@@ -97,11 +97,13 @@ The workflow (suggested name: **"SaaS Inventory — Event Notifications"**) shou
 | `sales.order.confirmed` | **yes** — new sale | supervisor / administrator channel |
 | `sales.price_approval.requested` | **yes** — approval needed | supervisor / administrator channel |
 | `sales.price_approval.approved` / `.rejected` | optional — result notice | requester's channel / admin channel |
-| `sales.order.cancelled` | optional (workflow rule) | admin channel |
+| `sales.order.cancelled` | optional (workflow rule) — **whether the operator's real workflow routes it is not verified** | admin channel |
 | `sales.return.requested` / `.resolved` / `.cancelled` | optional (not required by the business yet) | warehouse / admin channel |
 
 
 > **MVP notification scope (owner decision, 2026-10-26): keep as is.** Only the events marked **yes** above produce a Telegram message; the "optional" rows stay optional and are not being added for the MVP. Which events the operator's workflow actually routes is defined in n8n, outside this repository, and was last inspected during QA 5R/5S (see `roadmap/pending-register.md`, `GAP-NOTIF-COVERAGE`).
+>
+> **Confirmed / optional / pending verification (2026-11-25).** *Confirmed as "yes" by this document:* `sales.order.confirmed`, `sales.price_approval.requested`. *Optional, not being added:* the `approved` / `rejected` notices, the three `sales.return.*` events and `sales.order.cancelled`. *Pending verification `[NV]`:* the real n8n workflow has not been re-inspected since QA 5R/5S, so this document does **not** state that `order.cancelled` (or any "optional" row) is enabled or disabled there; the register's older text counts 3 notifying events, this table counts 2, and the difference is exactly that row. The coverage decision of 2026-10-26 is unchanged and no event is being added; the pending check is tracked in `GAP-NOTIF-COVERAGE`.
 
 The backend never decides a `chatId`, Telegram username, or group — that mapping lives entirely in
 n8n (or a future explicitly-approved tenant-notification-settings model). FASE 15 deliberately does

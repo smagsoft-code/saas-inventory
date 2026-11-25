@@ -55,7 +55,7 @@ Each ADR lives in this directory as `NNNN-short-title.md` (four-digit sequence n
 | [0019](0019-suppliers-ownership.md) | Suppliers as a CATALOG-Owned Reference Entity | Accepted |
 | [0020](0020-multi-location-inventory-transfers.md) | Multi-Location Inventory Transfers and In-Transit Representation | Accepted |
 | [0021](0021-sales-returns-disposition.md) | Sales Returns and Disposition via Non-Sellable Locations | Accepted |
-| [0022](0022-pricing-tiers-and-discount-approval.md) | Three-Tier Pricing, Price History, and Exceptional-Discount Approval | Accepted |
+| [0022](0022-pricing-tiers-and-discount-approval.md) | Three-Tier Pricing, Price History, and Exceptional-Discount Approval | Accepted — amended 2026-10-05 (trigger `base_price`) and 2026-10-26 (no separation-of-duties block on resolving a request) |
 | [0023](0023-document-type-and-external-invoicing.md) | Document Type Selection (Invoice / Sales Note) and the External-Invoicing Boundary | Accepted |
 | [0024](0024-location-scoped-authorization.md) | Location-Scoped Authorization as an RBAC Extension | Accepted |
 | [0025](0025-flutter-for-mobile.md) | Flutter for Mobile Applications | Accepted |
@@ -63,19 +63,19 @@ Each ADR lives in this directory as `NNNN-short-title.md` (four-digit sequence n
 | [0027](0027-staged-excel-import-pipeline.md) | Staged Excel Import Pipeline | Accepted |
 | [0028](0028-field-level-price-authorization.md) | Field-Level Authorization for `cost` and `min_price` | Accepted |
 | [0029](0029-import-worker-separation.md) | Import Worker as a Separate Process from the Event Processor | Accepted |
-| [0030](0030-authentication-foundation.md) | Authentication Foundation — Session Transport, Token Model, and Login/Registration Contract | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
+| [0030](0030-authentication-foundation.md) | Authentication Foundation — Session Transport, Token Model, and Login/Registration Contract | Accepted — the tenant-slug login is superseded by [ADR-0033](0033-global-identity-tenant-memberships.md); addenda of 2026-11-11 and 2026-11-12 (public company registration retirement, design only): [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0031](0031-role-assignment-escalation-prevention.md) | Role-Assignment Authorization and Self-Escalation Prevention | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0032](0032-platform-admin-authentication.md) | Platform-Admin (SuperAdmin) Authentication | Accepted |
 | [0033](0033-global-identity-tenant-memberships.md) | Global Identity + Tenant Memberships (database layer) | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0034](0034-role-permission-self-escalation-prevention.md) | Role-Permission Self-Escalation Prevention | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0035](0035-location-scope-deny-by-default.md) | Location-Scoped Authorization Defaults to Deny, with a Founding-Administrador Exception | Accepted |
-| [0036](0036-tenant-onboarding-and-support.md) | Tenant Onboarding (No SuperAdmin-Set Password) and Tenant Support (Audited, Non-Impersonating Access) | Accepted — addendum: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
+| [0036](0036-tenant-onboarding-and-support.md) | Tenant Onboarding (No SuperAdmin-Set Password) and Tenant Support (Audited, Non-Impersonating Access) | Accepted — amendment: per-read audit of the support read-through (FASE 19); addenda of 2026-11-11 and 2026-11-12: [ADR-0043](0043-global-identity-and-tenant-memberships.md) |
 | [0037](0037-inventory-moving-average-cost.md) | Inventory Costing — Weighted-Average, Computed Never Stored | Accepted |
 | [0038](0038-order-pdf-export.md) | Order PDF Export — Browser Print Now, Server-Side Generation Deferred | Accepted |
 | [0039](0039-mvp-scope-serialized-lot-sales.md) | MVP Scope — Serialized and Lot-Tracked Variants Are Not Sellable | Accepted |
-| [0040](0040-seller-scope-for-order-derived-operations.md) | Seller Scope for Order-Derived Operations and Reads | Accepted |
+| [0040](0040-seller-scope-for-order-derived-operations.md) | Seller Scope for Order-Derived Operations and Reads | Accepted — amended 2026-11-06 (F6-H1: price approvals follow the user's assigned locations) |
 | [0041](0041-migration-identity-and-history-integrity.md) | Migration Identity, History Integrity and Data Migrations under RLS | Proposed (snapshot, pure checks, the migration wrapper and the SQL/RLS linter implemented; verified on disposable 16.15 clusters only; wrapper-bypass paths and PL/pgSQL analysis limits remain open) |
-| [0042](0042-readonly-qa-diagnostic-role.md) | A read-only, tenant-pinned PostgreSQL role for diagnosing the QA tenant | Proposed (migration `0051` prepared and tested on a disposable PostgreSQL; **not applied** anywhere) |
+| [0042](0042-readonly-qa-diagnostic-role.md) | A read-only, tenant-pinned PostgreSQL role for diagnosing the QA tenant | Proposed (migration `0051` prepared and tested on a disposable PostgreSQL; **not applied** anywhere) — review B4.11.2 and amendment B4.11.3 (2026-10-30, still Proposed) |
 | [0043](0043-global-identity-and-tenant-memberships.md) | Identidad global, membresías por empresa y ciclo de vida de credenciales (D1–D5) | Aprobado funcionalmente — **implementación pendiente** |
 
 ADRs 0001–0015 were produced in Prompt 01 (architecture phase) alongside
@@ -134,3 +134,5 @@ ambiguas, invitación inicial del administrador entregada manualmente por el Sup
 aplazada como trabajo futuro— e identificador global). Es la **fuente normativa** de esas
 decisiones; los ADR 0010, 0011, 0012, 0030, 0031, 0033, 0034 y 0036 llevan un *addendum* que remite a él y conservan su texto
 histórico. Es un documento de diseño: **ninguna** de sus decisiones está implementada ni verificada en ejecución.
+
+**Nota sobre las columnas de estado (2026-11-25).** Las celdas de estado de los ADR 0022, 0030, 0036, 0040 y 0042 citan ahora las enmiendas/addenda cuyo encabezado existe en el propio ADR (comprobado por lectura de sus títulos); el contenido de los ADR no se modificó. **Relación ADR-0043 / ADR-0033 — `NO VERIFICADO`:** el índice llama "addendum" a ADR-0043 respecto de ADR-0033, y ADR-0043 se declara fuente normativa de D1–D5; **no se ha determinado** (pendiente de leer ambos textos completos) hasta dónde llega esa prevalencia sobre ADR-0033, por lo que este índice no afirma que un ADR prevalezca sobre otro fuera de lo que cada texto dice de sí mismo. **No existe ADR** sobre observabilidad (FASE 20) ni sobre la prueba integral de QA: son temas del roadmap (`docs/roadmap/roadmap.md`), no decisiones de arquitectura registradas.

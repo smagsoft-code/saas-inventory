@@ -12,6 +12,12 @@ Consequence for the credential recorded in `OBS-DEV-CREDENTIAL-IN-SPEC`: see its
 *Note (2026-10-28):* the `MIG-*` entries of section D were added later, on top of HEAD `2734363` (`develop`, 155 commits, still no
 upstream); the baseline above is the 2026-10-26 one and was not re-verified.
 
+*Note (2026-11-25) — current repository state `[V]` (read with `git`; the baseline above is historical):* branch `develop`, HEAD `955a2b2`,
+48 commits ahead of `origin/develop` (the earlier push did happen; those 48 are local and nothing is pushed automatically). The uncommitted **code** work is the `tools/pg-verify` hardening `PGV-HARDEN-A` (entry in section D); the **documentation** of this regularization pass (this register, `roadmap.md`, `CLAUDE.md`, `PROJECT-HISTORY.md`, `tools/pg-verify/README.md`, `n8n.md`, the ADR index) is also uncommitted, awaiting the owner’s authorization. **Phases:** FASE 19 is **in progress and NOT complete**; FASE 20 is **not started and not eligible** (entry criteria in
+`roadmap.md`, "Cierre de FASE 19 y criterios de entrada a FASE 20"); no entry of this register is closed by the existence of a related commit. This register is the **single home** of pending items, test evidence, test
+figures and their provenance, and commit references; `roadmap.md`, `CLAUDE.md` and the other documents link here instead of copying figures.
+Where this register cites "a paragraph of `CLAUDE.md`" by title (for example "Static audit of the RLS coverage"), that paragraph now lives, unchanged, in `PROJECT-HISTORY.md` at the repository root.
+
 This register separates *implemented* work from *validated* work. An item is never closed here
 without evidence a reader can re-run. It is the starting point for the FASE 19 audit; it does not
 replace per-phase reports.
@@ -28,6 +34,23 @@ replace per-phase reports.
 **Evidence levels used below:** *static* = read from current source/docs; *runtime* = a command was
 run on 2026-10-26; *notes* = recorded only in earlier session notes (the QA campaign's raw evidence
 files are **not** in the repository — see `QA-EVIDENCE-PERSISTENCE`).
+
+**Provenance legend (single, 2026-11-25).** Entries written or revised from 2026-11-25 on tag a claim with one of these labels where the origin matters; older
+entries keep their original wording ("reported by the owner", `COMUNICADO`, `VERIFICADO`, …) and map as shown:
+
+| Label | Meaning | Older wording that maps to it |
+| --- | --- | --- |
+| `[V]` | verified directly in a file, in Git or in primary evidence that was available when it was written | `VERIFICADO`, *static*, *runtime* (run by the assistant and its output read) |
+| `[X]` | confirmed by an independent cross-review of the sources | — |
+| `[C]` | **communicated by the owner**; no primary evidence (output, exit code) is preserved | `COMUNICADO`, "reported by the owner", "owner's run" |
+| `[INF]` | inference from verified facts | `INFERENCIA` |
+| `[NV]` | not verified | `NO VERIFICADO` |
+
+Rules: a `[C]` result is **not** a reproducible proof and never closes a security control by itself; a related commit does not close an item;
+test figures are recorded **only here** (other documents link to the entry); and an entry that says `IMPLEMENTADO` **and** `NO VERIFICADO` in real
+execution is to be read as `fixed-pending-validation` — a change exists with no re-runnable proof: **still open, not validated, and it keeps blocking FASE 19 where the entry says so**. Entries closed by an owner decision (for example `F19-RBAC-002` in section J) are decisions, not evidence closures.
+
+**Reading older labels.** The historical `closed-with-evidence` labels whose evidence is communicated by the owner `[C]` — for example F6 H1/H2 (`FINDING-F6-H2-APPROVAL-LOCK-ORDER` and the F6 entry above it) — mean **closed according to communicated evidence, not independently verified**. They are kept as written; this legend does not convert `[C]` into `[V]`, and it neither closes nor reopens any control.
 
 Severity: **P1** blocks release / security-relevant, **P2** must be fixed before MVP, **P3**
 improvement or limitation.
@@ -86,7 +109,9 @@ improvement or limitation.
     and the earlier 20-route HTTP sweep; UUIDs in query strings, bodies and headers are outside this GAP. The other `/platform/*`
     routes with an id (`/platform/tenants/:id`, `…/admin-invitation[/resend|/revoke]`, `…/support-sessions`) are asserted to answer 400 to
     a malformed id by `ISO-SUP-09`, `ISO-ONB-07` and `ISO-SUP-27b` in `test/security/`, which belong to the F19 parallel run (its only
-    failing files were `test/database/*`, corrected afterwards but not re-verified in this entry).
+    failing files were `test/database/*`, corrected afterwards but not re-verified in this entry). *[Historical note, 2026-11-25: that sentence
+    describes the F19 parallel run of 2026-11-05; the later run of 2026-11-10 is `[C]` with 0 failed (entry `PG-VERIFY-FULL-RUN`), without preserved
+    output, so the correction of `test/database/*` is still `[NV]` here.]*
 
 ### GAP-F19-EMPTY-BODY *(ID created by this register; 5S recorded it without one)*
 
@@ -277,7 +302,7 @@ improvement or limitation.
   entry for what it does and does not prove); S1/S2 results were not re-verified in this pass.
   **Limitations kept:** U and S3 use `f19_admin` + `SET ROLE app_tenant`; S1, S2 and I connect directly (see the correction entry); dynamic UPDATE-by-`WITH CHECK` only 33 tables; dynamic DELETE only 12 tables;
   SELECT evidence is spread over several suites; structural evidence is not dynamic proof. **Still pending:** executable assertion of the `app_tenant` attributes; own-row DELETE and own-row UPDATE
-  through a direct connection (see the correction entry); decision on the GRANT-only tables; F6 H3–H6 (and the H3–H6 naming discrepancy noted on 2026-11-06). **`GAP-F19-RLS-IDOR-DEPTH` stays OPEN; FASE 19 is NOT closed.**
+  through a direct connection (see the correction entry); decision on the GRANT-only tables; F6 H3–H6 (and the H3–H6 naming discrepancy noted on 2026-11-06 — `[NV]`: the note that this sentence cites was not found in this register on 2026-11-25; the meaning of each H3–H6 label is now in the entry `H3-H6-LABELS`). **`GAP-F19-RLS-IDOR-DEPTH` stays OPEN; FASE 19 is NOT closed.**
 - **Correction — connection types and coverage, 2026-11-06 (documentation only, from a static read of the five suites and `helpers.ts`; nothing executed by Claude; run results remain the owner's).**
   *Connection types (fact in code).* **S1** `rls-sweep`, **S2** `multi-tenancy-rls` and **I** `rls-insert-check` connect **directly** with `getAppTenantClient()` (`TEST_APP_TENANT_DATABASE_URL`;
   I at `runInsert` → `appTenant.begin`). **U** `rls-update-check` and **S3** `rls-select-delete-check` use `f19_admin` with `SET LOCAL ROLE app_tenant` (U needs a superuser for `session_replication_role = replica`).
@@ -301,9 +326,12 @@ improvement or limitation.
 - **Full run of 2026-11-10 (`COMUNICADO`, pointer).** Four phases on F19 reported green (3,002 passed, 96 skipped, 0 failed; 154 file executions); full record, corrections and open items in the
   entry "Update 2026-11-10" of `PG-VERIFY-FULL-RUN`. It adds results for `rls-sweep`, `multi-tenancy-rls` and the HTTP `isolation-*` suites on F19, but as communicated figures without the original outputs. It does **not**
   decide the open items of this GAP (owner decisions, GRANT-only tables, HTTP surfaces without nominal tests, external SQL, F6/IMG H3–H6): **`GAP-F19-RLS-IDOR-DEPTH` stays OPEN; FASE 19 is NOT complete.**
-- **Status:** `closed-with-evidence` **for the listed surfaces and the stated probes only.** Not covered, and therefore still
+- **Sub-status of the HTTP sweep (not the status of this GAP):** `closed-with-evidence` `[C]` — closed according to figures communicated by the owner, not independently verified (see the next bullet) — **for the listed HTTP surfaces and the stated probes only.** Not covered, and therefore still
   open under FASE 19: PDF exports, product images / QR management / roles-users admin / other reports,
   repeated-run stability. **This is not "tenant isolation validated" for the whole system, and FASE 19 is not complete.**
+- **Status of `GAP-F19-RLS-IDOR-DEPTH` as a whole (2026-11-25): `open`.** Its open items are the ones listed above (role attributes as an executable assertion, own-row UPDATE/DELETE through a direct
+  connection, decision on the GRANT-only tables, HTTP surfaces outside the sweep, F6 H3–H6, a formal decision on whether the evidence suffices). All the RLS and HTTP figures in this entry are `[C]`
+  (run by the owner, no primary output preserved) except where a line says that the assistant ran or read something.
 
 ### AUDIT-RETENTION-AND-TENANT-VISIBILITY *(new, 2026-10-27 — PROPOSAL drafted, awaiting approval; nothing implemented)*
 
@@ -491,10 +519,10 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   no-reset configuration `vitest.integration.f19.noreset.regression.config.ts` against the isolated F19 instance
   `127.0.0.1:55460/saas_inventory_f19_test`: **Test Files 5 passed (5); Tests 77 passed (77); 0 failed** (started 11:41:47, duration 39.20 s). The
   per-suite split was not reported; the result is the aggregate above.
-- **Status:** `closed-with-evidence` (2026-10-26 part); the 2026-11-06 amendment is **verified**: H1 integration 8/8, five regression suites 77/77 (owner's runs),
+- **Status:** `closed-with-evidence` (2026-10-26 part); the 2026-11-06 amendment is **reported as passing** `[C]`: H1 integration 8/8, five regression suites 77/77 (owner's runs),
   unit 41/41. This does not close FASE 19 nor `GAP-F19-RLS-IDOR-DEPTH`.
 
-### FINDING-F6-H2-APPROVAL-LOCK-ORDER *(new, 2026-11-06 — F6 audit H2-A / H2-B; fixed and verified)*
+### FINDING-F6-H2-APPROVAL-LOCK-ORDER *(new, 2026-11-06 — F6 audit H2-A / H2-B; fixed; reported as passing `[C]`)*
 
 - **Found (dynamic, before the fix):** two concurrent approvals editing different lines of one order left `orders.subtotal/discount_total/total`
   at 148 / 92 / 148 while the lines summed to 153 / 87 / 153 (lost update); an approval-with-edit racing `confirm` made PostgreSQL abort the
@@ -617,6 +645,9 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 - **Dependencies:** owner decision.
 - **Acceptance:** an ADR (or ADR-0022 amendment) states the exception, its audit requirement and
   scope; the six documents are aligned.
+  *Review of 2026-11-25:* **first clause MET `[V]`** — the amendment "no separation-of-duties block on resolving a request" (2026-10-26) in
+  `docs/decisions/0022-pricing-tiers-and-discount-approval.md` states the exception, its scope (by default the Administrador) and its audit trail (`requested_by == approved_by` in `audit_log`).
+  **Second clause NOT demonstrated** — no evidence that the six documents were aligned; the wording drift is tracked as F6 audit item H5 (`H3-H6-LABELS`, open).
 - **Status:** `fixed-pending-validation` (was `open — needs an owner decision`).
 
 ## B. Notifications / n8n
@@ -658,9 +689,16 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   `price_approval.requested`, `order.cancelled`); the rest are delivered to n8n and ignored. This
   matches `n8n.md`'s "optional" rows but has never been confirmed as the intended MVP scope.
 - **Evidence:** *notes* (5S) + *static* (`n8n.md:95-101`).
-- **Severity / risk:** P3. **Phase:** owner decision, then n8n-side work. **Dependencies:** none.
-- **Acceptance:** owner states which events must notify; n8n.md table matches the workflow.
-- **Status:** `to-verify`.
+- **Reconciliation of 2026-11-25 `[V]` on the documents, `[NV]` on the workflow.** The two documents disagree on a count: this entry's description says **3** events notify
+  (including `order.cancelled`), while `docs/integrations/n8n.md` marks **2** as "yes" (`order.confirmed`, `price_approval.requested`) and `order.cancelled` as "optional (workflow rule)",
+  and its MVP-scope note says the optional rows are not being added. The entry `FINDING-N8N-RESPOND-INVALID` above says a rule for `order.cancelled` in the operator's `Route eventType` is "dead".
+  What the real workflow does with `order.cancelled` is **`[NV]`**: it lives in n8n, outside this repository, and the only evidence is the 5S notes. **It is not recorded here that `order.cancelled`
+  is enabled, nor that it is disabled.** The decision above (keep the current coverage; add no event) is preserved unchanged; no new event is proposed.
+- **Pending (`PENDIENTE`):** verify against the **real n8n workflow** which event types produce a Telegram message, and then make this entry and `n8n.md` state the same list. Part of the owner's
+  work order for closing FASE 19 ("revalidate the existing Telegram coverage", `roadmap.md`, "Estado vigente"); it does not widen the coverage.
+- **Severity / risk:** P3. **Phase:** owner decision (taken), then n8n-side verification. **Dependencies:** access to the operator's n8n.
+- **Acceptance:** `n8n.md` table, this entry and the real workflow list the same events.
+- **Status:** `to-verify` — the scope decision (keep the coverage as is, 2026-10-26) stands; what is unverified is what the real workflow does.
 
 ### Telegram / notification state (informational)
 
@@ -831,7 +869,10 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   used in earlier blocks (revert afterwards).
 - **Acceptance:** one run reports 0 failed / 0 skipped; the "flaky under contention" claim is either
   demonstrated (isolated reruns of failing tests pass) or the deadlock is fixed.
-- **Status:** `closed-with-evidence` (2026-10-26). **Before:** 635 tests, 45 failed, 8 skipped, 2 aborted suites, 4 structural
+- **Status, scope-qualified (2026-11-25):** `closed-with-evidence` **only for the 2026-10-26 tree** (below) — and even that closure rests on figures whose raw log is
+  `scratchpad/pgverify-run.log`, git-ignored and not preserved by the repository, so it is a historical record `[C]`, not a re-runnable proof. For the **current tree** the status is
+  **`PENDIENTE`**: the run of 2026-11-10 is `[C]` (entry below, no outputs or exit codes preserved), no run with the commits `fee511a` / `955a2b2` or with `PGV-HARDEN-A` is recorded in the repository `[NV]` (that does not establish that none was ever made), and the last real `verify` run reported by the owner `[C]` ended with two `[FAIL]` lines whose detail was lost; the date and commit of that run are unknown `[NV]` and its failures have no identified cause (see "Lost failures of the last real run"). This header is **not** a current closure of every run.
+  **Historical record of the 2026-10-26 closure:** `closed-with-evidence` (2026-10-26). **Before:** 635 tests, 45 failed, 8 skipped, 2 aborted suites, 4 structural
   checks failed. **After** (commits `7855019` + `3e86244`): `pnpm … verify` on an isolated instance — **parallel phase 52
   files / 662 tests passed; serial phase 2 files / 23 tests passed; 0 failed, 0 skipped; "All checks PASSED"** (54 tables,
   45 tenant-owned all with RLS + FORCE + policy, 43 permissions, role/grant audits). **Not** proven: stability over repeated
@@ -861,6 +902,9 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   two serial runs report identical counts; the 31 serial tests equal the 31 of the 2026-10-26 baseline (`documental`); no aborted or pending suites were reported. The 48 skips equal the 12 tables × 4
   scenarios of `rls-update-check` — **`INFERENCIA`, not an identification** (no nominal list of skipped tests exists). The earlier RLS results (UPDATE 139 passed / 48 skipped, SELECT/DELETE 45, INSERT 189;
   373 passed / 48 skipped / 0 failed, `COMUNICADO`, recorded in `REPORT.txt`) are part of these runs but cannot be separated from the totals without the full output.
+  *[Reconciliation 2026-11-25, `[NV]`: the consolidation of 2026-11-06 in `GAP-F19-RLS-IDOR-DEPTH` records UPDATE 138 passed, SELECT/DELETE 44/44 and INSERT 187/187; the figures quoted from `REPORT.txt`
+  differ by +1, +1 and +2 and no document reconciles them (different runs or a different way of counting are possible, neither is demonstrated). Do not add them together or compare them. Likewise, the
+  baseline suite of 2026-10-26 is quoted as 781 + 31 in the roadmap's historical block and as 784 + 31 in `MIG-IDENTITY-HISTORY` (a 16.15 run): different runs, both `[C]`.]*
   *Backup (`VERIFICADO` by Claude, read-only):* `C:\saas-inventory-f19-backup-20261110` has 1,691 files, 131,541,626 bytes, global SHA-256 `45f2d6b2d706dc1115f23bd6ccd7e2cd0081ef96ec402fe45bf8ac6f35ceb062`;
   `pg_controldata` (backup only) exit 0, state shut down, checkpoint = REDO `0/C1667B8`, timeline 1, data checksums disabled (version 0), so `pg_checksums --check` does not apply. **Restorability is NOT demonstrated.**
   *Not available / not verified:* the complete Vitest output of the four phases; the exit codes of the four phases; absence of migration, guard or infrastructure errors in those outputs (nothing independent shows it);
@@ -869,7 +913,7 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   `GAP-F19-RLS-IDOR-DEPTH` stays **open** (see its entry). **FASE 19 is NOT complete.** Open items, none closed by a green run:
   *A. Evidence:* `PENDIENTE` preserving the original outputs and exit codes of the four phases; `PENDIENTE` nominal identification of the 48 skips; `PENDIENTE` read-only external SQL (incl. `rls.insert.` / `rls.seldel.` markers
   and rows with `tenant_id IS NULL`), needs a separate authorization; `PENDIENTE` a formal decision on whether the available evidence suffices for `GAP-F19-RLS-IDOR-DEPTH`.
-  *B. Owner decisions (`PENDIENTE`, none taken):* F6-APR-H3…H6 (price approvals) and IMG-H3…H6 (product images) — two different audits that share the labels H3–H6 —, tables protected only by GRANT,
+  *B. Owner decisions (`PENDIENTE`, none taken):* F6-APR-H3…H6 (price approvals) and IMG-H3…H6 (**SIN DEFINIR**: origen desconocido; no se asigna significado ni alcance; see `H3-H6-LABELS`) — the labels H3–H6 are shared by unrelated groups —, tables protected only by GRANT,
   HTTP surfaces without a nominal test, and `pricing.discount.approve` as a privileged permission. No technical recommendation is recorded as an approved decision; nothing is `ACEPTADO_RISK`.
   *C. Audits (`PENDIENTE`):* dependencies and vulnerabilities, threat model, RBAC, mass assignment, workers and imports/exports, platform support, HTTP surfaces without accredited nominal coverage.
   *D. Preservation (`PENDIENTE`):* bring the F19 infrastructure and the untracked RLS/HTTP suites into Git through a separate process; verify restoring the backup in an isolated, authorized procedure; assess the integrity and
@@ -884,7 +928,58 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   independent verification (unchanged from the entry above). The communicated results of 2026-11-10 are neither removed nor altered by this note. The configurations
   intended for non-destructive runs on F19 are `apps/api/vitest.integration.f19.noreset*.config.ts`.
 
+### Lost failures of the last real run of `verify` *(new, 2026-11-25 — `[C]`, detail not recoverable)*
+
+- **What is known `[C]`:** the owner reported that the last real run of `pnpm --filter @saas-inventory/pg-verify verify` finished with **two** `[FAIL]` lines ("2 check(s) FAILED", non-zero exit). The terminal output was
+  cleared and **was not saved**; the repository does not contain it. The run is not identified by a commit or a date in any document.
+- **What is NOT known `[NV]`:** which two checks failed and why. **No cause is recorded, and none may be attributed** to `PGV-HARDEN-A`, to `fee511a`, to `955a2b2` or to any other component: nothing shows it.
+  The earlier, different failure of an even earlier run (creating the database failed with "cannot execute CREATE DATABASE in a read-only transaction", inferred `[INF]` to be a `PGOPTIONS` in the shell reaching the in-process
+  client, and addressed by `fee511a`) is a separate fact; whether the two lost lines are related to it is not known.
+- **Why it matters:** an unexplained failure is an open verification gap for `PG-VERIFY-FULL-RUN`.
+- **What fixes the situation going forward:** since `955a2b2` the run prints a structured summary that lists every failed check, step and cleanup; a later, separately authorized run must **save its complete output
+  and exit code outside the repository** (for example by teeing the output to a file) and record it here.
+- **Status:** `open` (`to-verify`).
+
+### PGV-HARDEN-A *(new, 2026-11-25 — hardening of the `pg-verify` harness; NOT approved for commit; no recorded run against a real server)*
+
+*Identifier note:* "Unit A" in `F19-RESET-GUARD` below means commit `08bb9e8` (the destructive-reset veto) and has nothing to do with this entry. The hardening of `tools/pg-verify` is named **`PGV-HARDEN-A`** to avoid the collision; the
+words "Unit A" are not used for it.
+
+- **Committed predecessors `[V]` (local commits, 2026-11-25, `git log`; not pushed):**
+  - `fee511a` — `fix(pg-verify): isolate PGOPTIONS during database creation` (files: `verify-real-postgres.ts`, `launcher-isolation.test.ts`): the in-process client that creates the database now runs inside the
+    PostgreSQL allow-list wrapper, so a `PGOPTIONS` left in the shell cannot reach its session. This supersedes the "uncommitted" wording about the launchers' isolation in `OBS-DEV-CREDENTIAL-IN-SPEC` (`913ae6a` committed the isolation of the other launchers).
+  - `955a2b2` — `feat(pg-verify): add structured failure summary` (files: `failure-log.ts`, `failure-log.test.ts`, `verify-real-postgres.ts`, `package.json`): one record of what failed (checks, steps, cleanups) and a summary at the end or on abort.
+  - Evidence of both: unit tests of the harness (`launcher-isolation.test.ts`, `failure-log.test.ts`). **No run with either commit is recorded in the repository; the date and commit of the lost run are unknown `[NV]`.**
+- **Working tree, uncommitted `[V]` (`git status`): six modified code/test files and two new ones, all under `tools/pg-verify/`** (`verify-real-postgres.ts`, `package.json`, `failure-log.test.ts` and `launcher-isolation.test.ts` already exist in the commits above: these are **further, uncommitted edits on top of them**; `tools/pg-verify/README.md` is also modified, but by the documentation pass, not by this hardening) — modified: `env-guard.ts`, `env-guard.test.ts`, `failure-log.test.ts`, `launcher-isolation.test.ts`,
+  `package.json`, `verify-real-postgres.ts`; new: `server-identity.ts`, `server-identity.test.ts`.
+  - **A1 (embedded mode only):** refuse any pre-existing `tools/pg-verify/.verify-pgdata` (directory, file or link, even broken; unknown state included) instead of deleting it, and require both loopback families (`127.0.0.1`, `::1`) of the port to be free, before anything starts.
+  - **A2 (embedded mode only):** create the database only after the server's identity is verified on one `127.0.0.1` connection (data directory, port, login, `rolsuper`, `default_transaction_read_only`, databases, roles, user tables).
+  - The `external` mode keeps deleting a pre-existing directory without looking for processes, and the `attached` mode is unchanged; neither is covered by A1.
+- **Evidence:** unit tests with fake clients and fake probes, reported by the owner from the Claude Code session on 2026-11-25 (raw output not preserved in the repository): 76 tests in `server-identity.test.ts` + `launcher-isolation.test.ts` +
+  `failure-log.test.ts`, and 12 filtered tests of `env-guard.test.ts`, 0 failed, 0 skipped; `tsc`, `eslint` and `git diff --check` clean at that time. These counts were obtained with the **uncommitted** versions of the test files, so they cannot be attributed to any commit. **`[NV]` here: the output is not preserved and nothing was re-run for this documentation pass; treat the counts as reported, not as reproducible evidence.**
+  **No run of `PGV-HARDEN-A` against a real PostgreSQL server is recorded in the repository `[NV]`**: there is no evidence that the library's `getPgClient`, the eight identity queries or the close path were ever executed (Claude Code ran only unit tests with fakes in the owner's environment, as reported by the owner; `verify`, `test:embedded` and the process tests were not run in that session).
+- **Open findings of the independent review of 2026-11-25** (a review, not a validation):
+  - `UA-01` (MEDIA): the freshness criterion for databases and roles is a **subset** check (it accepts a missing standard database, duplicates and an empty role list), not an exact-set check, and a unit test encodes that behaviour. Fix **not applied**.
+  - `UA-02` (MEDIA, pre-existing, `[INF]`): a failure of `initialise`/`start` sits outside the cleanup `try` of `startEmbedded`; a stale library handle and an orphan directory are possible, and A1 turns an orphan directory into a blocker for the next run.
+  - `UA-03` (MEDIA, hypothesis): two simultaneous `verify` runs would share the same directory, port and credentials (no atomic claim).
+  - `UA-04` (MEDIA): the real directory and port probes' error branches have no unit test (they would open sockets).
+  - `UA-05` (BAJA): some static tests are fragile, some names mislead, and some negative cases are missing (duplicates, empty lists, a superuser other than `postgres`, a failing `CREATE` together with a failing `end()`).
+  - `UA-06` (BAJA): `test:db:reset` probes IPv4 only and deletes; A1's refusal message deliberately recommends no recovery action (the README documents `test:db:reset` as the directory-deletion command, with the IPv4-only check above), so the refusal itself points to no route for clearing a leftover directory.
+  - `UA-07` (BAJA, hypothesis): the in-process client has no connection or query timeout.
+  - `UA-08` (BAJA): `external` mode still deletes without a process check, and `removeDisposableDir` compares lexical paths.
+  - *Numbering:* this list has no `UA-09`; no item with that identifier is defined in the repository.
+  - `UA-10` (MEDIA; the inheritance itself is `[V]` — `run()` spreads `process.env` into the `pnpm` child steps — and only its impact is hypothetical; outside this hardening, **not yet classified by the owner as blocking or not**): `run()` passes the whole `process.env` to the `pnpm` child steps.
+- **Not integrated into the documents yet, on purpose:** the behaviour of A1/A2 is **not** described in `tools/pg-verify/README.md`, `environments.md` or `CLAUDE.md` as integrated behaviour, because it is not committed or approved. When it is,
+  those documents must say that embedded `verify` refuses an existing directory (and how to recover), that `::1` must be free and that identity is verified before creation.
+- **Does not advance** limit 2 ("live identity verification") of `F19-RESET-GUARD`: that limit concerns the `apps/api` reset veto, not this harness.
+- **Status:** `open` — not approved for commit. **Closing it requires:** the owner's decision on the findings above (at least `UA-01`), approval and commit, and a real run authorized separately on a disposable instance with its output preserved.
+
 ### F19-RESET-GUARD *(2026-11-24; updated 2026-11-25 — Units A and B and block U1–U4 implemented; Model A, limits 1, 2 and 6 and real-execution verification pending)*
+
+*Provenance note (2026-11-25):* the original entry does not say who ran the counts it quotes for Unit B (142/142, 29/29) and U1–U4 (161, 37, 11, 25, 19, 16); read them as `[NV]` / unattributed, and the Unit A figures as `[C]` (it says so).
+
+*Naming note (2026-11-25):* "Unit A", "Unit B" and "U1–U4" in this entry are the reset-guard series (`08bb9e8`, `a1857f5`, `c4ead1a`/`a1714cd`/`8e6e9cb`/`55fcd23`; the documentation commit `323a29d` records the U1–U4 block in
+`database/seeds/README.md` and in this register). The `tools/pg-verify` hardening is a different thing: `PGV-HARDEN-A`. Where this entry says `IMPLEMENTADO` **and** `NO VERIFICADO` in real execution, read `fixed-pending-validation`.
 
 - **Description:** the integration suite's destructive path (`resetAndMigrate()` → `DROP SCHEMA public/drizzle CASCADE`, `DROP ROLE app_*`, direct migration,
   `ALTER ROLE … PASSWORD`) must never reach the isolated F19 server (`127.0.0.1:55460` / `saas_inventory_f19_test`, see [environments.md](../architecture/environments.md)).
@@ -916,7 +1011,7 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   **Unit B — `IMPLEMENTADO` (static code change; commit `a1857f5`, `test(api): complete F19 reset guard port protection`):** `55460` was added to `PROTECTED_PORTS` of
   `apps/api/test/migration-harness/cluster.ts` and to the error message of `parseExternalEndpoint` (earlier statements that `55460` is absent from that list are superseded); the
   `vitest.integration.f19.config.ts` / `.serial.config.ts` headers now state that those configurations fail closed and are not an operational way to run against F19, and the
-  `target-guard.ts` header comment was corrected. Evidence actually run (local only): `target-guard.spec.ts` 142/142 and `target-guard-wiring.spec.ts` 29/29, `typecheck` and `lint` clean.
+  `target-guard.ts` header comment was corrected. Figures quoted by the original entry, **communicated and unattributed `[NV]`** (no execution or provenance attributable to anyone in the available evidence; they are not verified evidence nor a reproducible run): `target-guard.spec.ts` 142/142 and `target-guard-wiring.spec.ts` 29/29, `typecheck` and `lint` clean.
   **`NO VERIFICADO`:** the `cluster.ts` change was **not** executed with the migration harness; nothing was run against the real F19 server nor through the `f19` vitest configuration path.
   At the time of Unit B, the independence of the three port lists, limits 1–6 above and `F19-MODEL-A-D4`/`D5` remained `PENDIENTE`. Limits 3–5 were subsequently implemented by block U1–U4, as documented below;
   limits 1, 2 and 6 remain pending. This entry is **not** resolved.
@@ -955,6 +1050,18 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   - The rest of Model A remains `PENDIENTE` (no other element of it has been specified in the repository; its only source so far is the owner's communication).
 - **Status:** Unit A `IMPLEMENTADO` (owner-reported validation only); Unit B and block U1–U4 `IMPLEMENTADO` (evidence levels above, `NO VERIFICADO` in real execution); limits 1, 2 and 6, `PG*`, real-execution
   verification, O1 and `F19-MODEL-A-D4`/`D5` `PENDIENTE`. The entry stays **open**. Does not change the status of `PG-VERIFY-FULL-RUN` or `GAP-F19-RLS-IDOR-DEPTH`; FASE 19 is not complete.
+
+### H3-H6-LABELS *(new, 2026-11-25 — disambiguation; no status is changed by this entry)*
+
+Three unrelated groups share the labels "H3…H6" (the IMG group has no known definition). Wherever this register (or `roadmap.md`) writes a bare "H3–H6", read it with the series stated here.
+
+| Series | Origin | Meaning of H3…H6 | State (as recorded in this register) |
+| --- | --- | --- | --- |
+| **F6-APR** | F6 audit of price approvals, 2026-11-06 (`FINDING-F6-H2-APPROVAL-LOCK-ORDER`, ADR-0040 amendment) | H3 no default hard floor · H4 best-effort audit · H5 stale self-approval wording · H6 flat `.approve` grant | **`open`; no owner decision and no fix are recorded in this register**. H1 (location scope) and H2 (lock order) are labelled `closed-with-evidence` but their evidence is `[C]` (owner’s runs, no primary output preserved): under the legend above that is not a reproducible proof. |
+| **MIG** | migration-integrity audit, 2026-10-28 (`MIG-IDENTITY-HISTORY`, D-8A…D-8E) | e.g. H3 post-run owner/RLS invariants, H6 concurrency lock | handled in the `MIG-*` entries; **not** part of this entry nor of the F19 owner decisions |
+| **IMG** | **unknown** (origen desconocido) | **SIN DEFINIR** | **`open`, `[NV]`**: IMG-H3, IMG-H4, IMG-H5 and IMG-H6 appear only as names (in `PG-VERIFY-FULL-RUN`, in the pointer inside `GAP-F19-RLS-IDOR-DEPTH` and in the historical block of `roadmap.md`); no document gives their text, their origin or their status. **IMG-H3…H6: SIN DEFINIR. Origen desconocido. No se asigna significado ni alcance.** |
+
+IMG-H3…H6 stay open until the owner identifies their origin and scope. They are counted among the open F19 owner decisions, and they are not to be confused with the F6-APR or MIG items.
 
 ### DEFECT-INTEGRATION-STALE-TESTS *(new)*
 
@@ -1061,7 +1168,8 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
     - If either historical password was **reused for anything else**, change it there. Whether that happened is unknown.
     - Preventive controls (scanner, CI job, opt-in pre-commit hook, tests, per-process environments — `docs/security/secret-scanning.md`) are implemented locally; the CI job has not run on GitHub, the
       hook is opt-in per clone, and `_dev-start-postgres-only.mjs`, `verify-real-postgres.ts` and the embedded tests started PostgreSQL with the shell environment *(as written then; B4.11.5.18 isolates them in the working tree, uncommitted — still inheriting it: the pnpm steps of `verify-real-postgres.ts`, the API integration tests, and the `taskkill` of the `dev-server.ts` shutdown; Linux/Node 20 unvalidated)*.
-    - The twelve local commits that carry these corrections are **not published**.
+      *[Update 2026-11-25 `[V]` on Git: the launchers' isolation **is committed** — `913ae6a` "isolate remaining PostgreSQL launchers" (B4.11.5.18) — and `fee511a` extended it to the in-process client that creates the database; so "uncommitted" in the parenthesis above is superseded. What still inherits the shell environment is the `pnpm` child steps of `verify-real-postgres.ts` (`run()`), as the parenthesis says; see `PGV-HARDEN-A`, finding `UA-10`.]*
+    - The twelve local commits that carry these corrections are **not published**. *[2026-11-25 `[NV]`: that sentence is dated 2026-10-30. `git` now shows `develop` 48 commits ahead of `origin/develop`; which of those twelve commits, if any, were published since is not established here.]*
 
 ### Unit-test baseline (verified 2026-10-26)
 
@@ -1290,6 +1398,10 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 > small *UI tokens + primary blue* block **after FASE 19 and before FASE 22**. The spec is no longer
 > "in progress", and it is explicitly **not** "UI finished". **Status: `open`** until that block runs
 > (scheduled in `roadmap.md`, not started).
+>
+> *Position within those bounds (2026-11-25):* the decision text — here, in `UI-UX-SPEC-001` §0 and in `roadmap.md`, all written in the same commit `b6d535c` of 2026-10-26 — fixes only the two bounds
+> (after FASE 19, before FASE 22). `roadmap.md` places the block "between FASE 21 and FASE 22", which is inside those bounds but is **not stated by the decision text**; no source determines it, so the exact position
+> (before FASE 20, between 20 and 21, or between 21 and 22) is a **pending owner decision `[NV]`**. Nothing was chosen between them.
 
 - **Description (original finding):** `UI-UX-SPEC-001` is still marked "EN CURSO — LOTE 1 de 3"; Lotes 2 and 3 were
   never produced. Verified state of its approved decisions in `apps/web`:
@@ -1327,6 +1439,9 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   opening paragraphs still say "No role/permission CRUD exists yet" and "No other business
   functionality exists yet" (historical, now flagged as such).
 - `roadmap.md` "Current status" stopped at FASE 18 + QA (fixed in this pass).
+- **Update 2026-11-25 `[V]`:** the whole "Current project status" narrative of `CLAUDE.md` was moved **verbatim** to `PROJECT-HISTORY.md` (repository root) and replaced by a short, dated banner that links to the
+  normative home of each kind of information; `roadmap.md` gained an "Estado vigente — 2026-11-25" section and the 2026-10-26 block is labelled historical. Documents that cite "a paragraph of `CLAUDE.md`" by title now find it in `PROJECT-HISTORY.md`.
+  Documents outside that pass (ADRs and `docs/architecture/*`) that cite `CLAUDE.md` for narrative content were **not** edited (`[NV]`: not enumerated one by one).
 - **Status:** `fixed-pending-validation` for roadmap and `CLAUDE.md`; `CHANGELOG.md` `open`.
 
 ### DOC-ADR0022-TRIGGER-DRIFT *(new)*

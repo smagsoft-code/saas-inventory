@@ -251,31 +251,39 @@ seguirá en [pending-register.md](pending-register.md#j-identity-credentials-and
 
 ## Future phases
 
-None of FASE 19–24 has been started: no commit, ADR or document of this repository delivers any of
-their scope (verified in `git log` on 2026-10-26). Pre-existing building blocks (the `/health`
-route, `docker-compose.prod.yml`, `docs/security/threat-model.md`, a demo seed script) predate the
+**Current status of these phases (2026-11-25):** **FASE 19 is IN PROGRESS and NOT complete**; FASE 20–24 are
+not started; FASE 20 is **not eligible to start** (see "Closing FASE 19 and entry criteria for FASE 20" under
+"Current status"). *Historical note:* when this section was written (2026-10-26, `git log`) none of FASE 19–24
+had been started; the sentence that said so was replaced by this paragraph. Pre-existing building blocks (the
+`/health` route, `docker-compose.prod.yml`, `docs/security/threat-model.md`, a demo seed script) predate the
 phases and do not count as phase work (see the phase execution rule below).
 
 - **FASE 19 — Security Hardening & Testing** — application-wide security review, threat-model
   validation, RLS verification, tenant-isolation testing, RBAC/authorization review, IDOR and
   mass-assignment testing, concurrency/security regression, dependency review and remediation of
   findings. Existing per-phase unit and integration testing remains mandatory and is not replaced
-  by this phase. It should start by closing the open security items in
+  by this phase. It was written to start by closing the open security items in
   [pending-register.md](pending-register.md) (`GAP-F19-PARSE-UUID`, `GAP-F19-EMPTY-BODY`,
-  `GAP-F19-RLS-IDOR-DEPTH`, `PG-VERIFY-FULL-RUN`). Because self-approval of price requests is now
+  `GAP-F19-RLS-IDOR-DEPTH`, `PG-VERIFY-FULL-RUN`); the **current** status of each is in the register, not here.
+  Because self-approval of price requests is now
   allowed (ADR-0022 amendment, 2026-10-26), the RBAC review should treat `pricing.discount.approve`
-  as a privileged permission.
+  as a privileged permission. **Status: IN PROGRESS, NOT complete** (2026-11-25).
 
 - **FASE 20 — Observability** — production-grade structured logging, correlation/request IDs,
   health/readiness/liveness checks, metrics, error visibility, worker monitoring and operational
   observability for API, database, Event Processor and Import Worker.
+  **Status: NOT STARTED, NOT ELIGIBLE** (2026-11-25). Only this scope list exists: there are no written acceptance
+  criteria, deliverables or dependencies yet (pending, see the entry criteria below).
 
 - **FASE 21 — Production Deployment** — production Docker configuration, reverse proxy,
   environment configuration, secrets handling, database migration procedure, backups/restore
   strategy, deployment validation and production rollout.
 
-- **UI tokens + primary blue block** *(scheduled, not started; between FASE 21 and FASE 22 — owner
-  decision, option B, 2026-10-26)* — `:root` design tokens, Tailwind mapping, the approved blue
+- **UI tokens + primary blue block** *(scheduled, not started; owner decision, option B, 2026-10-26: **after FASE 19
+  and before FASE 22**. This document has placed it "between FASE 21 and FASE 22"; the decision text of the same
+  commit `b6d535c` — here, in `pending-register.md` (`UIUX-SPEC-VS-IMPLEMENTATION`) and in `UI-UX-SPEC-001` §0 — fixes only
+  those two bounds, so the position **within** them (before FASE 20, between 20 and 21, or between 21 and 22) is a
+  **pending owner decision**, not settled)* — `:root` design tokens, Tailwind mapping, the approved blue
   `#2F6FED`, navigation on `--nav-bg`, removal of hard-coded colours; closes the deferred items of
   [UI-UX-SPEC-001](../ui-ux/UI-UX-SPEC-001.md) §0. Low risk: no business logic, API or schema.
 
@@ -379,7 +387,56 @@ explicit review/commit.
 
 ## Current status
 
-### Verified status — 2026-10-26
+### Estado vigente — 2026-11-25
+
+*Etiquetas de evidencia (definidas en [pending-register.md](pending-register.md), "Leyenda de procedencia"):* `[V]` verificado
+en archivo/Git, `[X]` confirmado por revisión cruzada, `[C]` comunicado por el propietario sin evidencia primaria conservada,
+`[INF]` inferencia, `[NV]` no verificado. Este documento **no** copia cifras de pruebas: la evidencia vive en el registro.
+
+- **Fases** `[V]`: FASE 0–18 implementadas y confirmadas en commits. **FASE 19: EN CURSO, NO COMPLETA.** FASE 20–24: **NO INICIADAS**.
+  **FASE 20: NO APTA** para comenzar (ver el cierre de F19 y los criterios de entrada, más abajo). No se concede ninguna excepción de entrada.
+- **Repositorio** `[V]` (instantánea del 2026-11-25; la fuente es `git`): rama `develop`, HEAD `955a2b2`, 48 commits por delante de
+  `origin/develop` (hubo un push previo; esos 48 siguen locales y ningún push es automático). Sin commit: el **código** del hardening de `tools/pg-verify` `PGV-HARDEN-A` (no aprobado para commit; estado y evidencia: registro) y la **documentación** de este pase de regularización, pendiente de autorización.
+- **Trabajo posterior a FASE 18** (roles, onboarding/soporte, Kardex, ventas, rediseño UI/UX, …): implementado y con commits, **no validado
+  formalmente** — véase "Work after FASE 18".
+- **Orden de trabajo del propietario dentro del cierre de FASE 19** `[C]` (indicado por el propietario el 2026-11-25; es una **orden
+  de trabajo**, no una resecuenciación: **no cambia el orden formal ni las fechas de las fases**):
+  1. actualizar y regularizar la documentación;
+  2. resolver los pendientes de FASE 19;
+  3. ejecutar una **verificación integral de cierre de FASE 19** (no es un adelanto de FASE 23 y no la sustituye; FASE 23 conserva sus diez recorridos);
+  4. revalidar la cobertura de notificaciones Telegram **existente** (sin ampliarla: decisión del 2026-10-26, `GAP-NOTIF-COVERAGE`;
+     el alcance está en [n8n.md](../integrations/n8n.md));
+  5. después, continuar con las fases siguientes según este roadmap.
+
+#### Cierre de FASE 19 y criterios de entrada a FASE 20
+
+**Bloqueos formales.** La regla del roadmap (regla de este documento: "only started once the prior phase is complete and reviewed", arriba, y "Phase execution rule") hace que **todo pendiente abierto de FASE 19 bloquee la entrada a FASE 20**. Los pendientes y su condición
+de cierre están en [pending-register.md](pending-register.md) (entre otros: `GAP-F19-RLS-IDOR-DEPTH`, `PG-VERIFY-FULL-RUN`,
+`F19-RESET-GUARD`, F6 H3–H6, IMG-H3…H6 sin definir, las auditorías pendientes). Que alguno no sea un prerrequisito *técnico* de la
+observabilidad es una inferencia `[INF]` y **no** levanta el bloqueo. **Hoy no existe ninguna dispensa**; una dispensa futura solo podría darla una decisión explícita del propietario,
+registrada como tal y con el riesgo aceptado nombrado (`ACCEPTED_RISK`), y, según la regla de evidencia del registro, un resultado `[C]` no cierra por sí solo un control de seguridad abierto.
+
+**Sin clasificar todavía por el propietario como bloqueantes o no** (no se da por cerrado ni se asume nada): `PGV-HARDEN-A`, los dos fallos perdidos de la última corrida real de `verify`,
+la herencia del entorno por los pasos `pnpm` de `verify` (`UA-10`) y la retirada de `POST /auth/register` (implementación no autorizada).
+
+**Criterios de entrada a FASE 20** (todos necesarios):
+
+1. FASE 19 completa y revisada conforme a la regla vigente.
+2. Los pendientes bloqueantes de FASE 19, resueltos con evidencia o decididos formalmente por su autoridad correspondiente.
+3. Criterios de aceptación de FASE 20 documentados.
+4. Entregables y alcance de FASE 20 definidos.
+5. Dependencias de FASE 20 identificadas.
+6. Seguridad multi-tenant y aislamiento preservados.
+7. Ninguna ampliación de RLS ni migración privilegiada sin revisión y autorización independientes.
+
+**Pendiente (no redactado a propósito):** los criterios técnicos detallados de observabilidad (criterios 3–5). Hoy solo existe la
+lista de alcance de la sección "Future phases"; escribirlos requiere decisiones y alcance aprobados por el propietario.
+
+### Verified status — 2026-10-26 *(histórico, conservado; lo vigente está en "Estado vigente — 2026-11-25" y en el registro)*
+
+> Este bloque es una **instantánea fechada**. Donde contradiga el "Estado vigente" o el registro (por ejemplo "FASE 19–24 not started", el
+> HEAD `2215f5d`, el cierre del 2026-10-26 de `PG-VERIFY-FULL-RUN` o de `GAP-F19-RLS-IDOR-DEPTH` "para las superficies listadas"), prevalecen
+> aquellos. Las cifras de pruebas de este bloque son copias históricas `[C]`; la fuente normativa de las cifras es el registro.
 
 - **Repository:** branch `develop`, HEAD `2215f5d`, clean working tree, 119 commits,
   **no upstream configured — nothing has been pushed**. Migrations `0000`–`0050` (51 files); ADRs `0001`–`0039`.
@@ -448,6 +505,7 @@ explicit review/commit.
   3,002 passed, 96 skipped, 0 failed, 154 file executions — on the uncommitted tree (HEAD `913ae6a`, 107-file manifest `1af266d8…5b59`, unchanged afterwards). Original outputs and exit codes are not preserved and the 48
   skips are not individually identified. Open: external read-only SQL, owner decisions (F6-APR-H3…H6, IMG-H3…H6, GRANT-only tables, HTTP surfaces without nominal tests), audits (dependencies, threat model, RBAC,
   mass assignment, workers, imports/exports, platform support), preservation in Git and a backup restore test. **FASE 19 is not complete.** Record: `pending-register.md`, `PG-VERIFY-FULL-RUN`.
+  *(Estado a 2026-10-26; el estado vigente de `PG-VERIFY-FULL-RUN` y de `GAP-F19-RLS-IDOR-DEPTH` es el del registro: el primero cerrado solo para el árbol de esa fecha, el segundo ABIERTO.)*
   Closed with evidence on 2026-10-26: `GAP-F19-PARSE-UUID`, `GAP-F19-EMPTY-BODY`,
   `DEFECT-TZ-DEFAULT-UNSETTABLE`, `PG-VERIFY-FULL-RUN`, `DEFECT-INTEGRATION-STALE-TESTS`,
   `DEFECT-API-TEST-TYPECHECK`, `TEST-FLAKY-DEADLOCKS`, `GAP-F19-RLS-IDOR-DEPTH` (for the listed surfaces only),
@@ -506,7 +564,7 @@ each phase's final report.
 **FASE 19 (Security Hardening & Testing) is the next phase to be started** (optionally preceded by
 a UI/UX specification pass — `UI-UX-SPEC-001` — for the non-blocking frontend findings 5S deferred).
 *(As of 2026-10-26: the UI/UX pass happened only partially — see "Work after FASE 18"; FASE 19 has
-still not started.)*
+still not started. As of 2026-11-25: FASE 19 is in progress and not complete — see "Estado vigente".)*
 
 No future phase has been started merely by defining its database schema or architecture. FASE 14
 gave `event_outbox` (migrated since Prompt 03) its first application code — transactional publishing
