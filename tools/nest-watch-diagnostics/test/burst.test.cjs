@@ -55,7 +55,8 @@ test('a rebuild with no TypeScript-level event says so; the window is cleared af
   s.status(10_300, 6032, 'File change detected. Starting incremental compilation...');
   const [f] = s.w.events().filter((e) => e.event === 'FILE_CHANGE_DETECTED');
   assert.equal(f.lastTypescriptEvent, null);
-  assert.equal(f.typescriptLevelEvents ?? 0, 0);
+  assert.deepEqual(f.typescriptLevelByClass, {}, 'no event reached the TypeScript watcher');
+  assert.deepEqual(f.realByLayer, { raw: 1, typescript: 0 }, 'the one real event came from the raw layer, none from the TypeScript layer');
   s.status(10_600, 6194, 'Found 0 errors. Watching for file changes.', 0);
   s.status(20_000, 6032, 'File change detected. Starting incremental compilation...');
   const f2 = s.w.events().filter((e) => e.event === 'FILE_CHANGE_DETECTED')[1];
