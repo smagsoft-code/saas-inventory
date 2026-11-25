@@ -28,7 +28,8 @@
  * Any other `TEST_DB_PROFILE` value is refused. URLs are parsed with the WHATWG `URL` parser; nothing here ever puts a
  * URL, host, user, password or parameter value into an error message — only the variable NAME and the rule that failed.
  *
- * Unit tests (not executed when this was written): `target-guard.spec.ts`, run with `pnpm --filter @saas-inventory/api test`.
+ * Unit tests: `target-guard.spec.ts` (behaviour) and `target-guard-wiring.spec.ts` (where the guard is called from), run with `pnpm --filter @saas-inventory/api test`;
+ * they are written so that no database connection is opened. They do not show how the guard behaves against the real F19 server.
  */
 
 export const TEST_DB_PROFILE_VARIABLE = 'TEST_DB_PROFILE';
