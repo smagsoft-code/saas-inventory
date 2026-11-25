@@ -45,3 +45,17 @@ PLATFORM_ADMIN_EMAIL=root@example.com PLATFORM_ADMIN_PASSWORD=a-very-long-passwo
 SuperAdmin posture — see ADR-0032) — this is the only way to provision the first SuperAdmin
 account. `PLATFORM_ADMIN_PASSWORD` must be at least 12 characters; the script refuses to seed a
 weaker credential.
+
+## Protection against the isolated F19 server
+
+`db:seed`, `db:reset-demo` (`../scripts/reset-demo-tenant.ts`), `seed:platform-admin` and `db:bootstrap-dev-roles`
+(`apps/api/src/database/bootstrap-dev-roles.ts`) invoke the shared veto at the start of their protected entry functions
+`assertDestructiveResetAllowed` (`apps/api/src/database/f19-reset-veto.ts`), before reading their own configuration or opening any connection. A command
+refuses to run when the environment names the isolated FASE 19 server — a recognised connection variable (`DATABASE_URL`,
+`APP_*_DATABASE_URL`, `MIGRATOR_*`, `TEST_*`) with port `55460` — or sets `TEST_DB_PROFILE=f19`.
+
+This is a preventive check on the variables the environment declares, not a verification of which server a connection actually
+reaches: it does not check the identity of the server, it does not see tunnels, port forwards or redirections to another port,
+and it does not read `PG*` variables. It does not replace choosing the right database URL before running these commands, and it
+does not protect other destinations (for example the development database). For the full status and the open limits see
+`docs/roadmap/pending-register.md`, entry `F19-RESET-GUARD`.

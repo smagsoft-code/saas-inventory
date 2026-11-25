@@ -884,7 +884,7 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   independent verification (unchanged from the entry above). The communicated results of 2026-11-10 are neither removed nor altered by this note. The configurations
   intended for non-destructive runs on F19 are `apps/api/vitest.integration.f19.noreset*.config.ts`.
 
-### F19-RESET-GUARD *(new, 2026-11-24 — Unit A implemented; Model A mostly pending)*
+### F19-RESET-GUARD *(2026-11-24; updated 2026-11-25 — Units A and B and block U1–U4 implemented; Model A, limits 1, 2 and 6 and real-execution verification pending)*
 
 - **Description:** the integration suite's destructive path (`resetAndMigrate()` → `DROP SCHEMA public/drizzle CASCADE`, `DROP ROLE app_*`, direct migration,
   `ALTER ROLE … PASSWORD`) must never reach the isolated F19 server (`127.0.0.1:55460` / `saas_inventory_f19_test`, see [environments.md](../architecture/environments.md)).
@@ -892,20 +892,23 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   files: `apps/api/test/database/target-guard.ts`, `global-setup.ts`, `helpers.ts`, `target-guard.spec.ts`, `target-guard-wiring.spec.ts`. No documentation was part of that commit.
   - Pure veto `assertDestructiveResetAllowed(env)` (no I/O, errors name the variable and the rule, never a value), wired as the first statement of `global-setup.ts` and, through the
     private `assertResetAllowed()`, at the start of `resetAndMigrate()` and `dropEverything()` in `helpers.ts`. The getters used by the `noreset` suites do not call it.
+    *Clarification (U1, 2026-11-25):* the function and `TargetGuardError` are now defined in `apps/api/src/database/f19-reset-veto.ts` and re-exported, as the same references, by `target-guard.ts`; the
+    text of Unit A above describes where it is called from, which did not change.
   - It refuses: (1) `TEST_DB_PROFILE=f19`; (2) any `TEST_*` URL, or any inherited connection URL that can be parsed, whose port is `55460` (whatever host, alias or database name); a `TEST_*`
     URL that cannot be parsed; (3) any `TEST_*` URL that authenticates as `f19_admin` (percent-encoding decoded first).
   - Port `55460` is also in the baseline profile's protected ports (`BASELINE_PROHIBITED_PORTS`), so the baseline rules refuse it too; the `f19` profile alone may name it, and only for non-destructive runs.
-  - Scope actually covered: the destructive path of the `apps/api` integration suite. Nothing else (see the `PENDIENTE` list below).
+  - Scope covered by Unit A alone: the destructive path of the `apps/api` integration suite. The four operational commands were wired afterwards (block U1–U4 below).
 - **Validation state (kept separate).** `COMUNICADO` by the owner, not executed or reproduced by Claude in the APPLY that wrote this entry (nor in the REVIEW before it): 171 tests passed across the
   two specific Vitest files (`target-guard.spec.ts`, `target-guard-wiring.spec.ts`); lint without errors or warnings; typecheck without errors. These are the owner's figures, not an independent
   verification by the agent. **No validation against the real F19 PostgreSQL server is claimed**: nothing here shows a refused reset observed against that server.
-- **Known limitations — all `PENDIENTE` (none is `ACCEPTED_RISK`; no expressly accepted risk exists).** The current veto does **not** automatically cover these paths:
+- **Known limitations — items 1, 2 and 6 remain `PENDIENTE`; items 3–5 were `PENDIENTE` when Unit A was written and are `IMPLEMENTADO` since block U1–U4 (2026-11-25; their residual limits are in that block).
+  None is `ACCEPTED_RISK`; no expressly accepted risk exists.** The list below keeps the original Unit A numbering (the Unit A veto alone did not cover these paths):
   1. **Tunnels, port forwarding or redirections** that reach F19 from a port other than `55460`: the guard compares ports and user names in the environment; it cannot see through them
      (`target-guard.ts` states it). `PENDIENTE`.
   2. **Live identity verification** of the connection (asking the server what it is after connecting): not part of the guard. `PENDIENTE`.
-  3. **`reset-demo`** (`database/scripts/reset-demo-tenant.ts` and its `db:reset-demo` script): not wired to the veto. `PENDIENTE`.
-  4. **Seeds**: not wired. `PENDIENTE`.
-  5. **`bootstrap-dev-roles`**: not wired. `PENDIENTE`.
+  3. **`reset-demo`** (`database/scripts/reset-demo-tenant.ts` and its `db:reset-demo` script): was not wired to the veto. **`IMPLEMENTADO` in U3** (commit `8e6e9cbc945250ace6b19390a517b1f7cedc425e`) — see block U1–U4.
+  4. **Seeds** (`db:seed`, `seed:platform-admin`): were not wired. **`IMPLEMENTADO` in U3** (`8e6e9cbc945250ace6b19390a517b1f7cedc425e`, `db:seed`) **and U4** (`55fcd237e1f87df391f38835ac3965e325c9cdbb`, `seed:platform-admin`) — see block U1–U4.
+  5. **`bootstrap-dev-roles`**: was not wired. **`IMPLEMENTADO` in U2** (commit `a1714cdb114f37c295ea95f17da9da5e0104681b`) — see block U1–U4.
   6. **Drizzle operations** (`db:migrate` wrapper, `drizzle-kit`, a hand-written `migrate()`): not wired to this veto; the migration-integrity wrapper has its own, different checks
      ([migration-integrity.md](../architecture/migration-integrity.md)). `PENDIENTE`.
   Related, also `PENDIENTE` and outside this entry's scope: the protected-port lists of `tools/pg-verify/env-guard.ts`, `apps/api/test/database/target-guard.ts` and
@@ -915,13 +918,43 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   `vitest.integration.f19.config.ts` / `.serial.config.ts` headers now state that those configurations fail closed and are not an operational way to run against F19, and the
   `target-guard.ts` header comment was corrected. Evidence actually run (local only): `target-guard.spec.ts` 142/142 and `target-guard-wiring.spec.ts` 29/29, `typecheck` and `lint` clean.
   **`NO VERIFICADO`:** the `cluster.ts` change was **not** executed with the migration harness; nothing was run against the real F19 server nor through the `f19` vitest configuration path.
-  The independence of the three port lists, the limits 1-6 above and `F19-MODEL-A-D4`/`D5` remain `PENDIENTE`; this entry is **not** resolved.
+  At the time of Unit B, the independence of the three port lists, limits 1–6 above and `F19-MODEL-A-D4`/`D5` remained `PENDIENTE`. Limits 3–5 were subsequently implemented by block U1–U4, as documented below;
+  limits 1, 2 and 6 remain pending. This entry is **not** resolved.
+- **Block U1–U4 — code `IMPLEMENTADO` (2026-11-25); covered by unit tests with doubles; `NO VERIFICADO` in real execution.** A series independent of Units A and B (the letters and the `U` numbers
+  are different series). It wires the same veto into the four operational commands, as the first statement of the function that starts each command:
+  - **U1** — `c4ead1a5562ea685056d00a9fa64c5ff927ac52c`, `refactor(api): extract F19 destructive reset veto`. The veto was moved verbatim to the neutral module
+    `apps/api/src/database/f19-reset-veto.ts` (no imports, pure, no I/O, no `.env`, does not modify the environment it reads): `TEST_DB_PROFILE_VARIABLE`, `F19_TARGET`, `F19_TEST_URL_ROLES`,
+    `INHERITED_URL_ROLES`, `F19_ADMIN_USER`, `TargetEnvironment`, `TargetGuardError` and `assertDestructiveResetAllowed(env: TargetEnvironment = process.env): void`. `test/database/target-guard.ts` imports it and
+    re-exports the same references (identity tested), so `helpers.ts`, `global-setup.ts`, `setup-guard.ts` and the vitest configs keep their imports.
+  - **U2** — `a1714cdb114f37c295ea95f17da9da5e0104681b`, `security(api): refuse the F19 server in bootstrap-dev-roles`. Veto as the first statement of `main()` in
+    `apps/api/src/database/bootstrap-dev-roles.ts`, before any configuration lookup and before the client is created, so no `ALTER ROLE ... PASSWORD` is reachable for an environment that names F19.
+  - **U3** — `8e6e9cbc945250ace6b19390a517b1f7cedc425e`, `security(database): refuse the F19 server in reset-demo and demo seed`. Veto as the first statement of `resetDemoTenant()`
+    (`database/scripts/reset-demo-tenant.ts`, before the tenant is resolved, any connection or any `DELETE`) and of `seedDemoTenant()` (`database/seeds/demo-tenant.ts`, before the tenant upsert and every seed write),
+    the latter shared by `db:seed` (`run.ts`) and `db:reset-demo`; `db:reset-demo` therefore runs the veto twice, by design.
+  - **U4** — `55fcd237e1f87df391f38835ac3965e325c9cdbb`, `security(database): refuse the F19 server in seed:platform-admin`. Veto as the first statement of `seedPlatformAdmin()`
+    (`database/seeds/platform-admin.ts`), before the configuration is read, the Argon2 hash is computed or the client is created, so neither the `INSERT` nor the password/status `UPDATE` of an existing administrator
+    is reachable for an environment that names F19.
+  - **What the veto actually does (scope).** It checks what the environment *declares*: it refuses port `55460` in the recognised connection variables (`TEST_*` and the inherited `DATABASE_URL`,
+    `APP_*_DATABASE_URL`, `MIGRATOR_*`) and `TEST_DB_PROFILE=f19`. The `f19_admin` login rule applies to `TEST_*` variables only. It may refuse conservatively because of an inherited variable the command does not use.
+    It does **not** verify which server a connection really reaches, and it is **not** a guarantee against indirect destinations.
+  - **Evidence — implemented and covered by unit tests with doubles (no PostgreSQL), as reported in the APPLY sessions of each unit and not repeated in U5:** U1 `target-guard.spec.ts` 161 tests and
+    `target-guard-wiring.spec.ts` 37 tests; U2 `bootstrap-dev-roles.spec.ts` 11 tests; U3 25 tests (11 for the seed, 14 for `reset-demo`); U4 19 tests; `env-contract.spec.ts` 16/16 in the validations of U2 and U3;
+    `typecheck` and `lint` without errors for the packages each unit touched.
+  - **Evidence — inspected statically only:** `tools/pg-verify/verify-real-postgres.ts` runs `db:bootstrap-dev-roles`, `db:seed` and `db:reset-demo` as child processes with an allow-listed environment that never carries
+    `TEST_DB_PROFILE`, so those steps are expected to be unaffected; `pg-verify` does not run `seed:platform-admin`; the package scripts of the four commands invoke the sources through `tsx` (a stale built copy under `dist`, if one exists, was not inspected).
+  - **`NO VERIFICADO` in real execution:** none of the four commands was run with `tsx` against these imports, against PostgreSQL, or through `pg-verify`; nothing here shows a refusal observed against the
+    real F19 server.
+  - **Still `PENDIENTE`:** tunnels, port forwarding and redirections that reach F19 from another port; `PG*` environment variables (not read); live identity of the server (limit 2); real `tsx` compatibility; real
+    `pg-verify` compatibility; `F19-MODEL-A-D4`/`D5`; other destinations, including `55432`, which are outside this veto; and observation **O1** (`BAJA`–`MEDIA`, potential risk, not verified): `seed:platform-admin`
+    prints the whole error from its `.catch`, and Drizzle query errors may include the query parameters (email, Argon2 hash) — pre-existing, not addressed by U4. `seed-test-product-images` keeps its own guard
+    (development database only) and was not changed.
 - **Model A decisions — `APROBADA COMO DIRECCIÓN — NO IMPLEMENTADA`.** These identifiers belong to the F19 reset-protection track and are unrelated to the ADR-0043 decisions D4/D5 of section J.
   Their approval is a direction, **not** authorization to implement them; nothing below exists in code.
   - `F19-MODEL-A-D4`: bind the approval hash to a date, in the form `sha256:AAAA-MM-DD`, with strict validation.
   - `F19-MODEL-A-D5`: read the approval variable from the environment and delete it at the start of the setup, so it is not propagated to workers.
   - The rest of Model A remains `PENDIENTE` (no other element of it has been specified in the repository; its only source so far is the owner's communication).
-- **Status:** Unit A `IMPLEMENTADO` (owner-reported validation only); everything else `PENDIENTE`. Does not change the status of `PG-VERIFY-FULL-RUN` or `GAP-F19-RLS-IDOR-DEPTH`; FASE 19 is not complete.
+- **Status:** Unit A `IMPLEMENTADO` (owner-reported validation only); Unit B and block U1–U4 `IMPLEMENTADO` (evidence levels above, `NO VERIFICADO` in real execution); limits 1, 2 and 6, `PG*`, real-execution
+  verification, O1 and `F19-MODEL-A-D4`/`D5` `PENDIENTE`. The entry stays **open**. Does not change the status of `PG-VERIFY-FULL-RUN` or `GAP-F19-RLS-IDOR-DEPTH`; FASE 19 is not complete.
 
 ### DEFECT-INTEGRATION-STALE-TESTS *(new)*
 
