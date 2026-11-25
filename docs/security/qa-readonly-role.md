@@ -155,6 +155,11 @@ directory and stop their own server; neither connects to anything else.
   membership, a dangerous or LOGIN attribute, default privileges, or a policy not pinned to the scope view. No general linter rule was changed.
 - `migration-files.repo.spec.ts`, `sql-lint.repo.spec.ts`: the privileged set is now `0000, 0019, 0051`. They are intentional guards of "which migrations need the privileged login".
 - `test/migration-harness/cluster.ts`: protected ports extended with 55450 and 55470 (its random port range 55461-55499 included 55470).
+- **Protected-port lists are independent (clarification, 2026-11-24; documentation only).** `test/migration-harness/cluster.ts` keeps its own `PROTECTED_PORTS`
+  (`5432, 55432, 55433, 55440, 55450, 55470`). `tools/pg-verify/env-guard.ts` and `apps/api/test/database/target-guard.ts` have their own, separate protections, and the three lists
+  are **not** claimed to be synchronised. Port `55460` (the isolated FASE 19 server) is **not** in `cluster.ts`: in the harness's external-server mode
+  (`MIGRATION_HARNESS_SERVER_URL`) F19 is protected by the "fresh server" rule (no extra databases, tables or roles), not by an explicit `55460` entry in `PROTECTED_PORTS`. Aligning the list is
+  a code change, not made here (see `F19-RESET-GUARD` in [pending-register.md](../roadmap/pending-register.md)).
 - `test/migration-harness/wrapper.harness.test.ts`: **0051 would have broken the CI `migration-harness` job**: it asserts "all 51 migrations", "11 remaining after 40" and runs the
   *incremental* login over whatever remains, which is impossible once a privileged migration is pending. Its historical scenarios now run on a frozen copy of the first 51 migrations
   (byte-identical files; journal and manifests cut), and a new section 12 covers 0051 on the full real folder: bootstrap applies everything; an incremental run is refused

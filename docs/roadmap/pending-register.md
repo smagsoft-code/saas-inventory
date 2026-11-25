@@ -68,7 +68,11 @@ improvement or limitation.
     `src/common/guards/support-session.guard.spec.ts` (13 cases; 53/53 together with the other guard specs and `uuid-path-params.spec.ts`).
   - **Evidence (HTTP).** `apps/api/test/security/platform-support-uuid.integration.test.ts` — **7 of 7 tests passed, 1 file, 0 failures**,
     run with the F19 profile (`test:integration:f19`) against the isolated PostgreSQL 16.15 at `127.0.0.1:55460`, database
-    `saas_inventory_f19_test`. Routes: `GET /platform/tenants/:tenantId/support/users`, `GET …/support/warehouses`,
+    `saas_inventory_f19_test`. **Historical warning (2026-11-24):** the command `test:integration:f19` recorded here is, since commit `08bb9e8`
+    (`F19-RESET-GUARD`), refused by the global setup before any connection, so this exact command can no longer be run against F19. For a non-destructive
+    reproduction consult a `vitest.integration.f19.noreset*.config.ts`; as of this note none of them includes `platform-support-uuid.integration.test.ts`
+    in its `include` (static reading), so reproducing it would need its own `noreset` config, which is not created here. The result below is unchanged.
+    Routes: `GET /platform/tenants/:tenantId/support/users`, `GET …/support/warehouses`,
     `PATCH …/support/warehouses/:id/status`. Cases: `F19-UUID-01` malformed `:tenantId` -> 400 on all three routes with a live WRITE
     session (no PostgreSQL text, no side effect, session still usable); `-02` same with no session (400, not 403/500); `-03` anonymous
     callers still 401/403 before any identifier is read; `-04` malformed `:warehouseId` on the PATCH -> 400, nothing written or audited;
@@ -870,6 +874,49 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   *C. Audits (`PENDIENTE`):* dependencies and vulnerabilities, threat model, RBAC, mass assignment, workers and imports/exports, platform support, HTTP surfaces without accredited nominal coverage.
   *D. Preservation (`PENDIENTE`):* bring the F19 infrastructure and the untracked RLS/HTTP suites into Git through a separate process; verify restoring the backup in an isolated, authorized procedure; assess the integrity and
   reproducibility of the F19 environment (the manual provisioning of the instance is not documented in the repository).
+
+- **Note 2026-11-24 — the `test:integration:f19*` scripts are no longer usable against F19 (see `F19-RESET-GUARD`).** The scripts `test:integration:f19` and
+  `test:integration:f19:serial` remain in `apps/api/package.json`, but since commit `08bb9e8` the global setup (`test/database/global-setup.ts`) calls
+  `assertDestructiveResetAllowed()` as its first statement and rejects the `f19` profile before any connection, so those scripts cannot currently run the suite
+  against F19. **Code before `08bb9e8` (static reading, `git show 08bb9e8^`):** that global setup ran `assertTestDatabaseTargets()` and then, if
+  `integrationTestsEnabled` was true, `resetAndMigrate()` (`DROP SCHEMA` / `DROP ROLE` …). **What is NOT demonstrated:** that `integrationTestsEnabled` was active in the
+  2026-11-10 runs, or that a reset was effectively executed in each of them; no original output exists. The real state of the F19 database after those runs remains without
+  independent verification (unchanged from the entry above). The communicated results of 2026-11-10 are neither removed nor altered by this note. The configurations
+  intended for non-destructive runs on F19 are `apps/api/vitest.integration.f19.noreset*.config.ts`.
+
+### F19-RESET-GUARD *(new, 2026-11-24 — Unit A implemented; Model A mostly pending)*
+
+- **Description:** the integration suite's destructive path (`resetAndMigrate()` → `DROP SCHEMA public/drizzle CASCADE`, `DROP ROLE app_*`, direct migration,
+  `ALTER ROLE … PASSWORD`) must never reach the isolated F19 server (`127.0.0.1:55460` / `saas_inventory_f19_test`, see [environments.md](../architecture/environments.md)).
+- **Unit A — `IMPLEMENTADO`.** Commit `08bb9e8300a5a5c68e51857eda8b98d9fc92fff9`, subject `test(api): refuse the destructive reset against the F19 server`;
+  files: `apps/api/test/database/target-guard.ts`, `global-setup.ts`, `helpers.ts`, `target-guard.spec.ts`, `target-guard-wiring.spec.ts`. No documentation was part of that commit.
+  - Pure veto `assertDestructiveResetAllowed(env)` (no I/O, errors name the variable and the rule, never a value), wired as the first statement of `global-setup.ts` and, through the
+    private `assertResetAllowed()`, at the start of `resetAndMigrate()` and `dropEverything()` in `helpers.ts`. The getters used by the `noreset` suites do not call it.
+  - It refuses: (1) `TEST_DB_PROFILE=f19`; (2) any `TEST_*` URL, or any inherited connection URL that can be parsed, whose port is `55460` (whatever host, alias or database name); a `TEST_*`
+    URL that cannot be parsed; (3) any `TEST_*` URL that authenticates as `f19_admin` (percent-encoding decoded first).
+  - Port `55460` is also in the baseline profile's protected ports (`BASELINE_PROHIBITED_PORTS`), so the baseline rules refuse it too; the `f19` profile alone may name it, and only for non-destructive runs.
+  - Scope actually covered: the destructive path of the `apps/api` integration suite. Nothing else (see the `PENDIENTE` list below).
+- **Validation state (kept separate).** `COMUNICADO` by the owner, not executed or reproduced by Claude in the APPLY that wrote this entry (nor in the REVIEW before it): 171 tests passed across the
+  two specific Vitest files (`target-guard.spec.ts`, `target-guard-wiring.spec.ts`); lint without errors or warnings; typecheck without errors. These are the owner's figures, not an independent
+  verification by the agent. **No validation against the real F19 PostgreSQL server is claimed**: nothing here shows a refused reset observed against that server.
+- **Known limitations — all `PENDIENTE` (none is `ACCEPTED_RISK`; no expressly accepted risk exists).** The current veto does **not** automatically cover these paths:
+  1. **Tunnels, port forwarding or redirections** that reach F19 from a port other than `55460`: the guard compares ports and user names in the environment; it cannot see through them
+     (`target-guard.ts` states it). `PENDIENTE`.
+  2. **Live identity verification** of the connection (asking the server what it is after connecting): not part of the guard. `PENDIENTE`.
+  3. **`reset-demo`** (`database/scripts/reset-demo-tenant.ts` and its `db:reset-demo` script): not wired to the veto. `PENDIENTE`.
+  4. **Seeds**: not wired. `PENDIENTE`.
+  5. **`bootstrap-dev-roles`**: not wired. `PENDIENTE`.
+  6. **Drizzle operations** (`db:migrate` wrapper, `drizzle-kit`, a hand-written `migrate()`): not wired to this veto; the migration-integrity wrapper has its own, different checks
+     ([migration-integrity.md](../architecture/migration-integrity.md)). `PENDIENTE`.
+  Related, also `PENDIENTE` and outside this entry's scope: the protected-port lists of `tools/pg-verify/env-guard.ts`, `apps/api/test/database/target-guard.ts` and
+  `apps/api/test/migration-harness/cluster.ts` are independent and not synchronised (see [qa-readonly-role.md](../security/qa-readonly-role.md) §7); obsolete code comments
+  (e.g. the `vitest.integration.f19*.config.ts` headers that still say to run `pnpm test:integration:f19`) are a separate code unit, not touched here.
+- **Model A decisions — `APROBADA COMO DIRECCIÓN — NO IMPLEMENTADA`.** These identifiers belong to the F19 reset-protection track and are unrelated to the ADR-0043 decisions D4/D5 of section J.
+  Their approval is a direction, **not** authorization to implement them; nothing below exists in code.
+  - `F19-MODEL-A-D4`: bind the approval hash to a date, in the form `sha256:AAAA-MM-DD`, with strict validation.
+  - `F19-MODEL-A-D5`: read the approval variable from the environment and delete it at the start of the setup, so it is not propagated to workers.
+  - The rest of Model A remains `PENDIENTE` (no other element of it has been specified in the repository; its only source so far is the owner's communication).
+- **Status:** Unit A `IMPLEMENTADO` (owner-reported validation only); everything else `PENDIENTE`. Does not change the status of `PG-VERIFY-FULL-RUN` or `GAP-F19-RLS-IDOR-DEPTH`; FASE 19 is not complete.
 
 ### DEFECT-INTEGRATION-STALE-TESTS *(new)*
 
