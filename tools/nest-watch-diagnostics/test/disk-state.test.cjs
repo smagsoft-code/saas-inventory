@@ -39,6 +39,9 @@ function start(disk, options = {}) {
 }
 const rebuildAt = (s, ms) => s.status(ms, 6032, 'File change detected. Starting incremental compilation...');
 const P = (s, ...r) => path.join(s.w.repoRoot, ...r);
+// Paths for tests whose disk map must be built BEFORE the world exists. They are never read from disk (statFn is a test double) and, like the paths these tests used before, they lie outside the repoRoot of the world that receives them.
+const FIXTURE_ROOT = path.resolve(path.sep, 'nwd-fixture-repo');
+const F = (...r) => path.join(FIXTURE_ROOT, ...r);
 
 test('file classes: configuration files are told apart, because TypeScript rebuilds on an event about them', () => {
   const root = path.join('C:', 'repo');
@@ -54,10 +57,8 @@ test('file classes: configuration files are told apart, because TypeScript rebui
 });
 
 test('a path whose mtime and ctime are old is "unmodified": the rebuild followed an event about a file that had not been written (event is not change)', () => {
-  const s = start({});
-  const pkg = P(s, 'node_modules', 'foo', 'package.json');
+  const pkg = F('node_modules', 'foo', 'package.json');
   const old = T0 - 80 * 24 * 3600 * 1000;
-  s.w.diag; // keep the world referenced
   const s2 = start({ [pkg]: { mtime: old } });
   s2.ts(10_000, pkg);
   rebuildAt(s2, 10_300);
@@ -73,10 +74,8 @@ test('a path whose mtime and ctime are old is "unmodified": the rebuild followed
 });
 
 test('a path written just before the event is "modified"; mtime OR ctime counts', () => {
-  const a = '/x/a.ts';
-  const s = start({});
-  const fileA = P(s, 'apps', 'api', 'src', 'a.ts');
-  const fileB = P(s, 'apps', 'api', 'src', 'b.ts');
+  const fileA = F('apps', 'api', 'src', 'a.ts');
+  const fileB = F('apps', 'api', 'src', 'b.ts');
   const s2 = start({ [fileA]: { mtime: T0 + 9_990 }, [fileB]: { mtime: T0 - 3_600_000, ctime: T0 + 9_995 } });
   s2.ts(10_000, fileA);
   s2.ts(10_001, fileB);
@@ -84,27 +83,23 @@ test('a path written just before the event is "modified"; mtime OR ctime counts'
   const [fcd] = s2.detected();
   assert.equal(fcd.diskVerdict, 'modified');
   assert.equal(fcd.pathsModifiedOnDisk, 2);
-  void a;
 });
 
 test('the boundary of "recently" is deterministic: an age equal to the threshold is modified, one millisecond more is not', () => {
-  const s = start({});
-  const f1 = P(s, 'a.ts');
-  const f2 = P(s, 'b.ts');
+  const f1 = F('a.ts');
+  const f2 = F('b.ts');
   const s2 = start({ [f1]: { mtime: T0 + 10_000 - MODIFIED_RECENTLY_MS }, [f2]: { mtime: T0 + 10_000 - MODIFIED_RECENTLY_MS - 1 } });
   s2.ts(10_000, f1);
   s2.ts(10_000, f2);
   const [r1, r2] = s2.details();
   assert.deepEqual([r1.disk.modifiedRecently, r2.disk.modifiedRecently], [true, false]);
-  void s;
 });
 
 test('mixed, unverified (missing, permission error), and a path-less event never becomes a verdict', () => {
-  const s0 = start({});
-  const mod = P(s0, 'm.ts');
-  const unmod = P(s0, 'u.ts');
-  const gone = P(s0, 'gone.ts');
-  const denied = P(s0, 'denied.ts');
+  const mod = F('m.ts');
+  const unmod = F('u.ts');
+  const gone = F('gone.ts');
+  const denied = F('denied.ts');
   const s = start({ [mod]: { mtime: T0 + 9_999 }, [unmod]: { mtime: T0 - 1e9 }, [denied]: 'EPERM' });
   s.ts(10_000, mod);
   s.ts(10_001, unmod);
@@ -167,6 +162,8 @@ test('real file system: a file written now is "modified", an old, untouched file
   const [a, b] = w.events().filter((e) => e.event === 'FILE_CHANGE_DETAILS');
   assert.equal(a.disk.modifiedRecently, true);
   assert.equal(b.disk.modifiedRecently, false);
+  // Scope note: the assertions below verify the file system's read semantics (a pure read changes atime but neither mtime nor ctime), which the "unmodified" verdict relies on.
+  // They do not call hooks.cjs, so they are NOT a direct test of its behaviour.
   // a pure read changes atime but neither mtime nor ctime: it is still "unmodified"
   const before = fs.statSync(stale);
   fs.readFileSync(stale);

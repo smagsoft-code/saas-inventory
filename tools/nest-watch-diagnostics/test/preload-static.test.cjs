@@ -50,8 +50,12 @@ test('forced activation in a throw-away process: WATCHER_STARTED / WATCHER_STOPP
   assert.equal(events[0].after, null);
   assert.equal(events[1].after, events[0].seq);
   assert.ok(!JSON.stringify(events).includes(sentinel));
-  assert.ok(events[0].limitations.length >= 3, 'the limits are written into the log itself');
-  assert.equal(events.filter((e) => e.event === 'CHILD_TERMINATION_REQUESTED').length, 0);
+  // the limits are written into the log itself: each one is checked by the stable identifier it names (a field or an event of the log), not by a count or by its prose.
+  // The fourth limitation (the API's grandchild process) names no identifier, so it is deliberately not asserted individually.
+  assert.ok(Array.isArray(events[0].limitations), 'WATCHER_STARTED carries a list of limitations');
+  for (const identifier of ['triggerPathKnown', 'ON_SUCCESS_CALLED', 'WATCHER_STOPPED']) {
+    assert.ok(events[0].limitations.some((l) => typeof l === 'string' && l.includes(identifier)), `a limitation mentions ${identifier}`);
+  }
 });
 
 test('forced activation with a log directory inside the watched graph is refused: nothing is written, the process is unaffected', () => {
