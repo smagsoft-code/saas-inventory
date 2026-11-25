@@ -1,5 +1,6 @@
 import { getBootstrapDatabaseUrl, getOptionalEnvVar, getRequiredEnvVar } from '@saas-inventory/config';
 import postgres from 'postgres';
+import { assertDestructiveResetAllowed } from './f19-reset-veto';
 
 /**
  * Dev/local-only convenience: sets login passwords for the roles migration 0000 creates, from
@@ -18,6 +19,12 @@ import postgres from 'postgres';
  * this script doesn't fail on a fresh dev checkout that hasn't configured them yet.
  */
 async function main(): Promise<void> {
+  // F19-RESET-GUARD (U2): this command overwrites the passwords of cluster-wide roles, so it must never run against the isolated FASE 19
+  // server. The veto reads the environment only and runs BEFORE any configuration lookup and before any connection is opened: a refusal
+  // means no ALTER ROLE is reachable. It refuses an environment that NAMES the F19 port (or the `f19` profile); it does not see
+  // tunnels, PG* variables or the identity of a live connection.
+  assertDestructiveResetAllowed(process.env);
+
   // MIGRATOR_BOOTSTRAP_DATABASE_URL; the deprecated MIGRATOR_DATABASE_URL is still accepted (see getBootstrapDatabaseUrl).
   const migratorUrl = getBootstrapDatabaseUrl();
   const sql = postgres(migratorUrl, { max: 1 });
