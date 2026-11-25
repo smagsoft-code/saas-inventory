@@ -23,6 +23,7 @@ import { generateId } from '@saas-inventory/shared';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { assertDestructiveResetAllowed } from '../../apps/api/src/database/f19-reset-veto';
 import { withTenantTransaction } from '../../apps/api/src/database/tenant-context';
 // Imported from each numbered schema file directly, NOT the barrel (schema/index.ts) — the
 // barrel's `export * from './0X-...'` chain compiles to a dynamic re-export pattern that
@@ -297,6 +298,12 @@ async function seedTenantScopedData(tenantId: string): Promise<void> {
 }
 
 export async function seedDemoTenant(): Promise<void> {
+  // F19-RESET-GUARD (U3): this seed writes a tenant row through the bootstrap connection and then every tenant-scoped row through a
+  // second one (DATABASE_URL), so it must never run against the isolated FASE 19 server. The veto reads the environment only and runs
+  // BEFORE the first connection (upsertDemoTenant). `db:seed` and `db:reset-demo` both come through here. It refuses an environment that
+  // NAMES the F19 port (or the `f19` profile); it does not see tunnels, PG* variables or the identity of a live connection.
+  assertDestructiveResetAllowed(process.env);
+
   const tenantId = await upsertDemoTenant();
   await seedTenantScopedData(tenantId);
   console.log(`Demo tenant ready (id: ${tenantId}).`);

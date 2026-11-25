@@ -36,6 +36,7 @@ import { getBootstrapDatabaseUrl } from '@saas-inventory/config';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { closePostgresClient } from '../../apps/api/src/database/client';
+import { assertDestructiveResetAllowed } from '../../apps/api/src/database/f19-reset-veto';
 import { TENANT_TABLES_CHILDREN_FIRST } from '../../apps/api/src/database/tenant-tables';
 // Direct file import, not the schema barrel (schema/index.ts) — see the header comment in
 // seeds/demo-tenant.ts for why: apps/api (CommonJS) re-exported via `export *` chains is
@@ -74,6 +75,13 @@ async function deleteAllTenantRows(tenantId: string): Promise<void> {
 }
 
 export async function resetDemoTenant(): Promise<void> {
+  // F19-RESET-GUARD (U3): this script DELETEs every row of the demo tenant as the bootstrap role (which bypasses RLS) and then re-seeds
+  // through a second connection (DATABASE_URL), so it must never run against the isolated FASE 19 server. The veto reads the environment
+  // only and runs BEFORE the first connection (resolveDemoTenantId) and before any DELETE. seedDemoTenant() runs it again for its own
+  // connections. It refuses an environment that NAMES the F19 port (or the `f19` profile); it does not see tunnels, PG* variables or
+  // the identity of a live connection.
+  assertDestructiveResetAllowed(process.env);
+
   const tenantId = await resolveDemoTenantId();
   if (!tenantId) {
     console.log('Demo tenant does not exist yet — seeding fresh.');
