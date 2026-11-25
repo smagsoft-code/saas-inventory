@@ -24,9 +24,16 @@ import postgres from 'postgres';
 // Direct file import, not the schema barrel — see demo-tenant.ts's header comment for why an ESM
 // consumer across the apps/api (CommonJS) package boundary must import numbered schema files
 // directly rather than through schema/index.ts's `export *` chain.
+import { assertDestructiveResetAllowed } from '../../apps/api/src/database/f19-reset-veto';
 import { platformAdmins } from '../../apps/api/src/database/schema/01-platform';
 
 async function seedPlatformAdmin(): Promise<void> {
+  // F19-RESET-GUARD (U4): this seed INSERTs a SuperAdmin or, when the email already exists, overwrites its password hash and reactivates
+  // it, so it must never run against the isolated FASE 19 server. The veto reads the environment only and runs BEFORE any configuration
+  // lookup, the Argon2 hash and the connection. It refuses an environment that NAMES the F19 port (or the `f19` profile); it does not see
+  // tunnels, PG* variables or the identity of a live connection.
+  assertDestructiveResetAllowed(process.env);
+
   const email = getRequiredEnvVar('PLATFORM_ADMIN_EMAIL').trim().toLowerCase();
   const password = getRequiredEnvVar('PLATFORM_ADMIN_PASSWORD');
   const fullName = getOptionalEnvVar('PLATFORM_ADMIN_FULL_NAME', 'Platform Administrator');
