@@ -13,7 +13,6 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 delete process.env.NEST_WATCH_DIAG_FORCE; // never let a shell variable activate the copied preload inside this process
 const { isNestStartWatch } = require(makeFakeRepo().preload);
 const PRELOAD = path.resolve(__dirname, '..', 'preload.cjs');
-const NEST_BIN = path.join(REPO_ROOT, 'apps', 'api', 'node_modules', '@nestjs', 'cli', 'bin', 'nest.js');
 
 function runNode(args, env) {
   return spawnSync(process.execPath, args, { env: childEnv({ NEST_WATCH_DIAG_FORCE: '', NEST_WATCH_DIAG_DIR: '', ...env }), encoding: 'utf8', timeout: 30_000 });
@@ -21,11 +20,21 @@ function runNode(args, env) {
 const jsonl = (dir) => (fs.existsSync(dir) ? readEvents(fs.readdirSync(dir).map((f) => path.join(dir, f))) : []);
 
 test('activation is limited to `nest.js start --watch`', () => {
-  assert.equal(isNestStartWatch(['node', NEST_BIN, 'start', '--watch']), true);
-  assert.equal(isNestStartWatch(['node', NEST_BIN.replace(/\//g, '\\'), 'start', '-w']), true);
-  assert.equal(isNestStartWatch(['node', NEST_BIN, 'build']), false);
-  assert.equal(isNestStartWatch(['node', NEST_BIN, 'start']), false);
-  assert.equal(isNestStartWatch(['node', path.join(REPO_ROOT, 'apps', 'api', 'dist', 'main.js')]), false);
+  // Fixed literals, on purpose: no path.join / replace, so every platform exercises the same three separator forms (on Windows path.join would only ever give backslashes).
+  const NEST_BINS = {
+    posix: '/repo/apps/api/node_modules/@nestjs/cli/bin/nest.js',
+    'windows, forward slashes': 'C:/repo/apps/api/node_modules/@nestjs/cli/bin/nest.js',
+    'windows, backslashes': 'C:\\repo\\apps\\api\\node_modules\\@nestjs\\cli\\bin\\nest.js',
+  };
+  for (const [form, bin] of Object.entries(NEST_BINS)) {
+    assert.equal(isNestStartWatch(['node', bin, 'start', '--watch']), true, `${form}: start --watch`);
+    assert.equal(isNestStartWatch(['node', bin, 'start', '-w']), true, `${form}: start -w`);
+    assert.equal(isNestStartWatch(['node', bin, 'build']), false, `${form}: build`);
+    assert.equal(isNestStartWatch(['node', bin, 'start']), false, `${form}: start without --watch`);
+    assert.equal(isNestStartWatch(['node', bin, '--watch']), false, `${form}: --watch without start`);
+  }
+  assert.equal(isNestStartWatch(['node', '/repo/apps/api/dist/main.js']), false);
+  assert.equal(isNestStartWatch(['node', 'C:\\repo\\apps\\api\\dist\\main.js', 'start', '--watch']), false, 'not the Nest CLI');
   assert.equal(isNestStartWatch(['node']), false);
 });
 
@@ -116,17 +125,88 @@ test('11. the default log directory is outside everything Nest/TypeScript watch 
   assert.match(fs.readFileSync(path.join(REPO_ROOT, '.gitignore'), 'utf8'), /^scratchpad\/$/m, 'the log directory is git-ignored');
 });
 
+// A HEURISTIC hygiene check on the instrumentation sources (not a security control): it looks for the NAMES of calls that end a process or delete / truncate / rewrite files, line by line.
+// Known limits: it does not see aliases (`const { kill } = process`, `process['kill']`), commands built at run time, or a call split over several lines. Only whole-line comments (`//…`, ` * …`) are skipped;
+// there is deliberately no general comment stripper, so a mistaken one cannot hide a real match. `appendFile*` is NOT forbidden: the log is written by appending.
+const COMMENT_LINE = /^\s*(\/\/|\*)/;
+const FORBIDDEN = [
+  ['process.kill', /process\.kill\s*\(/],
+  ['.kill()', /\.kill\s*\(/],
+  ['Stop-Process', /Stop-Process/i],
+  ['launches taskkill', /\b(exec|execSync|execFile|execFileSync|spawn|spawnSync|fork)\s*\([^)\n]*taskkill/i],
+  ['file delete/rewrite call', /\.(unlink|rm|rmdir|rename|truncate|ftruncate|writeFile)(Sync)?\s*\(/],
+  ['file delete/rewrite name', /\b(unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|ftruncateSync|writeFileSync)\b/],
+  ['createWriteStream', /createWriteStream/],
+  ['fs.promises', /fs\.promises|fs\/promises/],
+  ['O_TRUNC', /O_TRUNC/],
+  ['openSync for writing', /openSync\s*\([^)\n]*['"]w\+?['"]/],
+];
+/** names of the forbidden families found in `text` (empty = clean) */
+function scan(text) {
+  const found = new Set();
+  for (const line of text.split('\n')) {
+    if (COMMENT_LINE.test(line)) continue;
+    for (const [name, re] of FORBIDDEN) if (re.test(line)) found.add(name);
+  }
+  return [...found];
+}
+// The only lines of lib/hooks.cjs that may mention taskkill: the hooks RECOGNISE a request made by someone else, they never make one. Each form is anchored to the whole line.
+const TASKKILL_ALLOWED = [
+  COMMENT_LINE,
+  /^\s*function taskkillTarget\(line\) \{\s*$/,
+  /^\s*if \(!\/.*taskkill.*\/i\.test\(line\)\) return null;\s*$/,
+  /^\s*const kill = taskkillTarget\(line\);\s*$/,
+];
+const unexpectedTaskkillLines = (text) => text.split('\n').filter((l) => /taskkill/i.test(l) && !TASKKILL_ALLOWED.some((re) => re.test(l))).map((l) => l.trim());
+
 test('12. the instrumentation sources contain no call that ends a process, and never delete or rewrite files', () => {
   const files = ['preload.cjs', 'lib/hooks.cjs', 'lib/log.cjs', 'lib/sanitize.cjs'].map((f) => [f, fs.readFileSync(path.join(__dirname, '..', f), 'utf8')]);
-  for (const [name, text] of files) {
-    assert.ok(!/process\.kill\s*\(/.test(text), `${name}: process.kill`);
-    assert.ok(!/\.kill\s*\(/.test(text), `${name}: .kill()`);
-    assert.ok(!/Stop-Process/i.test(text), `${name}: Stop-Process`);
-    assert.ok(!/(exec|execSync|spawn|spawnSync|execFile)\s*\(\s*['"`]taskkill/i.test(text), `${name}: launches taskkill`);
-    assert.ok(!/\b(unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|writeFileSync)\b/.test(text), `${name}: deletes or rewrites files`);
-  }
+  for (const [name, text] of files) assert.deepEqual(scan(text), [], `${name}: forbidden call`);
   // taskkill appears only where the hooks RECOGNISE a request made by someone else
   const hooks = files.find(([n]) => n === 'lib/hooks.cjs')[1];
-  const allowed = [/^\s*\/\//, /function taskkillTarget\(line\)/, /\.test\(line\)/, /taskkillTarget\(line\)/];
-  for (const line of hooks.split('\n').filter((l) => /taskkill/i.test(l))) assert.ok(allowed.some((re) => re.test(line)), `unexpected taskkill reference: ${line.trim()}`);
+  assert.deepEqual(unexpectedTaskkillLines(hooks), [], 'unexpected taskkill reference');
+  assert.ok(hooks.split('\n').some((l) => /taskkill/i.test(l) && !COMMENT_LINE.test(l)), 'the allowlist is exercised: hooks.cjs does contain non-comment taskkill lines');
+});
+
+test('12b. the detector itself: it flags every forbidden family in synthetic code and skips only whole-line comments', () => {
+  const positives = [
+    ['process.kill(pid);', 'process.kill'],
+    ['child.kill(1);', '.kill()'],
+    ['Stop-Process -Id 1', 'Stop-Process'],
+    ["execFileSync('taskkill', ['/PID', '1']);", 'launches taskkill'],
+    ["cp.spawn('cmd', ['/c', 'taskkill']);", 'launches taskkill'],
+    ['exec(`taskkill /PID ${pid}`);', 'launches taskkill'],
+    ["fork('taskkill');", 'launches taskkill'],
+    ['fs.unlink(p, cb);', 'file delete/rewrite call'],
+    ['fs.rm(p, { force: true });', 'file delete/rewrite call'],
+    ['fs.rmdir(p);', 'file delete/rewrite call'],
+    ['fs.rename(a, b, cb);', 'file delete/rewrite call'],
+    ['fs.truncate(p, 0);', 'file delete/rewrite call'],
+    ['fs.ftruncate(fd, 0);', 'file delete/rewrite call'],
+    ['fs.writeFile(p, data, cb);', 'file delete/rewrite call'],
+    ['fs.writeFileSync(p, data);', 'file delete/rewrite call'],
+    ['unlinkSync(p);', 'file delete/rewrite name'],
+    ['const { rmSync } = require("node:fs");', 'file delete/rewrite name'],
+    ['fs.createWriteStream(p);', 'createWriteStream'],
+    ['await fs.promises.writeFile(p, d);', 'fs.promises'],
+    ["require('node:fs/promises');", 'fs.promises'],
+    ['const flags = fs.constants.O_WRONLY | fs.constants.O_TRUNC;', 'O_TRUNC'],
+    ["fs.openSync(f, 'w');", 'openSync for writing'],
+    ["fs.openSync(f, 'w+');", 'openSync for writing'],
+  ];
+  for (const [source, family] of positives) assert.ok(scan(source).includes(family), `${family} is flagged in: ${source}`);
+  // negative controls: what the instrumentation legitimately does is not flagged
+  for (const source of ["fs.appendFileSync(f, d);", "fs.appendFile(f, d, cb);", "fs.openSync(f, 'a');", 'fs.openSync(file, flags, 0o600);', 'fs.mkdirSync(dir);', 'const kill = taskkillTarget(line);']) {
+    assert.deepEqual(scan(source), [], `not flagged: ${source}`);
+  }
+  // whole-line comments are skipped; a trailing comment does not hide the code before it
+  assert.deepEqual(scan('  // child.kill(1)'), []);
+  assert.deepEqual(scan(' * fs.unlink(p)'), []);
+  assert.deepEqual(scan('child.kill(1); // not a whole-line comment'), ['.kill()']);
+  // the taskkill allowlist is anchored: the old permissive `.test(line)` form no longer lets a launching line through
+  assert.deepEqual(unexpectedTaskkillLines("execFileSync('taskkill'); x.test(line);"), ["execFileSync('taskkill'); x.test(line);"]);
+  assert.deepEqual(unexpectedTaskkillLines('child.kill(1); // taskkillTarget(line)'), ['child.kill(1); // taskkillTarget(line)']);
+  for (const allowed of ['  function taskkillTarget(line) {', '    if (!/(^|[\\\\/\\s"\'])taskkill(\\.exe)?(["\'\\s]|$)/i.test(line)) return null;', '          const kill = taskkillTarget(line);', '// taskkill is only recognised']) {
+    assert.deepEqual(unexpectedTaskkillLines(allowed), [], `allowed: ${allowed}`);
+  }
 });
