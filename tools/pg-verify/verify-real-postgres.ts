@@ -154,7 +154,9 @@ async function startEmbedded(): Promise<DisposableServer> {
     library.process = undefined; // verified stopped: nothing for the library's exit hook to do
   };
   try {
-    await embedded.createDatabase(DB_NAME);
+    // createDatabase opens a node-postgres client INSIDE this process (no child process): `pg` completes its connection parameters from process.env, so a PGOPTIONS
+    // left in the shell (e.g. `-c default_transaction_read_only=on`) would reach this session and make CREATE DATABASE fail. Same allow-list as initialise/start.
+    await withPostgresProcessEnv(() => embedded.createDatabase(DB_NAME));
   } catch (error) {
     // the server is up and the directory exists: stop it safely before the original error propagates (a failing cleanup is reported, never allowed to replace the original)
     await stopReportingFailure(() => withPostgresProcessEnv(stop), (description) => {

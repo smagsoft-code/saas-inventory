@@ -24,6 +24,15 @@ describe('every launcher of embedded-postgres goes through the PostgreSQL allow-
     });
   }
 
+  it('verify-real-postgres.ts: createDatabase / dropDatabase / getPgClient (a node-postgres client in THIS process, which reads PGOPTIONS from process.env) sit inside withPostgresProcessEnv', () => {
+    const lines = code('verify-real-postgres.ts').split('\n');
+    const calls = lines.filter((line) => /\.(createDatabase|dropDatabase|getPgClient)\(/.test(line));
+    assert.ok(calls.length > 0, 'expected at least one createDatabase call to check');
+    for (const line of calls) {
+      assert.match(line, /withPostgresProcessEnv\(\s*\(\)\s*=>\s*\w+\.(createDatabase|dropDatabase|getPgClient)\(/, `outside the wrapper: ${line.trim()}`);
+    }
+  });
+
   it('no launcher builds a child environment by exclusion ("everything except PG*") or spreads process.env into a spawn', () => {
     for (const file of LAUNCHERS) {
       const source = code(file);
@@ -65,6 +74,18 @@ describe('the helpers', () => {
     assert.deepEqual(inside, { PATH: '/bin' });
     assert.equal(holder.env, original);
     assert.equal(holder.env['QA_ADMIN_PASSWORD'], secret);
+  });
+
+  it('a PGOPTIONS (or any PG*) in the shell is not visible inside the wrapper, and is back afterwards', async () => {
+    const holder = { env: { PATH: '/bin', PGOPTIONS: '-c default_transaction_read_only=on', PGHOST: 'elsewhere' } as NodeJS.ProcessEnv };
+    const original = holder.env;
+    let seen: string[] = [];
+    await withPostgresProcessEnv(async () => {
+      seen = Object.keys(holder.env);
+    }, holder);
+    assert.deepEqual(seen, ['PATH']);
+    assert.equal(holder.env, original);
+    assert.equal(holder.env['PGOPTIONS'], '-c default_transaction_read_only=on');
   });
 
   it('nested use (dev-server.ts already wraps the whole preparation) restores each level in turn', async () => {
