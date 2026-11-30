@@ -6,7 +6,8 @@ import { allowedNames, postgresBinaryEnv, withPostgresProcessEnv } from './child
 /** Static check of the launchers (B4.11.5.18): no process, real or not, is started here. */
 const read = (file: string): string => readFileSync(new URL(file, import.meta.url), 'utf8');
 /** Source without comments, so a sentence that mentions a call cannot satisfy or break a check. */
-const code = (file: string): string => read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+// ONE left-to-right pass: a whole-line `//` comment is consumed first, so a `/*` inside it (a path such as `test/auth/*`) is never taken as the start of a block comment (UA-10).
+const code = (file: string): string => read(file).replace(/^[ \t]*\/\/.*$|\/\*[\s\S]*?\*\//gm, '');
 const LAUNCHERS = ['dev-init.ts', 'verify-real-postgres.ts', '_dev-start-postgres-only.mjs', 'qa-readonly-role.embedded.test.ts', 'dev-init.embedded.test.ts'];
 
 describe('every launcher of embedded-postgres goes through the PostgreSQL allow-list (B4.11.5.18)', () => {
@@ -16,8 +17,16 @@ describe('every launcher of embedded-postgres goes through the PostgreSQL allow-
       assert.match(source, /from '\.\/child-env(\.ts)?'/);
       // every call of the library's process-launching methods sits inside withPostgresProcessEnv(...) on the same statement or the block it opens
       const lines = source.split('\n');
+      // UA-10: in verify-real-postgres.ts `pg` is NOT the library object: it is the `{ stop }` that startAttached/startEmbedded/startExternal return (`const pg = … await startX()`), so `pg.stop()` is not a
+      // library call. The library object there is `embedded`, which stays checked below, and the returned embedded `stop` must itself be wrapped (asserted next). In every other file `pg` is the library and stays checked.
+      const pgBinding = /\bconst pg\s*=([^;]*);/.exec(source)?.[1] ?? '';
+      const pgIsLauncherResult = ['startAttached', 'startEmbedded', 'startExternal'].every((launcher) => pgBinding.includes(`await ${launcher}(`));
+      if (pgIsLauncherResult) assert.match(source, /return \{ stop: \(\) => withPostgresProcessEnv\(stop\) \};/, `${file}: the stop returned by startEmbedded is not wrapped`);
+      const libraryCall = pgIsLauncherResult
+        ? /\b(?:embedded|manual|server|cluster\.pg|first\.pg|second\.pg|done\.pg|adopted\.pg)\??\.(initialise|start|stop)\(/
+        : /\b(?:pg|embedded|manual|server|cluster\.pg|first\.pg|second\.pg|done\.pg|adopted\.pg)\??\.(initialise|start|stop)\(/;
       lines.forEach((line, i) => {
-        if (!/\b(?:pg|embedded|manual|server|cluster\.pg|first\.pg|second\.pg|done\.pg|adopted\.pg)\??\.(initialise|start|stop)\(/.test(line)) return;
+        if (!libraryCall.test(line)) return;
         const context = lines.slice(Math.max(0, i - 3), i + 1).join('\n');
         assert.match(context, /withPostgresProcessEnv\(/, `${file}:${String(i + 1)} starts/stops a server outside the wrapper: ${line.trim()}`);
       });
@@ -49,6 +58,53 @@ describe('every launcher of embedded-postgres goes through the PostgreSQL allow-
     assert.match(scripts['dev:db'] ?? '', /--import tsx/);
     assert.match(scripts['test'] ?? '', /launcher-isolation\.test\.ts/);
     assert.match(scripts['test:embedded'] ?? '', /launcher-env\.embedded\.test\.ts/);
+  });
+});
+
+describe("verify-real-postgres.ts run(): the pnpm steps get the 'pg-verify-step' allow-list, not the shell (UA-10)", () => {
+  const source = code('verify-real-postgres.ts');
+  const runBody = ((): string => {
+    const start = source.indexOf('function run(');
+    const end = source.indexOf('async function main(');
+    assert.ok(start > -1 && end > start, 'run() and main() found, in that order');
+    return source.slice(start, end);
+  })();
+
+  it("run() builds its environment with buildChildEnv('pg-verify-step', systemBaselineOnly(process.env), env) and spreads no environment", () => {
+    assert.match(runBody, /env:\s*buildChildEnv\('pg-verify-step',\s*systemBaselineOnly\(process\.env\),\s*env\)/);
+    assert.ok(!/\.\.\.\s*process\.env/.test(runBody), 'run() spreads process.env');
+    assert.equal((runBody.match(/process\.env/g) ?? []).length, 1, 'process.env appears once in run(): as the argument of systemBaselineOnly');
+    assert.equal((runBody.match(/spawnSync\(/g) ?? []).length, 1, 'run() is the only spawn of the pnpm steps');
+  });
+
+  it('no spawn of the verifier takes the whole environment: none spreads process.env or omits `env`', () => {
+    assert.ok(!/\.\.\.\s*process\.env/.test(source), 'a spread of process.env remains in verify-real-postgres.ts');
+    const spawns = [...source.matchAll(/spawnSync\(([^;]*?)\);/gs)].map((m) => m[1] ?? '');
+    assert.equal(spawns.length, 3, 'run() (pnpm steps), startExternal call() (initdb/pg_ctl), startExternal stopServer() (pg_ctl stop)');
+    for (const body of spawns) assert.match(body, /env:\s*(clean|buildChildEnv\()/, `a spawn without an explicit allow-listed env: ${body.slice(0, 80)}`);
+  });
+
+  it('exactly eight run() calls remain, each with its explicit overrides', () => {
+    const calls = [...source.matchAll(/\brun\('([^']+)',\s*\[[^\]]*\](?:\s*,\s*(\{|[A-Za-z_]+))/g)];
+    assert.equal(calls.length, 8);
+    const labels = calls.map((m) => m[1]);
+    assert.deepEqual(labels, ['db:migrate (bootstrap, from empty)', 'db:migrate (bootstrap, second run)', 'db:migrate (incremental, as the limited login)', 'db:bootstrap-dev-roles', 'db:seed', 'db:reset-demo', 'test:integration', 'test:integration:serial']);
+    assert.match(source, /run\('db:migrate \(bootstrap, from empty\)', \['run', 'db:migrate'\], WRAPPER_BOOTSTRAP_ENV\)/);
+    assert.match(source, /run\('db:migrate \(bootstrap, second run\)', \['run', 'db:migrate'\], WRAPPER_BOOTSTRAP_ENV\)/);
+    assert.match(source, /run\('db:migrate \(incremental, as the limited login\)', \['run', 'db:migrate'\], WRAPPER_INCREMENTAL_ENV\)/);
+    assert.match(source, /run\('test:integration', [^\n]*integrationEnv, INTEGRATION_TIMEOUT_MINUTES\)/);
+    assert.match(source, /run\('test:integration:serial', [^\n]*integrationEnv, INTEGRATION_TIMEOUT_MINUTES\)/);
+    for (const label of ['db:bootstrap-dev-roles', 'db:seed', 'db:reset-demo']) assert.match(source, new RegExp(`run\\('${label}', \\['run', '${label}'\\], \\{`));
+  });
+
+  it("every name the eight calls override is on the profile's list (an override outside it would throw at run time)", () => {
+    const allowed = new Set(allowedNames('pg-verify-step'));
+    const names = new Set<string>();
+    for (const [, block] of source.matchAll(/(?:Object\.assign\(WRAPPER_(?:BOOTSTRAP|INCREMENTAL)_ENV,|\brun\('db:[a-z-]+',[^{]*|const integrationEnv =)\s*\{([^}]*)\}/g)) {
+      for (const m of (block ?? '').matchAll(/^\s*([A-Z][A-Z0-9_]+)\b/gm)) names.add(m[1] ?? '');
+    }
+    assert.ok(names.size >= 15, `only ${String(names.size)} override names found; the pattern no longer matches the source`);
+    for (const name of names) assert.ok(allowed.has(name), `${name} is overridden by a step but not on the list`);
   });
 });
 

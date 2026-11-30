@@ -24,7 +24,7 @@
 export type ChildProcessName = 'migrate' | 'bootstrap-roles' | 's3-shim' | 'api' | 'web';
 export const CHILD_PROCESS_NAMES: readonly ChildProcessName[] = ['migrate', 'bootstrap-roles', 's3-shim', 'api', 'web'];
 /** Environment profiles: the five above plus the PostgreSQL processes started by the `embedded-postgres` library (`initdb`, `postgres`). */
-export type EnvProfile = ChildProcessName | 'postgres';
+export type EnvProfile = ChildProcessName | 'postgres' | 'pg-verify-step';
 
 /**
  * The switch that selects the stricter FASE 19 destination rules of the apps/api integration suites (apps/api/test/database/target-guard.ts). pg-verify is the
@@ -120,11 +120,46 @@ export const CHILD_ENV_SPECS: Readonly<Record<ChildProcessName, ChildEnvSpec>> =
  */
 export const POSTGRES_PROFILE: ChildEnvSpec = { required: [], requiredAnyOf: [], optional: [], baseline: OS_BASELINE };
 
-const specOf = (profile: EnvProfile): ChildEnvSpec => (profile === 'postgres' ? POSTGRES_PROFILE : CHILD_ENV_SPECS[profile]);
+/**
+ * UA-10: the `pnpm … run <script>` steps that `verify-real-postgres.ts` spawns through `run()` (db:migrate, db:bootstrap-dev-roles, db:seed, db:reset-demo and the two
+ * test:integration steps). They used to receive `{ ...process.env, ...overrides }`. Now a step receives the operating-system and toolchain essentials (SYSTEM_BASELINE: PATH,
+ * PATHEXT, COMSPEC, SYSTEMROOT, TEMP/TMP, APPDATA/LOCALAPPDATA, … — pnpm and the Windows shell need them) plus the variables the verifier ITSELF sets for that step, and nothing else.
+ *
+ * `optional` below is the UNION of the names the eight `run()` calls set as overrides; it is a list of what an override may name, NOT of what is read from the shell: use
+ * `systemBaselineOnly(process.env)` as the `available` argument so that a value of one of these names in the shell never reaches a step that does not set it (a stale
+ * MIGRATOR_INCREMENTAL_DATABASE_URL, DATABASE_URL, TEST_* URL …). Deliberately absent: every PG* variable (PGOPTIONS, PGSERVICE, PGPASSWORD, PGHOST …), JWT/S3/N8N/PLATFORM_ADMIN
+ * settings, the QA administrator password, TEST_DB_PROFILE, proxies and registry tokens. Nothing is required and nothing has a default: a missing value is not hidden here.
+ */
+/**
+ * H-1/H-2 (UA-10 review): left OUT of the baseline of this profile only. `NODE_OPTIONS` can load code (`--require`, `--import`, loaders) into every node/pnpm/tsx/vitest process of a step, and those
+ * processes hold the role passwords and the superuser URL; `NODE_PATH` changes where modules are resolved. A step does not need either from the shell (pnpm's shims and tsx build their own). They are
+ * excluded from the baseline itself, so they cannot arrive from the shell (`systemBaselineOnly`, `buildChildEnv`) nor as an override (`buildChildEnv` refuses a name that is not on the list).
+ * `SYSTEM_BASELINE` and the profiles of dev-server.ts are NOT changed.
+ */
+export const PG_VERIFY_STEP_EXCLUDED_BASELINE: readonly string[] = ['NODE_OPTIONS', 'NODE_PATH'];
+const PG_VERIFY_STEP_BASELINE: readonly string[] = SYSTEM_BASELINE.filter((name) => !PG_VERIFY_STEP_EXCLUDED_BASELINE.includes(name));
+
+export const PG_VERIFY_STEP_PROFILE: ChildEnvSpec = {
+  required: [],
+  requiredAnyOf: [],
+  optional: [
+    // db:migrate (bootstrap and incremental): the migration wrapper's configuration
+    'MIGRATOR_BOOTSTRAP_DATABASE_URL', 'MIGRATOR_EXPECTED_DATABASE', 'MIGRATOR_INCREMENTAL_LOGIN', 'MIGRATOR_INCREMENTAL_PASSWORD', 'MIGRATOR_INCREMENTAL_DATABASE_URL',
+    // db:bootstrap-dev-roles: one password per role
+    'APP_TENANT_PASSWORD', 'APP_PLATFORM_PASSWORD', 'APP_PUBLIC_RESOLVER_PASSWORD', 'APP_IMPORT_WORKER_PASSWORD', 'APP_EVENT_PROCESSOR_PASSWORD',
+    // db:seed / db:reset-demo
+    'DATABASE_URL', 'RESET_DEMO_DEBUG_ACTIVE_RESOURCES',
+    // test:integration / test:integration:serial: the six validated destinations
+    'TEST_MIGRATOR_DATABASE_URL', 'TEST_APP_TENANT_DATABASE_URL', 'TEST_APP_PLATFORM_DATABASE_URL', 'TEST_APP_PUBLIC_RESOLVER_DATABASE_URL', 'TEST_APP_IMPORT_WORKER_DATABASE_URL', 'TEST_APP_EVENT_PROCESSOR_DATABASE_URL',
+  ],
+  baseline: PG_VERIFY_STEP_BASELINE,
+};
+
+const specOf = (profile: EnvProfile): ChildEnvSpec => (profile === 'postgres' ? POSTGRES_PROFILE : profile === 'pg-verify-step' ? PG_VERIFY_STEP_PROFILE : CHILD_ENV_SPECS[profile]);
 const upper = (name: string): string => name.toUpperCase();
 
 // A list may never contain a parent-only variable, a wildcard, or a lower-case/empty name: checked once, when the module loads.
-for (const [child, spec] of [...Object.entries(CHILD_ENV_SPECS), ['postgres', POSTGRES_PROFILE] as const]) {
+for (const [child, spec] of [...Object.entries(CHILD_ENV_SPECS), ['postgres', POSTGRES_PROFILE] as const, ['pg-verify-step', PG_VERIFY_STEP_PROFILE] as const]) {
   const names = [...spec.required, ...spec.requiredAnyOf.flat(), ...spec.optional];
   for (const name of names) {
     if (PARENT_ONLY_VARIABLES.some((p) => upper(p) === upper(name))) throw new Error(`child-env: "${child}" lists a parent-only variable (${name}).`);
@@ -237,6 +272,17 @@ export function withPostgresProcessEnv<T>(work: () => Promise<T>, holder: EnvHol
 /** The environment for a PostgreSQL binary that THIS process spawns itself (`initdb`, `pg_ctl`, `postgres --version`): the same operating-system essentials, nothing else. */
 export function postgresBinaryEnv(available: Readonly<Record<string, string | undefined>> = process.env): NodeJS.ProcessEnv {
   return buildChildEnv('postgres', available);
+}
+
+/**
+ * UA-10: the part of `available` that is a baseline name OF THE `pg-verify-step` PROFILE (SYSTEM_BASELINE without NODE_OPTIONS / NODE_PATH; any letter case), as a NEW object. Passed as `available` to `buildChildEnv('pg-verify-step', …)` so that the
+ * only variables a verifier step takes from the shell are the operating-system and toolchain essentials; everything else of that step's environment is its explicit overrides.
+ */
+export function systemBaselineOnly(available: Readonly<Record<string, string | undefined>> = process.env): Record<string, string | undefined> {
+  const baseline = new Set(PG_VERIFY_STEP_PROFILE.baseline.map(upper));
+  const picked: Record<string, string | undefined> = {};
+  for (const [name, value] of Object.entries(available)) if (baseline.has(upper(name))) picked[name] = value;
+  return picked;
 }
 
 /** Removes every parent-only variable from `holder.env` (any letter case) and returns the NAMES that were removed. Call it once the parent has read what it needs. */

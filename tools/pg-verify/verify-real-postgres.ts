@@ -29,7 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import postgres from 'postgres';
-import { postgresBinaryEnv, scrubParentOnlyVariables, withPostgresProcessEnv } from './child-env';
+import { buildChildEnv, postgresBinaryEnv, scrubParentOnlyVariables, systemBaselineOnly, withPostgresProcessEnv } from './child-env';
 import { describeError, runVerifier, stopReportingFailure } from './exit-code';
 import { FailureLog, runWithSummary, sectionIdOf, type FailureKind } from './failure-log';
 import { DEFAULT_TIMINGS, EmbeddedShutdownError, shutdownAndRemove } from './embedded-shutdown';
@@ -285,7 +285,8 @@ function run(label: string, args: string[], env: Record<string, string>, timeout
   const result = spawnSync('pnpm', args, {
     cwd: API_DIR,
     stdio: 'inherit',
-    env: { ...process.env, ...env },
+    // UA-10: an allow-list, not the whole shell: operating-system essentials from the shell plus this step's explicit overrides (child-env.ts, profile 'pg-verify-step').
+    env: buildChildEnv('pg-verify-step', systemBaselineOnly(process.env), env),
     shell: true,
     timeout: timeoutMinutes * 60_000,
     killSignal: 'SIGKILL',

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { allowedNames, buildChildEnv, CHILD_ENV_SPECS, CHILD_PROCESS_NAMES, ChildEnvError, OS_BASELINE, PARENT_ONLY_VARIABLES, scrubParentOnlyVariables, SYSTEM_BASELINE, withChildProcessEnv, withPostgresProcessEnv, type ChildProcessName } from './child-env';
+import { allowedNames, buildChildEnv, CHILD_ENV_SPECS, CHILD_PROCESS_NAMES, ChildEnvError, OS_BASELINE, PARENT_ONLY_VARIABLES, PG_VERIFY_STEP_EXCLUDED_BASELINE, PG_VERIFY_STEP_PROFILE, scrubParentOnlyVariables, SYSTEM_BASELINE, systemBaselineOnly, withChildProcessEnv, withPostgresProcessEnv, type ChildProcessName } from './child-env';
 import { loadQaAdmin, QaCredentialsError } from './qa-credentials';
 
 /** Fictitious, random, in memory only. */
@@ -562,5 +562,132 @@ describe('TEST_DB_PROFILE is parent-only: pg-verify and its children never inher
       .replace(/^\s*\/\/.*$/gm, '');
     assert.ok(source.indexOf('scrubParentOnlyVariables();') > -1 && source.indexOf('scrubParentOnlyVariables();') < source.indexOf("run('db:migrate (bootstrap, from empty)'"));
     assert.ok(!source.includes('TEST_DB_PROFILE'), 'verify-real-postgres.ts must not set or pass the F19 profile');
+  });
+});
+
+// ---- UA-10: the environment of the `pnpm … run <script>` steps that verify-real-postgres.ts spawns through run() ------------------------------------------------------------------
+describe("the 'pg-verify-step' profile: a verifier step gets the essentials of the system plus its own overrides, never the shell", () => {
+  /** Names the eight run() calls set as overrides (verify-real-postgres.ts); the profile must allow exactly these on top of the baseline. */
+  const STEP_OVERRIDES = [
+    'MIGRATOR_BOOTSTRAP_DATABASE_URL', 'MIGRATOR_EXPECTED_DATABASE', 'MIGRATOR_INCREMENTAL_LOGIN', 'MIGRATOR_INCREMENTAL_PASSWORD', 'MIGRATOR_INCREMENTAL_DATABASE_URL',
+    'APP_TENANT_PASSWORD', 'APP_PLATFORM_PASSWORD', 'APP_PUBLIC_RESOLVER_PASSWORD', 'APP_IMPORT_WORKER_PASSWORD', 'APP_EVENT_PROCESSOR_PASSWORD',
+    'DATABASE_URL', 'RESET_DEMO_DEBUG_ACTIVE_RESOURCES',
+    'TEST_MIGRATOR_DATABASE_URL', 'TEST_APP_TENANT_DATABASE_URL', 'TEST_APP_PLATFORM_DATABASE_URL', 'TEST_APP_PUBLIC_RESOLVER_DATABASE_URL', 'TEST_APP_IMPORT_WORKER_DATABASE_URL', 'TEST_APP_EVENT_PROCESSOR_DATABASE_URL',
+  ];
+  const WINDOWS_ESSENTIALS = ['PATH', 'PATHEXT', 'COMSPEC', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE'];
+  const SHELL_BASELINE_NAMES = ['Path', 'SystemRoot', 'COMSPEC', 'PATHEXT', 'TEMP', 'Tmp', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'WINDIR', 'PNPM_HOME'];
+  /** A controlled shell: fake values only, with sensitive names, PG* names, the names a step sets, and one name nobody has heard of. */
+  const shell = (): Record<string, string> => ({
+    Path: 'C:/bin', SystemRoot: 'C:/Windows', COMSPEC: 'cmd.exe', PATHEXT: '.EXE', TEMP: 'C:/t', Tmp: 'C:/t', APPDATA: 'C:/a', LOCALAPPDATA: 'C:/l', USERPROFILE: 'C:/u', WINDIR: 'C:/Windows', PNPM_HOME: 'C:/p',
+    JWT_SECRET: fake(), JWT_REFRESH_SECRET: fake(), S3_SECRET_KEY: fake(), PLATFORM_ADMIN_PASSWORD: fake(), NPM_TOKEN: fake(), N8N_EVENTS_AUTH_TOKEN: fake(), QA_ADMIN_PASSWORD: fake(), TEST_DB_PROFILE: 'f19',
+    PGOPTIONS: '-c default_transaction_read_only=on', PGSERVICE: 'x', PGSERVICEFILE: 'y', PGPASSWORD: fake(), PGHOST: 'elsewhere', PGPORT: '1', PGDATABASE: 'other', PGUSER: 'other', PGSSLMODE: 'require',
+    DATABASE_URL: 'postgresql://shell:x@elsewhere:5432/shell', MIGRATOR_INCREMENTAL_DATABASE_URL: 'postgresql://shell:x@elsewhere:5432/shell', TEST_APP_TENANT_DATABASE_URL: 'postgresql://shell:x@elsewhere:55460/shell',
+    UNKNOWN_FUTURE_SETTING: fake(),
+  });
+
+  it('the profile allows exactly the baseline plus the names the eight run() calls set, requires nothing and defaults nothing', () => {
+    assert.deepEqual(sorted(PG_VERIFY_STEP_PROFILE.optional), sorted(STEP_OVERRIDES));
+    assert.deepEqual([...PG_VERIFY_STEP_PROFILE.required], []);
+    assert.deepEqual(PG_VERIFY_STEP_PROFILE.requiredAnyOf, []);
+    const stepBaseline = SYSTEM_BASELINE.filter((n) => n !== 'NODE_OPTIONS' && n !== 'NODE_PATH');
+    assert.deepEqual([...PG_VERIFY_STEP_PROFILE.baseline], stepBaseline, 'the baseline of the step is SYSTEM_BASELINE without NODE_OPTIONS and NODE_PATH, in the same order');
+    assert.deepEqual(sorted(allowedNames('pg-verify-step')), sorted([...new Set([...stepBaseline, ...STEP_OVERRIDES])]));
+  });
+
+  it('NODE_OPTIONS and NODE_PATH (H-1/H-2) never reach a step: not from the shell, not as an override, in any letter case', () => {
+    assert.deepEqual([...PG_VERIFY_STEP_EXCLUDED_BASELINE], ['NODE_OPTIONS', 'NODE_PATH']);
+    const parent = { ...shell(), NODE_OPTIONS: '--require ./injected.js --import ./injected.mjs', NODE_PATH: '/elsewhere/node_modules', node_options: '--require x', Node_Path: '/y' };
+    const picked = systemBaselineOnly(parent);
+    for (const name of Object.keys(picked)) assert.ok(!/^NODE_(OPTIONS|PATH)$/i.test(name), `${name} was taken from the shell`);
+    const env = buildChildEnv('pg-verify-step', picked, { DATABASE_URL: 'postgresql://step:x@127.0.0.1:55450/saas_inventory_verify' });
+    for (const name of Object.keys(env)) assert.ok(!/^NODE_(OPTIONS|PATH)$/i.test(name), `${name} reached the step`);
+    // even if a caller hands the whole shell to buildChildEnv, the profile does not allow them
+    for (const name of Object.keys(buildChildEnv('pg-verify-step', parent, {}))) assert.ok(!/^NODE_(OPTIONS|PATH)$/i.test(name), `${name} was allowed by the profile`);
+    assert.ok(!upper(allowedNames('pg-verify-step')).some((n) => /^NODE_(OPTIONS|PATH)$/.test(n)));
+    assert.throws(() => buildChildEnv('pg-verify-step', {}, { NODE_OPTIONS: '--require x' }), /not on the "pg-verify-step" list/);
+    assert.throws(() => buildChildEnv('pg-verify-step', {}, { NODE_PATH: '/y' }), /not on the "pg-verify-step" list/);
+  });
+
+  it('the exclusion is local to the step: SYSTEM_BASELINE and the profiles of dev-server.ts still pass NODE_OPTIONS and NODE_PATH', () => {
+    assert.ok(SYSTEM_BASELINE.includes('NODE_OPTIONS') && SYSTEM_BASELINE.includes('NODE_PATH'));
+    const parent = { PATH: '/bin', NODE_OPTIONS: '--max-old-space-size=4096', NODE_PATH: '/np', JWT_SECRET: 'j' };
+    for (const profile of ['api', 'web', 's3-shim'] as const) {
+      const env = buildChildEnv(profile, parent, profile === 'api' ? { DATABASE_URL: 'u', APP_PLATFORM_DATABASE_URL: 'u', APP_PUBLIC_RESOLVER_DATABASE_URL: 'u', JWT_REFRESH_SECRET: 'r' } : {});
+      assert.equal(env['NODE_OPTIONS'], '--max-old-space-size=4096', `${profile} lost NODE_OPTIONS`);
+      assert.equal(env['NODE_PATH'], '/np', `${profile} lost NODE_PATH`);
+    }
+    assert.ok(!('NODE_OPTIONS' in buildChildEnv('postgres', parent)), 'the postgres profile never had it');
+  });
+
+  it('with NODE_OPTIONS and NODE_PATH in the parent, every other baseline variable and every override still arrives', () => {
+    const parent = { ...shell(), NODE_OPTIONS: '--require x', NODE_PATH: '/y' };
+    const overrides = Object.fromEntries(STEP_OVERRIDES.map((n) => [n, `step-${n}`]));
+    const env = buildChildEnv('pg-verify-step', systemBaselineOnly(parent), overrides);
+    for (const name of STEP_OVERRIDES) assert.equal(env[name], `step-${name}`, `${name} override lost`);
+    assert.equal(STEP_OVERRIDES.length, 18);
+    const present = new Set(upper(Object.keys(env)));
+    for (const name of SHELL_BASELINE_NAMES) assert.ok(present.has(name.toUpperCase()), `${name} was dropped`);
+    assert.equal(Object.keys(env).length, SHELL_BASELINE_NAMES.length + STEP_OVERRIDES.length);
+  });
+
+  it('no allowed name is a PG* variable, a secret of the application, a parent-only variable or a proxy/registry setting', () => {
+    for (const name of allowedNames('pg-verify-step')) {
+      assert.ok(!/^PG/i.test(name), `${name} is a PG* variable`);
+      assert.ok(!/^(JWT_|S3_|N8N_|PLATFORM_ADMIN_|QA_|NPM_|AWS_|REDIS_|HTTPS?_PROXY|NO_PROXY)/i.test(name), `${name} is not a verifier-step variable`);
+    }
+    for (const parentOnly of PARENT_ONLY_VARIABLES) assert.ok(!upper(allowedNames('pg-verify-step')).includes(parentOnly.toUpperCase()), `${parentOnly} must never be allowed`);
+  });
+
+  it('the environment of a step is the baseline taken from the shell plus its overrides: secrets, PG*, parent-only and unknown names do not arrive', () => {
+    const overrides = { MIGRATOR_BOOTSTRAP_DATABASE_URL: 'postgresql://step:x@127.0.0.1:55450/saas_inventory_verify', MIGRATOR_EXPECTED_DATABASE: 'saas_inventory_verify' };
+    const env = buildChildEnv('pg-verify-step', systemBaselineOnly(shell()), overrides);
+    assert.deepEqual(upper(Object.keys(env)).sort(), upper([...SHELL_BASELINE_NAMES, ...Object.keys(overrides)]).sort());
+    for (const name of ['JWT_SECRET', 'JWT_REFRESH_SECRET', 'S3_SECRET_KEY', 'PLATFORM_ADMIN_PASSWORD', 'NPM_TOKEN', 'N8N_EVENTS_AUTH_TOKEN', 'QA_ADMIN_PASSWORD', 'TEST_DB_PROFILE', 'UNKNOWN_FUTURE_SETTING']) assert.ok(!(name in env), `${name} arrived`);
+    for (const name of Object.keys(shell()).filter((n) => /^PG/i.test(n))) assert.ok(!(name in env), `${name} arrived`);
+  });
+
+  it('the Windows essentials are kept in whatever letter case the shell has them', () => {
+    const env = buildChildEnv('pg-verify-step', systemBaselineOnly(shell()), {});
+    const present = new Set(upper(Object.keys(env)));
+    for (const name of WINDOWS_ESSENTIALS) assert.ok(present.has(name), `${name} was dropped`);
+    assert.equal(env['Path'], 'C:/bin');
+    assert.equal(env['SystemRoot'], 'C:/Windows');
+  });
+
+  it('a name a step sets but the shell also has is taken from the overrides only; a name the step does NOT set is not taken from the shell', () => {
+    const env = buildChildEnv('pg-verify-step', systemBaselineOnly(shell()), { DATABASE_URL: 'postgresql://step:x@127.0.0.1:55450/saas_inventory_verify' });
+    assert.equal(env['DATABASE_URL'], 'postgresql://step:x@127.0.0.1:55450/saas_inventory_verify');
+    assert.ok(!('MIGRATOR_INCREMENTAL_DATABASE_URL' in env), 'a stale value of the shell reached a step that does not set it');
+    assert.ok(!('TEST_APP_TENANT_DATABASE_URL' in env), 'a stale TEST_* URL of the shell reached a step that does not set it');
+  });
+
+  it('an override that is not on the list is refused (it cannot smuggle a variable in), and a parent-only variable is never allowed as an override', () => {
+    assert.throws(() => buildChildEnv('pg-verify-step', {}, { JWT_SECRET: 'x' }), /not on the "pg-verify-step" list/);
+    assert.throws(() => buildChildEnv('pg-verify-step', {}, { PGOPTIONS: 'x' }), /not on the "pg-verify-step" list/);
+    assert.throws(() => buildChildEnv('pg-verify-step', {}, { TEST_DB_PROFILE: 'f19' }), /not on the "pg-verify-step" list/);
+    assert.throws(() => buildChildEnv('pg-verify-step', {}, { QA_ADMIN_PASSWORD: 'x' }), /not on the "pg-verify-step" list/);
+  });
+
+  it('a variable added to the shell later does not propagate by itself: it needs to be added to the list, with its own test', () => {
+    const before = buildChildEnv('pg-verify-step', systemBaselineOnly(shell()), {});
+    const grown = { ...shell(), BRAND_NEW_VARIABLE: 'x', brand_new_two: 'y' };
+    assert.deepEqual(buildChildEnv('pg-verify-step', systemBaselineOnly(grown), {}), before);
+  });
+
+  it('systemBaselineOnly returns a new object, never the argument, and keeps only baseline names', () => {
+    const input = { PATH: '/bin', JWT_SECRET: 'x', PGOPTIONS: 'y' };
+    const out = systemBaselineOnly(input);
+    assert.notEqual(out, input);
+    assert.deepEqual(out, { PATH: '/bin' });
+    assert.deepEqual(input, { PATH: '/bin', JWT_SECRET: 'x', PGOPTIONS: 'y' }, 'the argument is not modified');
+  });
+
+  it('scrubParentOnlyVariables keeps its behaviour next to the new profile, and a step never receives what it removed', () => {
+    const holder = { env: { ...shell() } as NodeJS.ProcessEnv };
+    const removed = scrubParentOnlyVariables(holder);
+    assert.deepEqual(sorted(removed), ['QA_ADMIN_PASSWORD', 'TEST_DB_PROFILE']);
+    assert.ok('PGOPTIONS' in holder.env, 'the scrub removes only the parent-only names');
+    const env = buildChildEnv('pg-verify-step', systemBaselineOnly(holder.env), {});
+    assert.ok(!('QA_ADMIN_PASSWORD' in env) && !('TEST_DB_PROFILE' in env));
   });
 });
