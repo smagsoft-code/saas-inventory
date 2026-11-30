@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import {
   assertDevTarget,
+  assertLoopbackPortsFree,
+  assertNoPreexistingTestingDir,
   assertPortFree,
   assertServerDataDirectory,
   assertTestingTarget,
@@ -17,8 +19,12 @@ import {
   F19_ISOLATED_SERVER_PORT,
   PERSISTENT_MARKER,
   PROTECTED_PORTS,
+  realDirProbe,
   removeDisposableDir,
   resolveDevDataDir,
+  type DirProbe,
+  type PortProbe,
+  type PortProbeResult,
 } from './env-guard';
 
 const root = mkdtempSync(path.join(tmpdir(), 'pgv-guard-'));
@@ -112,6 +118,137 @@ describe('assertPortFree', () => {
     await assert.rejects(assertPortFree(busy), EnvironmentGuardError);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await assert.doesNotReject(assertPortFree(busy));
+  });
+});
+
+describe('assertNoPreexistingTestingDir (A1: embedded mode refuses any pre-existing disposable data directory)', () => {
+  const fresh = (name: string): string => path.join(root, 'a1', name, '.verify-pgdata');
+  const FORBIDDEN_ADVICE = [/test:db:reset/i, /\brm\b/i, /remove it/i, /delete it/i, /\bkill\b/i, /terminate/i, /taskkill/i, /Remove-Item/i];
+
+  it('an absent directory passes (real lstat probe on a path that does not exist)', () => {
+    assert.doesNotThrow(() => assertNoPreexistingTestingDir(fresh('absent')));
+  });
+
+  it('a pre-existing directory is refused, names its absolute path, says nothing was started, stopped or deleted, and is left exactly as it was', () => {
+    const dir = fresh('dir');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'PG_VERSION'), '18');
+    assert.throws(
+      () => assertNoPreexistingTestingDir(dir),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvironmentGuardError);
+        assert.ok(error.message.includes(path.resolve(dir)));
+        assert.match(error.message, /already exists/);
+        assert.match(error.message, /never deletes or reuses an existing one/);
+        assert.match(error.message, /Nothing was started, stopped or deleted/);
+        assert.match(error.message, /ownership and all listeners/);
+        for (const advice of FORBIDDEN_ADVICE) assert.ok(!advice.test(error.message), `the message must not recommend a recovery action (${String(advice)})`);
+        return true;
+      },
+    );
+    assert.equal(existsSync(dir), true, 'the guard deletes nothing');
+    assert.equal(readFileSync(path.join(dir, 'PG_VERSION'), 'utf8'), '18');
+  });
+
+  it('a FILE with that name is refused too', () => {
+    const file = fresh('file');
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'not a directory');
+    assert.throws(() => assertNoPreexistingTestingDir(file), EnvironmentGuardError);
+    assert.equal(readFileSync(file, 'utf8'), 'not a directory');
+  });
+
+  it('a BROKEN symbolic link with that name is refused (lstat, not exists) — skipped when the platform will not create one', (t) => {
+    const link = fresh('link');
+    mkdirSync(path.dirname(link), { recursive: true });
+    try {
+      symlinkSync(path.join(root, 'a1', 'link', 'does-not-exist-target'), link, 'junction');
+    } catch {
+      try {
+        symlinkSync(path.join(root, 'a1', 'link', 'does-not-exist-target'), link);
+      } catch {
+        t.skip('this environment cannot create a symbolic link');
+        return;
+      }
+    }
+    assert.equal(existsSync(link), false, 'precondition: the link is broken, so exists() says false');
+    assert.equal(realDirProbe(link), 'present');
+    assert.throws(() => assertNoPreexistingTestingDir(link), EnvironmentGuardError);
+  });
+
+  it('a state that cannot be determined is refused, with its own wording and without recommending anything', () => {
+    const unknown: DirProbe = () => 'unknown';
+    assert.throws(
+      () => assertNoPreexistingTestingDir(fresh('unknown'), unknown),
+      (error: unknown) => {
+        assert.ok(error instanceof EnvironmentGuardError);
+        assert.match(error.message, /could not be determined/);
+        assert.match(error.message, /Nothing was started, stopped or deleted/);
+        for (const advice of FORBIDDEN_ADVICE) assert.ok(!advice.test(error.message));
+        return true;
+      },
+    );
+  });
+
+  it('the probe decides: absent passes, present and unknown throw', () => {
+    const results: Array<['absent' | 'present' | 'unknown', boolean]> = [['absent', false], ['present', true], ['unknown', true]];
+    for (const [state, throws] of results) {
+      const probe: DirProbe = () => state;
+      if (throws) assert.throws(() => assertNoPreexistingTestingDir(fresh('probe'), probe), EnvironmentGuardError);
+      else assert.doesNotThrow(() => assertNoPreexistingTestingDir(fresh('probe'), probe));
+    }
+  });
+});
+
+describe('assertLoopbackPortsFree (A1: both loopback families are probed; fake probes, no socket is opened)', () => {
+  function recording(results: Partial<Record<'127.0.0.1' | '::1', PortProbeResult>>): { probe: PortProbe; calls: string[] } {
+    const calls: string[] = [];
+    const probe: PortProbe = (host, port) => {
+      calls.push(`${host}:${String(port)}`);
+      return Promise.resolve(results[host] ?? 'free');
+    };
+    return { probe, calls };
+  }
+
+  it('passes when IPv4 and IPv6 are free, and BOTH probes ran, for that port', async () => {
+    const { probe, calls } = recording({ '127.0.0.1': 'free', '::1': 'free' });
+    await assert.doesNotReject(assertLoopbackPortsFree(55450, probe));
+    assert.deepEqual(calls, ['127.0.0.1:55450', '::1:55450']);
+  });
+
+  it('passes when IPv6 is not supported by the machine', async () => {
+    const { probe, calls } = recording({ '127.0.0.1': 'free', '::1': 'unsupported' });
+    await assert.doesNotReject(assertLoopbackPortsFree(55450, probe));
+    assert.equal(calls.length, 2);
+  });
+
+  it('refuses a busy IPv4 port, and still probes IPv6', async () => {
+    const { probe, calls } = recording({ '127.0.0.1': 'busy', '::1': 'free' });
+    await assert.rejects(assertLoopbackPortsFree(55450, probe), EnvironmentGuardError);
+    assert.equal(calls.length, 2, 'the second probe is not skipped because the first failed');
+  });
+
+  it('refuses a busy IPv6 port', async () => {
+    const { probe } = recording({ '127.0.0.1': 'free', '::1': 'busy' });
+    await assert.rejects(assertLoopbackPortsFree(55450, probe), EnvironmentGuardError);
+  });
+
+  it('refuses when IPv4 cannot be probed at all ("unsupported" is acceptable only for IPv6)', async () => {
+    const { probe } = recording({ '127.0.0.1': 'unsupported', '::1': 'free' });
+    await assert.rejects(assertLoopbackPortsFree(55450, probe), EnvironmentGuardError);
+  });
+
+  it('the message names the port and what each family answered, and recommends no recovery action', async () => {
+    const { probe } = recording({ '127.0.0.1': 'busy', '::1': 'busy' });
+    await assert.rejects(assertLoopbackPortsFree(55450, probe), (error: unknown) => {
+      assert.ok(error instanceof EnvironmentGuardError);
+      assert.match(error.message, /55450/);
+      assert.match(error.message, /127\.0\.0\.1: busy/);
+      assert.match(error.message, /::1: busy/);
+      assert.match(error.message, /Nothing was started, stopped or deleted/);
+      assert.ok(!/test:db:reset|kill|terminate|taskkill/i.test(error.message));
+      return true;
+    });
   });
 });
 

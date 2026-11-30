@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -140,4 +140,62 @@ export function assertPortFree(port: number): Promise<void> {
     server.once('listening', () => server.close(() => resolve()));
     server.listen(port, '127.0.0.1');
   });
+}
+
+/** What is at a path, as far as it can be told WITHOUT following links: nothing, something (a directory, a file, a symbolic link — broken or not), or not determinable (e.g. no permission). */
+export type DirProbeResult = 'absent' | 'present' | 'unknown';
+export type DirProbe = (dir: string) => DirProbeResult;
+
+/** `lstat`, not `exists`: a broken symbolic link named like the directory is present. Only ENOENT means absent; any other error means the state is unknown. */
+export const realDirProbe: DirProbe = (dir) => {
+  try {
+    lstatSync(dir);
+    return 'present';
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown';
+  }
+};
+
+const PREEXISTING_DIR_ADVICE =
+  'pg-verify never deletes or reuses an existing one, because it cannot prove that no PostgreSQL process is using it. Nothing was started, stopped or deleted. ' +
+  "Verify the directory's ownership and all listeners before taking any manual recovery action.";
+
+/**
+ * EMBEDDED mode only (the external and attached modes do not use this): refuses ANY pre-existing disposable data directory — a directory, a file or a symbolic link, even a broken one — and a
+ * state it cannot determine. It never deletes, reuses or stops anything, and it deliberately recommends no particular recovery action: whoever intervenes must first verify ownership and listeners.
+ */
+export function assertNoPreexistingTestingDir(dir: string, probe: DirProbe = realDirProbe): void {
+  const state = probe(dir);
+  if (state === 'absent') return;
+  const absolute = path.resolve(dir);
+  throw new EnvironmentGuardError(
+    state === 'present'
+      ? `The disposable testing data directory already exists: ${absolute}. ${PREEXISTING_DIR_ADVICE}`
+      : `The state of the disposable testing data directory could not be determined: ${absolute}. ${PREEXISTING_DIR_ADVICE}`,
+  );
+}
+
+export type PortProbeResult = 'free' | 'busy' | 'unsupported';
+export type PortProbe = (host: '127.0.0.1' | '::1', port: number) => Promise<PortProbeResult>;
+
+/** A bind attempt only (nothing is contacted): free when it binds, `unsupported` when the machine has no such loopback address (IPv6 only), busy for any other error. */
+export const realPortProbe: PortProbe = (host, port) =>
+  new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', (error: NodeJS.ErrnoException) => {
+      resolve(host === '::1' && (error.code === 'EADDRNOTAVAIL' || error.code === 'EAFNOSUPPORT') ? 'unsupported' : 'busy');
+    });
+    server.once('listening', () => server.close(() => resolve('free')));
+    server.listen(port, host);
+  });
+
+/**
+ * Both loopback families are probed, always (the second is not skipped because the first failed). IPv4 must be free; IPv6 may be free or not supported by the machine. Anything else blocks the
+ * start. Nothing is started, stopped or deleted.
+ */
+export async function assertLoopbackPortsFree(port: number, probe: PortProbe = realPortProbe): Promise<void> {
+  const v4 = await probe('127.0.0.1', port);
+  const v6 = await probe('::1', port);
+  if (v4 === 'free' && (v6 === 'free' || v6 === 'unsupported')) return;
+  throw new EnvironmentGuardError(`Port ${String(port)} is not free on the loopback interface (127.0.0.1: ${v4}; ::1: ${v6}). A server may already be running there. Nothing was started, stopped or deleted.`);
 }

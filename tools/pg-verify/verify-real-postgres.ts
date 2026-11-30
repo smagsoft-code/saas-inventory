@@ -35,7 +35,16 @@ import { FailureLog, runWithSummary, sectionIdOf, type FailureKind } from './fai
 import { DEFAULT_TIMINGS, EmbeddedShutdownError, shutdownAndRemove } from './embedded-shutdown';
 import { createRealShutdownOs, resolveEmbeddedPgCtl, snapshotKeys, windowsGracefulStop } from './embedded-shutdown-os';
 import { checkRls, isPlatformTable, PLATFORM_TABLE_NAMES, PLATFORM_TABLES, splitCatalog, type CatalogRow } from './table-classification';
-import { assertServerDataDirectory, assertTestingTarget, DEFAULT_TESTING_PORT, PROTECTED_PORTS, removeDisposableDir, resolveDevDataDir } from './env-guard';
+import {
+  assertLoopbackPortsFree,
+  assertNoPreexistingTestingDir,
+  assertServerDataDirectory,
+  assertTestingTarget,
+  DEFAULT_TESTING_PORT,
+  PROTECTED_PORTS,
+  removeDisposableDir,
+  resolveDevDataDir,
+} from './env-guard';
 
 // The disposable instance's port. Default 55450 (DEFAULT_TESTING_PORT); 55432 belongs to the persistent development database and is
 // refused by env-guard.ts, as are the other protected ports. Set PG_VERIFY_PORT to use another free, unprotected port.
@@ -303,7 +312,14 @@ async function main(): Promise<void> {
   assertTestingTarget({ port: PORT, dataDir: DATA_DIR, dbName: DB_NAME }, DEV_DATA_DIR);
   // This verifier never uses the QA administrator password; the pnpm steps it spawns below must not inherit it from the shell either.
   scrubParentOnlyVariables();
-  if (!ATTACHED) removeDisposableDir(DATA_DIR, DEV_DATA_DIR);
+  if (!ATTACHED) {
+    if (EXTERNAL_PG_BIN === '') {
+      // EMBEDDED mode (A1): an existing data directory is never deleted, reused or "recovered" here, and both loopback families of the port must be free, before anything is started.
+      assertNoPreexistingTestingDir(DATA_DIR);
+      await assertLoopbackPortsFree(PORT);
+    }
+    // EXTERNAL mode (D-1): it does not own DATA_DIR (it works in its own mkdtemp directory, see startExternal), so it neither deletes nor inspects it here.
+  }
 
   section(ATTACHED ? '1. Attaching to a REAL PostgreSQL server started for this run (fresh, loopback only)' : '1. Starting a REAL PostgreSQL instance (embedded-postgres, no Docker/mocks)');
   const pg = ATTACHED ? await startAttached() : EXTERNAL_PG_BIN === '' ? await startEmbedded() : await startExternal(EXTERNAL_PG_BIN);
