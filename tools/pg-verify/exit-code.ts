@@ -20,7 +20,11 @@
  * Why this cannot be overtaken by the library's hook: `process.emit('beforeExit')` calls its listeners one after the other in a single synchronous pass. The library's handler only
  * SCHEDULES `process.exit(0)` (`process.nextTick`, after its own async hooks), and the sentinel calls `process.exit` SYNCHRONOUSLY inside its listener, so it takes effect before any of
  * that runs, whichever listener was registered first (verified by experiment in both orders). A deferred exit in the sentinel would depend on how many ticks the library needs, so
- * the sentinel never defers. After an explicit `process.exit` the library's `exit` handler finds its hooks already called and does nothing.
+ * the sentinel never defers. The library's hooks run ONCE (async-exit-hook's `called` flag), on the first of `exit`, `beforeExit` or a signal. After the sentinel's `process.exit` the library's `exit`
+ * handler finds its hooks already called (its `beforeExit` listener ran first) and does nothing. On the NORMAL path (`finishProcess` -> `process.exit`, no `beforeExit` before it) that is NOT the case: the
+ * hooks run inside the `exit` event, synchronously, and only their synchronous part: `embedded-postgres` then acts on the `process` handle it still holds — on Windows it LAUNCHES `taskkill /pid P /f /t`
+ * without waiting for it (elsewhere it sends SIGINT to that PID; read from the installed async-exit-hook 2.0.1 / embedded-postgres sources, not from a run). On the sentinel path that hook has already run
+ * before the sentinel's `process.exit`. See the header of embedded-lifecycle.ts for when that handle is still set.
  *
  * The sentinel is disarmed when `runVerifier` returns (the real `finish` never returns: it ends the process). It is not a watchdog: it does nothing while the loop is alive.
  * Limits: it cannot help a run whose loop never empties (a live timer or socket that never resolves `main()`); that case is a hang, not a false success, and is bounded by the
