@@ -153,10 +153,11 @@ and get it agreed before implementing.
 
 ## Current project status
 
-> **Verified status — 2026-11-25** `[V]` (read from Git and from the documents below on that date; **a snapshot, not a
-> source: `git` is the source for the repository state**). Branch `develop`, HEAD `955a2b2`, 48 commits ahead of
-> `origin/develop` (nothing is pushed automatically — §7.8). The uncommitted **code** work is the `tools/pg-verify` hardening
-> `PGV-HARDEN-A` (not approved for commit; see the register); the documentation pass of this date, this banner included, is also uncommitted, pending the owner’s authorization.
+> **Verified status — 2026-11-30** `[V]` (read from Git and from the documents below on that date; **a snapshot, not a
+> source: `git` is the source for the repository state**). Branch `develop`, HEAD `0b770b3`, 56 commits ahead of the local ref
+> `origin/develop` (the state of the remote was not verified with `fetch`; nothing is pushed automatically — §7.8). The code of the `tools/pg-verify`
+> hardening `PGV-HARDEN-A` is **committed and integrated in `develop`** (commits and status in the register). Its evidence is **unit and static only**: **no run against a real PostgreSQL
+> server is recorded `[NV]`** and the entry is **not closed** (see the register). The documentation that records this state is not committed yet (`git status`).
 
 **Phases.** FASE 0–18 are implemented. **FASE 19 (Security Hardening & Testing) is IN PROGRESS and NOT complete.**
 FASE 20–24 are not started, and **FASE 20 is not eligible to start** until FASE 19 is complete and reviewed and its own
