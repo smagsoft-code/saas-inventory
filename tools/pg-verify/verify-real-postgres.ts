@@ -32,7 +32,8 @@ import postgres from 'postgres';
 import { buildChildEnv, postgresBinaryEnv, scrubParentOnlyVariables, systemBaselineOnly, withPostgresProcessEnv } from './child-env';
 import { describeError, runVerifier, stopReportingFailure } from './exit-code';
 import { FailureLog, runWithSummary, sectionIdOf, type FailureKind } from './failure-log';
-import { DEFAULT_TIMINGS, EmbeddedShutdownError, shutdownAndRemove } from './embedded-shutdown';
+import { EmbeddedLifecycle, type ProcessHandleLike } from './embedded-lifecycle';
+import { DEFAULT_TIMINGS } from './embedded-shutdown';
 import { createRealShutdownOs, resolveEmbeddedPgCtl, snapshotKeys, windowsGracefulStop } from './embedded-shutdown-os';
 import { checkRls, isPlatformTable, PLATFORM_TABLE_NAMES, PLATFORM_TABLES, splitCatalog, type CatalogRow } from './table-classification';
 import {
@@ -128,7 +129,7 @@ async function startEmbedded(): Promise<DisposableServer> {
     password: SUPERUSER_PASSWORD,
     persistent: true,
   });
-  const library = embedded as unknown as { process?: { pid?: number } | undefined };
+  const library = embedded as unknown as { process?: ProcessHandleLike | undefined };
   const shutdownOs = createRealShutdownOs({
     env: helperEnv,
     gracefulStop:
@@ -142,29 +143,27 @@ async function startEmbedded(): Promise<DisposableServer> {
       removeDisposableDir(dir, DEV_DATA_DIR); // the guarded deletion: exact name, no overlap with the dev directory, no .persistent, no dev markers
     },
   });
-  // B4.11.5.18: initdb and postgres start with the operating-system essentials only (embedded-postgres offers no environment option).
-  await withPostgresProcessEnv(async () => {
-    await embedded.initialise();
-    await embedded.start();
+  // G-1: the decisions of the shutdown (what is ours, when the handle is forgotten, when the directory may go) live in embedded-lifecycle.ts. `stop` exists BEFORE initdb runs and reads the
+  // postmaster's PID lazily, so a failure at any point of the start sequence below has the means to clean up.
+  const lifecycle = new EmbeddedLifecycle({ ...DEFAULT_TIMINGS, dataDir: DATA_DIR, port: PORT, baseline, processName: 'postgres' }, shutdownOs, {
+    read: () => library.process,
+    clear: () => {
+      library.process = undefined;
+    },
   });
-  const rootPid = library.process?.pid;
-  if (rootPid === undefined) throw new Error('embedded-postgres did not expose the postmaster process; refusing to continue without being able to stop it safely.');
-  const rootCreated = (await shutdownOs.listProcesses()).find((p) => p.pid === rootPid)?.created;
-
-  const stop = async (): Promise<void> => {
-    try {
-      await shutdownAndRemove(
-        { ...DEFAULT_TIMINGS, rootPid, rootCreated, dataDir: DATA_DIR, port: PORT, baseline, processName: 'postgres' },
-        shutdownOs,
-      );
-    } catch (error) {
-      // The postmaster is gone in every failure except STILL_RUNNING with the root alive: forget the library's stale handle so its exit hook never runs taskkill /T on a PID that may be reused.
-      if (!(error instanceof EmbeddedShutdownError && error.rootStillAlive)) library.process = undefined;
-      throw error;
-    }
-    library.process = undefined; // verified stopped: nothing for the library's exit hook to do
-  };
+  const stop = (): Promise<void> => lifecycle.stop();
+  // Outside the protected sequence on purpose: the claim CREATES the data directory (a single non-recursive mkdir, UA-03) and throws if the path is already occupied, so (assuming the OS makes mkdir exclusive — not proven) a run that did not create
+  // it never reaches a cleanup that could stop another run's server or remove its directory. A1 (main()) is the early, friendlier refusal of the same condition; this is the check at the moment of use.
+  lifecycle.claimDirectory();
   try {
+    // B4.11.5.18: initdb and postgres start with the operating-system essentials only (embedded-postgres offers no environment option).
+    await withPostgresProcessEnv(async () => {
+      await embedded.initialise();
+      await embedded.start();
+    });
+    const rootPid = library.process?.pid;
+    if (rootPid === undefined) throw new Error('embedded-postgres did not expose the postmaster process; refusing to continue without being able to stop it safely.');
+    await lifecycle.identifyRoot(rootPid);
     // The node-postgres client lives INSIDE this process (no child process): `pg` completes its connection parameters from process.env, so a PGOPTIONS left in the shell (e.g.
     // `-c default_transaction_read_only=on`) would reach this session and make CREATE DATABASE fail. Same allow-list as initialise/start, from the creation of the client to its end().
     // The client connects to 127.0.0.1 EXPLICITLY (the library's createDatabase uses `localhost`) and the identity of the server is verified on that same connection before anything is created.
@@ -178,10 +177,12 @@ async function startEmbedded(): Promise<DisposableServer> {
       });
     });
   } catch (error) {
-    // the server is up and the directory exists: stop it safely before the original error propagates (a failing cleanup is reported, never allowed to replace the original)
+    // initdb, start or the creation of the database failed: stop whatever this run started and remove the directory ONLY if every verification of the shutdown holds, before the original error
+    // propagates (a failing cleanup is reported with what to check, never allowed to replace the original; a kept directory is never described as removed)
     await stopReportingFailure(() => withPostgresProcessEnv(stop), (description) => {
-      recordFailure('CLEANUP', 'stopping PostgreSQL after a failed start', description);
-      console.log(`  [FAIL] stopping PostgreSQL after a failed start also failed — ${description}`);
+      const detail = `${description} — ${lifecycle.recoveryHint()}`;
+      recordFailure('CLEANUP', 'stopping PostgreSQL after a failed start', detail);
+      console.log(`  [FAIL] stopping PostgreSQL after a failed start also failed — ${detail}`);
     });
     throw error;
   }

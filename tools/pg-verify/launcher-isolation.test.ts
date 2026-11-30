@@ -46,6 +46,42 @@ describe('every launcher of embedded-postgres goes through the PostgreSQL allow-
     }
   });
 
+  it('verify-real-postgres.ts startEmbedded (G-1): the means to clean up exist before initdb, the whole start sequence is inside the protected block, and the original error is rethrown after the cleanup', () => {
+    const source = code('verify-real-postgres.ts');
+    const body = source.slice(source.indexOf('async function startEmbedded'), source.indexOf('async function startExternal'));
+    assert.ok(body.length > 0);
+    const at = (pattern: RegExp): number => body.search(pattern);
+    const found = {
+      lifecycle: at(/const lifecycle = new EmbeddedLifecycle\(/),
+      stopDefined: at(/const stop = \(\): Promise<void> => lifecycle\.stop\(\);/),
+      claim: at(/lifecycle\.claimDirectory\(\);/),
+      tryOpen: at(/try \{\s*await withPostgresProcessEnv\(async \(\) => \{\s*await embedded\.initialise\(\);/),
+      initialise: at(/embedded\.initialise\(\)/),
+      start: at(/embedded\.start\(\)/),
+      pid: at(/const rootPid = library\.process\?\.pid;/),
+      noPid: at(/if \(rootPid === undefined\) throw new Error\(/),
+      identify: at(/await lifecycle\.identifyRoot\(rootPid\);/),
+      create: at(/createDatabaseOnVerifiedServer\(client/),
+      catchAt: at(/\} catch \(error\) \{\s*await stopReportingFailure\(\(\) => withPostgresProcessEnv\(stop\),/),
+      returned: at(/return \{ stop: \(\) => withPostgresProcessEnv\(stop\) \};/),
+    };
+    for (const [name, index] of Object.entries(found)) assert.ok(index !== -1, `startEmbedded: ${name} not found`);
+    const f = found;
+    // `stop` exists, and the directory is claimed OUTSIDE the protected block (an existing directory is never cleaned up), before initdb; initialise, start, the PID check, the identification of the
+    // root and the creation of the database are all inside the block that the single catch guards; the handle is returned only after it
+    assert.ok(f.lifecycle < f.stopDefined && f.stopDefined < f.claim && f.claim < f.tryOpen && f.tryOpen < f.initialise && f.initialise < f.start && f.start < f.pid);
+    assert.ok(f.pid < f.noPid && f.noPid < f.identify && f.identify < f.create && f.create < f.catchAt && f.catchAt < f.returned);
+    // the catch stops through the lifecycle, records a failing cleanup WITH the recovery hint (never as a success) and rethrows the original error
+    const catchBlock = body.slice(f.catchAt, f.returned);
+    assert.match(catchBlock, /recordFailure\('CLEANUP', 'stopping PostgreSQL after a failed start', detail\);[\s\S]*?\}\);\s*throw error;\s*\}/);
+    assert.match(catchBlock, /lifecycle\.recoveryHint\(\)/);
+    // the decisions live in the lifecycle module: no second shutdown procedure and no second deletion here, and the library handle is only ever forgotten by the lifecycle's accessor
+    assert.ok(!/shutdownAndRemove\(/.test(body));
+    assert.equal([...body.matchAll(/removeDisposableDir\(/g)].length, 1);
+    assert.ok(body.indexOf('removeDisposableDir(') < f.lifecycle, 'the only deletion is the guarded one that the lifecycle calls through shutdownOs');
+    assert.equal([...body.matchAll(/library\.process = undefined/g)].length, 1);
+  });
+
   it('no launcher builds a child environment by exclusion ("everything except PG*") or spreads process.env into a spawn', () => {
     for (const file of LAUNCHERS) {
       const source = code(file);
