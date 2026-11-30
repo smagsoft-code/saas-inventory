@@ -111,6 +111,12 @@ class World implements ShutdownOs {
   directoryExists(): boolean {
     return this.dirExists;
   }
+  /** Part of the interface (UA-03); the shutdown procedure never creates a directory, so nothing here calls it. */
+  createDirectoryExclusive(): 'created' | 'exists' {
+    if (this.dirExists) return 'exists';
+    this.dirExists = true;
+    return 'created';
+  }
   async sleep(ms: number): Promise<void> {
     this.advance(ms);
   }
@@ -297,6 +303,29 @@ describe('shutdownAndRemove — nothing foreign is ever ended', () => {
     assert.equal(report.removed, true);
     assert.deepEqual(w.killAttempts, []);
     assert.equal(w.isAlive(ROOT), true, 'the new owner of the PID is untouched');
+  });
+
+  it('G-1 / H1: without a recorded creation time a PID proves nothing — a process that holds the root PID is neither claimed, waited for nor ended (any name)', async () => {
+    for (const name of ['node', 'postgres']) {
+      const w = new World();
+      w.add(proc(ROOT, 1, name, ROOT_CREATED + 5, 'unrelated --arguments')); // the postmaster died; somebody else now has its PID
+      const report = await shutdownAndRemove(plan(w, { rootCreated: undefined }, new Set()), w);
+      assert.equal(report.ownedSeen, 0, `${name}: nothing is ours`);
+      assert.deepEqual(w.killAttempts, [], `${name}: nothing was even attempted`);
+      assert.equal(w.isAlive(ROOT), true, `${name}: the process with the root PID is untouched`);
+      assert.equal(report.removed, true, `${name}: with nothing of ours alive the directory goes`);
+    }
+  });
+
+  it('G-1 / H1: without a creation time the server is still recognised by name + data directory (and its descendants), so it is stopped normally and nothing else is touched', async () => {
+    const w = new World();
+    const { baseline, bystanders } = runningServer(w);
+    w.graceful = stopsEverything;
+    const report = await shutdownAndRemove(plan(w, { rootCreated: undefined }, baseline), w);
+    assert.equal(report.removed, true);
+    assert.equal(report.ownedSeen, 4, 'postmaster by directory, three backends by parentage');
+    assert.deepEqual(w.killAttempts, []);
+    for (const pid of bystanders) assert.equal(w.isAlive(pid), true);
   });
 
   it('a process that is NOT ours but names the data directory blocks the removal: nothing is ended, nothing is removed', async () => {

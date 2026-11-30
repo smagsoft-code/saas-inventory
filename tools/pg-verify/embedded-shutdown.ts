@@ -42,15 +42,30 @@ export interface ShutdownOs {
   portIsFree(port: number): Promise<boolean>;
   removeDirectory(dir: string): void;
   directoryExists(dir: string): boolean;
+  /**
+   * UA-03: acquires `dir` with ONE non-recursive mkdir (no separate existence check), relying on the operating system to make it exclusive (not proven by any multi-process test). 'created' only when THIS call created it; 'exists' only when something already
+   * occupied the path (a directory, a file, a link, even a broken one: EEXIST). Any other failure (permissions, a missing parent, …) THROWS: it is never reported as 'created' or 'exists'.
+   * An existing path is never adopted, and nothing here removes it.
+   */
+  createDirectoryExclusive(dir: string): 'created' | 'exists';
   sleep(ms: number): Promise<void>;
   /** A cancellable timer: cancelling it must leave nothing pending (a lone timer must not keep the process alive after the work is done). */
   timer(ms: number): { readonly promise: Promise<void>; cancel(): void };
   now(): number;
 }
 
+/**
+ * `rootPid` for "no postmaster PID is known" (the server never started, or never exposed one). It can never match a process, and nothing in this module treats it as a PID to act on:
+ * without a recorded creation time the root is not identified by PID at all (G-1 / H1), so this value only has to be a number that no process has.
+ */
+export const NO_ROOT_PID = -1;
+
 export interface ShutdownPlan {
   readonly rootPid: number;
-  /** Creation time of the postmaster, recorded right after it started. Without it a reused PID could be mistaken for it. */
+  /**
+   * Creation time of the postmaster, recorded right after it started. PID + creation time is the ONLY way the root is recognised by PID: when it is undefined (it was never observed alive)
+   * the PID proves nothing — a reused PID could be a foreign process — so the root is then recognised only like any other server process (name + data directory in its command line).
+   */
   readonly rootCreated: number | undefined;
   readonly dataDir: string;
   readonly port: number;
@@ -112,7 +127,8 @@ export class OwnershipTracker {
   private claims(p: ProcessInfo): boolean {
     const { rootPid, rootCreated, processName, dataDir } = this.plan;
     if (this.plan.baseline.has(keyOf(p))) return false;
-    if (p.pid === rootPid && (rootCreated === undefined || p.created === rootCreated)) return true;
+    // G-1 / H1: a PID alone is never evidence of ownership (PIDs are reused). The root is claimed by PID only together with the creation time recorded while it was alive.
+    if (rootCreated !== undefined && p.pid === rootPid && p.created === rootCreated) return true;
     if (p.name !== processName) return false;
     if (mentionsDirectory(p.command, dataDir)) return true;
     // a descendant: its parent PID is one of ours and it was created after that parent (a reused parent PID of a later, unrelated process fails the second condition for old ones)
@@ -197,7 +213,8 @@ export async function shutdownAndRemove(plan: ShutdownPlan, os: ShutdownOs): Pro
       const alive = tracker.alive(list);
       if (alive.length === 0 || os.now() >= deadline) break;
       for (const p of alive) {
-        if (p.name !== plan.processName && p.pid !== plan.rootPid) continue;
+        // the name filter is bypassed only for the recorded root, which is identified by PID + creation time (G-1 / H1: a bare PID never bypasses it)
+        if (p.name !== plan.processName && !(plan.rootCreated !== undefined && p.pid === plan.rootPid)) continue;
         if (await os.killExact(p)) ended.push(describe(p));
       }
       await os.sleep(plan.pollMs);

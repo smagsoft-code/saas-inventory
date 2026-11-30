@@ -5,7 +5,7 @@
  * of its output, not by an execution on Linux: it is unexecuted code until the remote CI runs it.
  */
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
@@ -108,6 +108,16 @@ export function createRealShutdownOs(options: RealOsOptions): ShutdownOs {
     },
     removeDirectory: options.removeDirectory,
     directoryExists: (dir) => existsSync(dir),
+    createDirectoryExclusive(dir) {
+      // UA-03: NOT recursive — with `recursive: true` mkdir does not fail on an existing path and would stop being an exclusive claim. Only EEXIST means "somebody else's"; every other error propagates.
+      try {
+        mkdirSync(dir);
+        return 'created';
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'exists';
+        throw error;
+      }
+    },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     timer(ms) {
       let handle: NodeJS.Timeout | undefined;
