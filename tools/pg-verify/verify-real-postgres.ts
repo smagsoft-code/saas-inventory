@@ -45,6 +45,7 @@ import {
   removeDisposableDir,
   resolveDevDataDir,
 } from './env-guard';
+import { createDatabaseOnVerifiedServer, type PgClientLike } from './server-identity';
 
 // The disposable instance's port. Default 55450 (DEFAULT_TESTING_PORT); 55432 belongs to the persistent development database and is
 // refused by env-guard.ts, as are the other protected ports. Set PG_VERIFY_PORT to use another free, unprotected port.
@@ -164,9 +165,18 @@ async function startEmbedded(): Promise<DisposableServer> {
     library.process = undefined; // verified stopped: nothing for the library's exit hook to do
   };
   try {
-    // createDatabase opens a node-postgres client INSIDE this process (no child process): `pg` completes its connection parameters from process.env, so a PGOPTIONS
-    // left in the shell (e.g. `-c default_transaction_read_only=on`) would reach this session and make CREATE DATABASE fail. Same allow-list as initialise/start.
-    await withPostgresProcessEnv(() => embedded.createDatabase(DB_NAME));
+    // The node-postgres client lives INSIDE this process (no child process): `pg` completes its connection parameters from process.env, so a PGOPTIONS left in the shell (e.g.
+    // `-c default_transaction_read_only=on`) would reach this session and make CREATE DATABASE fail. Same allow-list as initialise/start, from the creation of the client to its end().
+    // The client connects to 127.0.0.1 EXPLICITLY (the library's createDatabase uses `localhost`) and the identity of the server is verified on that same connection before anything is created.
+    await withPostgresProcessEnv(async () => {
+      const client = embedded.getPgClient('postgres', '127.0.0.1') as unknown as PgClientLike;
+      await createDatabaseOnVerifiedServer(client, { dataDir: DATA_DIR, port: PORT, superuser: SUPERUSER }, DB_NAME, (closeError) => {
+        // secondary information: the main error is rethrown below; this failure is only recorded
+        const description = describeError(closeError);
+        recordFailure('CLEANUP', 'closing the identity-check client', description);
+        console.log(`  [FAIL] closing the identity-check client failed — ${description}`);
+      });
+    });
   } catch (error) {
     // the server is up and the directory exists: stop it safely before the original error propagates (a failing cleanup is reported, never allowed to replace the original)
     await stopReportingFailure(() => withPostgresProcessEnv(stop), (description) => {

@@ -317,10 +317,18 @@ describe('verify-real-postgres.ts uses the log (static: nothing is run)', () => 
     assert.ok(!/\blet failures\b/.test(source));
   });
 
-  it('exactly five emitters record a failure, once each: 1 CHECK, 2 STEP (non-zero exit, timeout), 2 CLEANUP (the two stops)', () => {
+  it('exactly six emitters record a failure, once each: 1 CHECK, 2 STEP (non-zero exit, timeout), 3 CLEANUP (the two stops and the secondary close error of the identity-check client)', () => {
     const calls = [...source.matchAll(/\brecordFailure\(\s*'(CHECK|STEP|CLEANUP)'/g)].map((m) => m[1] as FailureKind);
-    assert.equal(calls.length, 5);
-    assert.deepEqual([...calls].sort(), ['CHECK', 'CLEANUP', 'CLEANUP', 'STEP', 'STEP']);
+    assert.equal(calls.length, 6);
+    assert.deepEqual([...calls].sort(), ['CHECK', 'CLEANUP', 'CLEANUP', 'CLEANUP', 'STEP', 'STEP']);
+  });
+
+  it('the secondary close error is recorded as CLEANUP exactly once, from the onCloseError callback of createDatabaseOnVerifiedServer (never as an exception)', () => {
+    assert.equal([...source.matchAll(/recordFailure\('CLEANUP', 'closing the identity-check client'/g)].length, 1);
+    const callbackStart = source.indexOf('createDatabaseOnVerifiedServer(client');
+    const recorded = source.indexOf("recordFailure('CLEANUP', 'closing the identity-check client'");
+    assert.ok(callbackStart !== -1 && recorded > callbackStart, 'the record sits inside the call that receives the callback');
+    assert.equal([...source.matchAll(/recordFailure\('CLEANUP'/g)].length, 3);
   });
 
   it('the timeout records and THEN throws, and the exit-code path records nothing about the exception', () => {

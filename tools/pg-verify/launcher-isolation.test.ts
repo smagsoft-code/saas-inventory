@@ -33,12 +33,16 @@ describe('every launcher of embedded-postgres goes through the PostgreSQL allow-
     });
   }
 
-  it('verify-real-postgres.ts: createDatabase / dropDatabase / getPgClient (a node-postgres client in THIS process, which reads PGOPTIONS from process.env) sit inside withPostgresProcessEnv', () => {
-    const lines = code('verify-real-postgres.ts').split('\n');
-    const calls = lines.filter((line) => /\.(createDatabase|dropDatabase|getPgClient)\(/.test(line));
-    assert.ok(calls.length > 0, 'expected at least one createDatabase call to check');
-    for (const line of calls) {
-      assert.match(line, /withPostgresProcessEnv\(\s*\(\)\s*=>\s*\w+\.(createDatabase|dropDatabase|getPgClient)\(/, `outside the wrapper: ${line.trim()}`);
+  it("verify-real-postgres.ts: the library's createDatabase / dropDatabase are gone, and the node-postgres client (in THIS process, which reads PGOPTIONS from process.env) is created inside withPostgresProcessEnv, on 127.0.0.1", () => {
+    const source = code('verify-real-postgres.ts');
+    assert.ok(!/\.(createDatabase|dropDatabase)\(/.test(source), 'the library methods connect to `localhost` and create before the identity is known (A2)');
+    const lines = source.split('\n');
+    const clientLines = lines.map((line, index) => ({ line, index })).filter(({ line }) => /\.getPgClient\(/.test(line));
+    assert.equal(clientLines.length, 1, 'exactly one client is created');
+    for (const { line, index } of clientLines) {
+      assert.match(line, /getPgClient\('postgres', '127\.0\.0\.1'\)/, `not an explicit loopback client: ${line.trim()}`);
+      const before = lines.slice(Math.max(0, index - 4), index + 1).join('\n');
+      assert.match(before, /withPostgresProcessEnv\(async \(\) => \{/, `the client is created outside the wrapper: ${line.trim()}`);
     }
   });
 
@@ -105,6 +109,12 @@ describe("verify-real-postgres.ts run(): the pnpm steps get the 'pg-verify-step'
     }
     assert.ok(names.size >= 15, `only ${String(names.size)} override names found; the pattern no longer matches the source`);
     for (const name of names) assert.ok(allowed.has(name), `${name} is overridden by a step but not on the list`);
+  });
+
+  it('the earlier isolation stays: scrub before any step, PGOPTIONS client inside the PostgreSQL allow-list, and the verifier never mentions the F19 profile variable', () => {
+    assert.ok(source.indexOf('scrubParentOnlyVariables();') > -1 && source.indexOf('scrubParentOnlyVariables();') < source.indexOf("run('db:migrate (bootstrap, from empty)'"));
+    assert.match(source, /withPostgresProcessEnv\(async \(\) => \{\s*const client = embedded\.getPgClient\('postgres', '127\.0\.0\.1'\)/);
+    assert.ok(!source.includes('TEST_DB_PROFILE'));
   });
 });
 
