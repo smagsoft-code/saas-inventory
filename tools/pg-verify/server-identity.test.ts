@@ -447,6 +447,38 @@ describe('verify-real-postgres.ts integrates A1 and A2 (static: nothing is run)'
     assert.equal([...verify.matchAll(/assertNoPreexistingTestingDir\(/g)].length, 1);
   });
 
+  it('startExternal (failed-start cleanup): the cleanup exists right after the temporary directory, covers every step up to CREATE DATABASE, stops the server only when one may exist, and rethrows the original error', () => {
+    const body = verify.slice(verify.indexOf('async function startExternal'), verify.indexOf('async function startAttached'));
+    const at = (pattern: RegExp): number => body.search(pattern);
+    const mkdtemp = at(/mkdtempSync\(/);
+    const cleanup = at(/const cleanupAfterFailedStart = async/);
+    const tryOpen = at(/try \{\s*writeFileSync\(pwFile/);
+    const initdb = at(/call\('initdb'/);
+    const flag = at(/serverMayBeRunning = true;/);
+    const start = at(/call\('pg_ctl', \[[^\n]*'start'\]\);/);
+    const create = at(/admin\.unsafe\(`CREATE DATABASE/);
+    const catchStart = at(/\} catch \(error\) \{\s*await stopReportingFailure\(cleanupAfterFailedStart,/);
+    const returned = at(/return \{ stop \};/);
+    for (const [name, index] of Object.entries({ mkdtemp, cleanup, tryOpen, initdb, flag, start, create, catchStart, returned })) assert.ok(index !== -1, `startExternal: ${name} not found`);
+    // the means to clean up exist before anything else is created; every step, writeFileSync included, is inside the try; the handle is returned only after it
+    assert.ok(mkdtemp < cleanup && cleanup < tryOpen && tryOpen < initdb && initdb < flag && flag < start && start < create && create < catchStart && catchStart < returned);
+    // the server is stopped only if one may exist (the flag is raised right before the attempt to start it), and the directory is removed in every case, even if stopping throws
+    assert.match(body, /const cleanupAfterFailedStart = async \(\): Promise<void> => \{\s*try \{\s*if \(serverMayBeRunning\) stopServer\(\);\s*\} finally \{\s*removeRoot\(\);\s*\}\s*\};/);
+    // the normal shutdown is unchanged: stop the server, then delete the directory
+    assert.match(body, /const stop = async \(\): Promise<void> => \{\s*stopServer\(\);\s*removeRoot\(\);\s*\};/);
+    // the original error is rethrown after the cleanup, and the cleanup failure is only recorded
+    const catchBlock = body.slice(catchStart, returned);
+    assert.match(catchBlock, /recordFailure\('CLEANUP', 'cleaning up after a failed external start', description\);[\s\S]*?\}\);\s*throw error;\s*\}/);
+    assert.ok(!/\bstop\(\)/.test(catchBlock), 'the failed-start path never calls the success-path stop (no double close)');
+    // a failure to close the admin client after a failed CREATE is secondary too: recorded, and the creation error is the one rethrown
+    assert.match(body, /\} catch \(error\) \{\s*await stopReportingFailure\(\(\) => admin\.end\(\), \(description\) => \{\s*recordFailure\('CLEANUP', 'closing the external admin client after a failed start', description\);[\s\S]*?\}\);\s*throw error;\s*\}\s*await admin\.end\(\);/);
+    // D-1 and the existing properties still hold inside this function
+    assert.ok(!/DATA_DIR/.test(body) && !body.includes('removeDisposableDir('));
+    assert.equal([...body.matchAll(/CREATE DATABASE/g)].length, 1);
+    assert.equal([...body.matchAll(/mkdtempSync\(/g)].length, 1);
+    assert.equal([...body.matchAll(/rmSync\(root, \{ recursive: true/g)].length, 1);
+  });
+
   it('startEmbedded no longer creates the database with the library (no `localhost`, no create-before-identity) and goes through createDatabaseOnVerifiedServer', () => {
     const embeddedBody = verify.slice(verify.indexOf('async function startEmbedded'), verify.indexOf('async function startExternal'));
     assert.ok(embeddedBody.length > 0);

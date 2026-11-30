@@ -189,7 +189,7 @@ async function startEmbedded(): Promise<DisposableServer> {
   return { stop: () => withPostgresProcessEnv(stop) };
 }
 
-/** initdb/pg_ctl from a named PostgreSQL install, in a new temp directory; stops and deletes only that. */
+/** initdb/pg_ctl from a named PostgreSQL install, in a new temp directory; stops and deletes only that (also when the start fails midway). */
 async function startExternal(bin: string): Promise<DisposableServer> {
   if (process.env['PG_VERIFY_PORT'] === undefined || PROTECTED_PORTS.includes(PORT)) {
     throw new Error('PG_VERIFY_PG_BIN needs PG_VERIFY_PORT set to a free port that is not 5432, 55432, 55433 or 55440.');
@@ -205,25 +205,57 @@ async function startExternal(bin: string): Promise<DisposableServer> {
   const root = mkdtempSync(path.join(tmpdir(), 'saas-pgverify-'));
   const data = path.join(root, 'data');
   const pwFile = path.join(root, 'su.pw');
-  writeFileSync(pwFile, SUPERUSER_PASSWORD);
-  try {
-    call('initdb', ['-D', data, '-U', SUPERUSER, '-A', 'scram-sha-256', `--pwfile=${pwFile}`, '-E', 'UTF8', '--locale=C', '--no-sync']);
-  } finally {
-    rmSync(pwFile, { force: true });
-  }
-  call('pg_ctl', ['-D', data, '-o', `-p ${PORT} -c listen_addresses=127.0.0.1 -c fsync=off -c max_connections=100`, '-l', path.join(root, 'server.log'), '-w', '-t', '60', 'start']);
-  const admin = postgres(`postgresql://${SUPERUSER}:${SUPERUSER_PASSWORD}@127.0.0.1:${PORT}/postgres`, { max: 1 });
-  try {
-    await admin.unsafe(`CREATE DATABASE ${DB_NAME}`);
-  } finally {
-    await admin.end();
-  }
-  return {
-    stop: async () => {
-      spawnSync(exe('pg_ctl'), ['-D', data, '-m', 'immediate', '-w', '-t', '60', 'stop'], { env: clean, windowsHide: true });
-      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-    },
+  // The means to clean up exist from the moment `root` does. Only `root` (created just above, unique, inside the temp directory) is ever removed here.
+  const stopServer = (): void => {
+    spawnSync(exe('pg_ctl'), ['-D', data, '-m', 'immediate', '-w', '-t', '60', 'stop'], { env: clean, windowsHide: true });
   };
+  const removeRoot = (): void => {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  };
+  // The normal shutdown, exactly as before: stop the server, then delete the temporary directory.
+  const stop = async (): Promise<void> => {
+    stopServer();
+    removeRoot();
+  };
+  // A failed start: stop the server only if one may exist (set just before the attempt to start it), and delete the directory in every case, even if stopping throws.
+  let serverMayBeRunning = false;
+  const cleanupAfterFailedStart = async (): Promise<void> => {
+    try {
+      if (serverMayBeRunning) stopServer();
+    } finally {
+      removeRoot();
+    }
+  };
+  try {
+    writeFileSync(pwFile, SUPERUSER_PASSWORD);
+    try {
+      call('initdb', ['-D', data, '-U', SUPERUSER, '-A', 'scram-sha-256', `--pwfile=${pwFile}`, '-E', 'UTF8', '--locale=C', '--no-sync']);
+    } finally {
+      rmSync(pwFile, { force: true });
+    }
+    serverMayBeRunning = true; // from here a postmaster may exist even if pg_ctl reports a failure (for instance `-w` timing out)
+    call('pg_ctl', ['-D', data, '-o', `-p ${PORT} -c listen_addresses=127.0.0.1 -c fsync=off -c max_connections=100`, '-l', path.join(root, 'server.log'), '-w', '-t', '60', 'start']);
+    const admin = postgres(`postgresql://${SUPERUSER}:${SUPERUSER_PASSWORD}@127.0.0.1:${PORT}/postgres`, { max: 1 });
+    try {
+      await admin.unsafe(`CREATE DATABASE ${DB_NAME}`);
+    } catch (error) {
+      // the creation failed: closing the client is secondary information and must never replace this error
+      await stopReportingFailure(() => admin.end(), (description) => {
+        recordFailure('CLEANUP', 'closing the external admin client after a failed start', description);
+        console.log(`  [FAIL] closing the external admin client after a failed start also failed — ${description}`);
+      });
+      throw error;
+    }
+    await admin.end();
+  } catch (error) {
+    // nothing has been handed to main() yet, so its finally cannot clean up: do it here, and let the ORIGINAL error propagate (a failing cleanup is reported, never allowed to replace it)
+    await stopReportingFailure(cleanupAfterFailedStart, (description) => {
+      recordFailure('CLEANUP', 'cleaning up after a failed external start', description);
+      console.log(`  [FAIL] cleaning up after a failed external start also failed — ${description}`);
+    });
+    throw error;
+  }
+  return { stop };
 }
 
 /** An already-running server, accepted only if it is loopback, not a protected port, a superuser login and completely fresh. */
