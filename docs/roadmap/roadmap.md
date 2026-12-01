@@ -387,7 +387,7 @@ explicit review/commit.
 
 ## Current status
 
-### Estado vigente — 2026-11-30 (repositorio) / 2026-11-25 (fases)
+### Estado vigente — 2026-12-01 (repositorio) / 2026-11-25 (fases)
 
 *Etiquetas de evidencia (definidas en [pending-register.md](pending-register.md), "Leyenda de procedencia"):* `[V]` verificado
 en archivo/Git, `[X]` confirmado por revisión cruzada, `[C]` comunicado por el propietario sin evidencia primaria conservada,
@@ -395,8 +395,8 @@ en archivo/Git, `[X]` confirmado por revisión cruzada, `[C]` comunicado por el 
 
 - **Fases** `[V]`: FASE 0–18 implementadas y confirmadas en commits. **FASE 19: EN CURSO, NO COMPLETA.** FASE 20–24: **NO INICIADAS**.
   **FASE 20: NO APTA** para comenzar (ver el cierre de F19 y los criterios de entrada, más abajo). No se concede ninguna excepción de entrada.
-- **Repositorio** `[V]` (instantánea del 2026-11-30; la fuente es `git`): rama `develop`, HEAD `0b770b3`, 56 commits por delante del ref local
-  `origin/develop` (hubo un push previo; el estado actual del remoto no se verificó con `fetch`; ningún push es automático). El **código** del hardening de `tools/pg-verify` `PGV-HARDEN-A` está **commiteado e integrado en `develop`** (commits y estado: registro). Su evidencia es **unitaria y estática**: **no hay ninguna ejecución contra un PostgreSQL real registrada `[NV]`** y la entrada **sigue abierta**. La documentación que registra este estado (registro, este roadmap, `CLAUDE.md` y `tools/pg-verify/README.md`) aún no está commiteada.
+- **Repositorio** `[V]` (instantánea del 2026-12-01; la fuente es `git`): rama `develop`, HEAD `97d423b`, 58 commits por delante del ref local
+  `origin/develop` (hubo un push previo; el estado actual del remoto no se verificó con `fetch`; ningún push es automático). El **código** del hardening de `tools/pg-verify` `PGV-HARDEN-A`, incluido el `run()` asíncrono (`97d423b`), está **commiteado en `develop`**, y la sincronización documental anterior también (`7cae976`). Hay ejecuciones reales de `verify` contra un PostgreSQL desechable registradas: **2026-11-30 `FAIL`** (antes de `97d423b`) y **2026-12-01 `PASS`** (una sola, posterior). Eso no demuestra la causa de los fallos anteriores ni la repetibilidad, y la entrada **sigue abierta** (cifras, límites y puntos abiertos: [registro](pending-register.md), `PGV-HARDEN-A`). Si la actualización documental que recoge estas ejecuciones está commiteada: ver `git status` / `git log`.
 - **Trabajo posterior a FASE 18** (roles, onboarding/soporte, Kardex, ventas, rediseño UI/UX, …): implementado y con commits, **no validado
   formalmente** — véase "Work after FASE 18".
 - **Orden de trabajo del propietario dentro del cierre de FASE 19** `[C]` (indicado por el propietario el 2026-11-25; es una **orden
@@ -416,8 +416,8 @@ de cierre están en [pending-register.md](pending-register.md) (entre otros: `GA
 observabilidad es una inferencia `[INF]` y **no** levanta el bloqueo. **Hoy no existe ninguna dispensa**; una dispensa futura solo podría darla una decisión explícita del propietario,
 registrada como tal y con el riesgo aceptado nombrado (`ACCEPTED_RISK`), y, según la regla de evidencia del registro, un resultado `[C]` no cierra por sí solo un control de seguridad abierto.
 
-**Sin clasificar todavía por el propietario como bloqueantes o no** (no se da por cerrado ni se asume nada): `PGV-HARDEN-A` (código integrado en `develop` y verificado solo con pruebas unitarias y estáticas; **sin ejecución real contra PostgreSQL**; no cerrado), los dos fallos perdidos de la última corrida real de `verify`,
-y la retirada de `POST /auth/register` (implementación no autorizada). La herencia del entorno por los pasos `pnpm` de `verify` (`UA-10`) está **implementada** (lista de permitidos `pg-verify-step`, solo para `run()`; commit y estado: registro) y verificada solo con pruebas unitarias y estáticas (`fixed-pending-validation`); la clasificación del hallazgo por el propietario sigue pendiente y no se ha ejecutado ningún paso `pnpm` con ese entorno.
+**Sin clasificar todavía por el propietario como bloqueantes o no** (no se da por cerrado ni se asume nada): `PGV-HARDEN-A` (ejecuciones reales registradas: 2026-11-30 `FAIL` y 2026-12-01 `PASS`; en ambas el arranque, la creación de la base y el apagado recorrieron el camino de éxito; la del 30, con el `run()` síncrono anterior, tuvo pasos fallidos y ejercitó su registro, el resumen de fallos, la salida distinta de 0 y el apagado posterior; la del 01-12, con el `run()` asíncrono, recorrió solo el camino de éxito, sin pasos fallidos; no se probó ningún fallo de arranque, identidad, creación de la base o apagado, ni un timeout de paso o del ciclo de vida del servidor; **no cerrado**), los dos fallos perdidos de una corrida real de `verify` anterior a esas, comunicados el 2026-11-25 (registro, "Lost failures of the last real run of `verify`"),
+y la retirada de `POST /auth/register` (implementación no autorizada). La herencia del entorno por los pasos `pnpm` de `verify` (`UA-10`) está **implementada** (lista de permitidos `pg-verify-step`, solo para `run()`; commit y estado: registro); los pasos se ejecutaron con ese entorno en las dos ejecuciones reales, lo que **no cierra** el hallazgo (sigue en `fixed-pending-validation`), y su clasificación por el propietario sigue pendiente.
 
 **Criterios de entrada a FASE 20** (todos necesarios):
 
@@ -432,7 +432,7 @@ y la retirada de `POST /auth/register` (implementación no autorizada). La heren
 **Pendiente (no redactado a propósito):** los criterios técnicos detallados de observabilidad (criterios 3–5). Hoy solo existe la
 lista de alcance de la sección "Future phases"; escribirlos requiere decisiones y alcance aprobados por el propietario.
 
-### Verified status — 2026-10-26 *(histórico, conservado; lo vigente está en "Estado vigente — 2026-11-30 (repositorio) / 2026-11-25 (fases)" y en el registro)*
+### Verified status — 2026-10-26 *(histórico, conservado; lo vigente está en "Estado vigente — 2026-12-01 (repositorio) / 2026-11-25 (fases)" y en el registro)*
 
 > Este bloque es una **instantánea fechada**. Donde contradiga el "Estado vigente" o el registro (por ejemplo "FASE 19–24 not started", el
 > HEAD `2215f5d`, el cierre del 2026-10-26 de `PG-VERIFY-FULL-RUN` o de `GAP-F19-RLS-IDOR-DEPTH` "para las superficies listadas"), prevalecen
