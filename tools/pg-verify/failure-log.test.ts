@@ -352,6 +352,15 @@ describe('verify-real-postgres.ts uses the log (static: nothing is run)', () => 
     assert.match(source, /void runVerifier\(mainWithSummary, \(\) => failureLog\.count\);/);
   });
 
+  it('a failing exit status records once, in the branch after the timeout block, and run() has exactly those two emitters (never both for one step)', () => {
+    const runBody = source.slice(source.indexOf('async function run('), source.indexOf('async function main('));
+    assert.ok(runBody.length > 0);
+    assert.equal([...runBody.matchAll(/recordFailure\(\s*'STEP'/g)].length, 2);
+    assert.equal([...runBody.matchAll(/recordFailure\(/g)].length, 2);
+    // the timeout branch ends with a throw, so the status branch that follows it is never reached for a step that timed out
+    assert.match(runBody, /if \(timedOut\) \{[\s\S]*?throw new Error\([\s\S]*?\n {2}\}\s*if \(result\.status !== 0\) \{\s*recordFailure\('STEP'/);
+  });
+
   it('external commands keep inheriting stdio and no error message or command line is recorded', () => {
     assert.match(source, /stdio: 'inherit'/);
     assert.ok(!/recordFailure\([^)]*(error\.message|\.stderr|\.stdout|\.output)/.test(source));

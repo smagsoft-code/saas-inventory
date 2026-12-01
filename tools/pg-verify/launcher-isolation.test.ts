@@ -114,14 +114,37 @@ describe("verify-real-postgres.ts run(): the pnpm steps get the 'pg-verify-step'
     assert.match(runBody, /env:\s*buildChildEnv\('pg-verify-step',\s*systemBaselineOnly\(process\.env\),\s*env\)/);
     assert.ok(!/\.\.\.\s*process\.env/.test(runBody), 'run() spreads process.env');
     assert.equal((runBody.match(/process\.env/g) ?? []).length, 1, 'process.env appears once in run(): as the argument of systemBaselineOnly');
-    assert.equal((runBody.match(/spawnSync\(/g) ?? []).length, 1, 'run() is the only spawn of the pnpm steps');
+    assert.equal((runBody.match(/\brunStep\(/g) ?? []).length, 1, 'run() starts the pnpm steps once, through runStep');
   });
 
   it('no spawn of the verifier takes the whole environment: none spreads process.env or omits `env`', () => {
     assert.ok(!/\.\.\.\s*process\.env/.test(source), 'a spread of process.env remains in verify-real-postgres.ts');
-    const spawns = [...source.matchAll(/spawnSync\(([^;]*?)\);/gs)].map((m) => m[1] ?? '');
-    assert.equal(spawns.length, 3, 'run() (pnpm steps), startExternal call() (initdb/pg_ctl), startExternal stopServer() (pg_ctl stop)');
+    const spawns = [...source.matchAll(/\b(?:spawnSync|runStep)\(([^;]*?)\);/gs)].map((m) => m[1] ?? '');
+    assert.equal(spawns.length, 3, 'run() (pnpm steps, runStep), startExternal call() (initdb/pg_ctl), startExternal stopServer() (pg_ctl stop)');
     for (const body of spawns) assert.match(body, /env:\s*(clean|buildChildEnv\()/, `a spawn without an explicit allow-listed env: ${body.slice(0, 80)}`);
+    assert.ok(!/\b(?:spawn|exec|execFile|execSync|execFileSync|fork)\(/.test(source), 'no other way of starting a process in the verifier');
+  });
+
+  // The embedded server writes its log into a pipe that only this process drains: a step that blocks the event loop stops the draining (the behaviour is proven in step-runner.process.test.ts).
+  it('run() does not block the event loop: it is async, it has no synchronous child call, and EVERY call is awaited (an un-awaited one would overlap two steps)', () => {
+    assert.match(source, /async function run\(label: string, args: string\[\], env: Record<string, string>, [^\n]*\): Promise<void> \{/);
+    assert.ok(!/spawnSync|execSync|execFileSync/.test(runBody), 'a synchronous child call in run()');
+    assert.match(runBody, /const result = await runStep\('pnpm', args, \{/);
+    const calls = [...source.matchAll(/\brun\('/g)];
+    const awaited = [...source.matchAll(/\bawait run\('/g)];
+    assert.equal(calls.length, 8);
+    assert.equal(awaited.length, calls.length, 'a run() call is not awaited');
+    assert.match(source, /from '\.\/step-runner';/);
+  });
+
+  it('step-runner.ts keeps the guarantees: it never reads process.env, has no synchronous child call, and cannot create an undrained pipe for a step', () => {
+    const runner = code('step-runner.ts');
+    assert.ok(!/process\.env/.test(runner), 'the runner takes the environment it is given, nothing else');
+    assert.ok(!/spawnSync|execSync|execFileSync/.test(runner), 'a synchronous child call in the runner');
+    assert.match(runner, /readonly stdio: 'inherit' \| 'ignore';/);
+    assert.ok(!/'pipe'|'overlapped'/.test(runner));
+    const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> }).scripts;
+    assert.match(scripts['test'] ?? '', /step-runner\.process\.test\.ts/);
   });
 
   it('exactly eight run() calls remain, each with its explicit overrides', () => {

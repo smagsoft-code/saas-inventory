@@ -47,6 +47,7 @@ import {
   resolveDevDataDir,
 } from './env-guard';
 import { createDatabaseOnVerifiedServer, type PgClientLike } from './server-identity';
+import { runStep } from './step-runner';
 
 // The disposable instance's port. Default 55450 (DEFAULT_TESTING_PORT); 55432 belongs to the persistent development database and is
 // refused by env-guard.ts, as are the other protected ports. Set PG_VERIFY_PORT to use another free, unprotected port.
@@ -323,19 +324,20 @@ function check(label: string, condition: boolean, detail?: string): void {
 const STEP_TIMEOUT_MINUTES = Number(process.env['PG_VERIFY_STEP_TIMEOUT_MINUTES'] ?? '15');
 const INTEGRATION_TIMEOUT_MINUTES = Number(process.env['PG_VERIFY_INTEGRATION_TIMEOUT_MINUTES'] ?? '60');
 
-function run(label: string, args: string[], env: Record<string, string>, timeoutMinutes: number = STEP_TIMEOUT_MINUTES): void {
+/** Must be awaited, one step at a time. ASYNCHRONOUS on purpose: while a step runs the event loop has to keep reading the embedded server's log pipe (step-runner.ts). */
+async function run(label: string, args: string[], env: Record<string, string>, timeoutMinutes: number = STEP_TIMEOUT_MINUTES): Promise<void> {
   console.log(`\n--- ${label} ---`);
-  const result = spawnSync('pnpm', args, {
+  const result = await runStep('pnpm', args, {
     cwd: API_DIR,
     stdio: 'inherit',
     // UA-10: an allow-list, not the whole shell: operating-system essentials from the shell plus this step's explicit overrides (child-env.ts, profile 'pg-verify-step').
     env: buildChildEnv('pg-verify-step', systemBaselineOnly(process.env), env),
     shell: true,
-    timeout: timeoutMinutes * 60_000,
+    timeoutMs: timeoutMinutes * 60_000,
     killSignal: 'SIGKILL',
   });
   // Only the error CODE is kept (never the message, which can carry the command line): a spawn error is described by it, a timeout by ETIMEDOUT.
-  const errorCode = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  const errorCode = result.errorCode;
   const timedOut = errorCode === 'ETIMEDOUT';
   if (timedOut) {
     // recorded exactly once, HERE, before the throw: the exception that follows is only the reason of the abort, never a second record
@@ -404,14 +406,14 @@ async function main(): Promise<void> {
 
     section('2. Migrations from an EMPTY database');
     // Bootstrap run: a new database; also creates the incremental login and narrows the Drizzle grants.
-    run('db:migrate (bootstrap, from empty)', ['run', 'db:migrate'], WRAPPER_BOOTSTRAP_ENV);
+    await run('db:migrate (bootstrap, from empty)', ['run', 'db:migrate'], WRAPPER_BOOTSTRAP_ENV);
 
     section('3. Re-running migrations (must be a safe no-op, not corrupt/duplicate anything)');
-    run('db:migrate (bootstrap, second run)', ['run', 'db:migrate'], WRAPPER_BOOTSTRAP_ENV);
-    run('db:migrate (incremental, as the limited login)', ['run', 'db:migrate'], WRAPPER_INCREMENTAL_ENV);
+    await run('db:migrate (bootstrap, second run)', ['run', 'db:migrate'], WRAPPER_BOOTSTRAP_ENV);
+    await run('db:migrate (incremental, as the limited login)', ['run', 'db:migrate'], WRAPPER_INCREMENTAL_ENV);
 
     section('4. Bootstrapping app_tenant / app_platform / app_public_resolver / app_import_worker / app_event_processor role passwords');
-    run('db:bootstrap-dev-roles', ['run', 'db:bootstrap-dev-roles'], {
+    await run('db:bootstrap-dev-roles', ['run', 'db:bootstrap-dev-roles'], {
       MIGRATOR_BOOTSTRAP_DATABASE_URL: MIGRATOR_URL,
       APP_TENANT_PASSWORD,
       APP_PLATFORM_PASSWORD,
@@ -427,14 +429,14 @@ async function main(): Promise<void> {
     await verifyPermissionsCatalog();
 
     section('9. Running the demo seed against the real database (exercises app_tenant + RLS end to end)');
-    run('db:seed', ['run', 'db:seed'], {
+    await run('db:seed', ['run', 'db:seed'], {
       MIGRATOR_BOOTSTRAP_DATABASE_URL: MIGRATOR_URL,
       DATABASE_URL: APP_TENANT_URL,
     });
     await verifySeedResult();
 
     section('10. Resetting and re-seeding the demo tenant (exercises the RLS-scoped DELETE path)');
-    run('db:reset-demo', ['run', 'db:reset-demo'], {
+    await run('db:reset-demo', ['run', 'db:reset-demo'], {
       MIGRATOR_BOOTSTRAP_DATABASE_URL: MIGRATOR_URL,
       DATABASE_URL: APP_TENANT_URL,
       // Diagnostic (D-8E.14): if the script is still alive after it finished, it prints Node's active resources.
@@ -470,8 +472,8 @@ async function main(): Promise<void> {
     // migration SQL over the whole shared database and deadlock with parallel files) one at a time.
     // With a filter, a phase with no matching file is not an error.
     const noTests = TEST_FILTER.length > 0 ? ['--passWithNoTests'] : [];
-    run('test:integration', ['run', 'test:integration', ...TEST_FILTER, ...noTests], integrationEnv, INTEGRATION_TIMEOUT_MINUTES);
-    run('test:integration:serial', ['run', 'test:integration:serial', ...TEST_FILTER, ...noTests], integrationEnv, INTEGRATION_TIMEOUT_MINUTES);
+    await run('test:integration', ['run', 'test:integration', ...TEST_FILTER, ...noTests], integrationEnv, INTEGRATION_TIMEOUT_MINUTES);
+    await run('test:integration:serial', ['run', 'test:integration:serial', ...TEST_FILTER, ...noTests], integrationEnv, INTEGRATION_TIMEOUT_MINUTES);
   } finally {
     section('Stopping PostgreSQL (data directory is wiped — persistent: false)');
     // A failing stop never replaces an error already in flight and is counted as a failed check (FASE 19, block 3).
