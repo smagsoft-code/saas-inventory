@@ -1,0 +1,20 @@
+#!/bin/sh
+# Privacy guard (REV-05 / U1): refuses a push that would publish protected strings, and non-fast-forward updates of the protected branch.
+# FAIL CLOSED: if Node.js or the guard is missing, the push is rejected. It reads the ref updates from stdin (Git passes them) through `exec`.
+# Enable once per clone:   pnpm hooks:install     (git config core.hooksPath .githooks)
+# The patterns live OUTSIDE the repository, in <git-common-dir>/privacy-guard/ (see tools/privacy-guard/README.md). Bypass is Git's own `git push --no-verify`.
+# A linked worktree is protected ONLY if its checkout contains this file (an old checkout does not); see docs/security/privacy-guard.md.
+here=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || {
+  echo "privacy-guard: cannot locate the hooks directory; the push was REJECTED." >&2
+  exit 1
+}
+cli="$here/../tools/privacy-guard/cli.mjs"
+if ! command -v node >/dev/null 2>&1; then
+  echo "privacy-guard: Node.js was not found in PATH; the push was REJECTED. Install Node.js (>=20) or fix the PATH, then push again." >&2
+  exit 1
+fi
+if [ ! -f "$cli" ]; then
+  echo "privacy-guard: tools/privacy-guard/cli.mjs was not found; the push was REJECTED. Restore it from Git." >&2
+  exit 1
+fi
+exec node "$cli" pre-push "$@"

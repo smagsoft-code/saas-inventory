@@ -29,6 +29,14 @@ Guidelines:
 - Write the message in the imperative mood ("add tenant guard", not "added tenant guard").
 - Never force-push shared branches; never commit secrets.
 
+## Local Git hooks (once per clone)
+
+- `pnpm hooks:install` sets `core.hooksPath` to `.githooks`: the `pre-commit` secret scan and the `pre-push` privacy guard.
+- The privacy guard refuses a push that would publish protected strings and any non-fast-forward update of `develop`. Its patterns are **not** in the repository: see
+  [docs/security/privacy-guard.md](docs/security/privacy-guard.md) and [tools/privacy-guard/README.md](tools/privacy-guard/README.md).
+- A linked worktree is protected only if its checkout contains `.githooks/pre-push`. Do not publish from a worktree that does not.
+- Never use `--no-verify` to get past a rejection.
+
 ## Pull requests
 
 - Target `develop` (or `main` only for hotfixes).

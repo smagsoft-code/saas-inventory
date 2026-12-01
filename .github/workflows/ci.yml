@@ -365,3 +365,26 @@ jobs:
 
       - name: Scan the checked-out tree
         run: node tools/secret-scan/cli.mjs --mode working-tree --quiet
+
+  # REV-05 / U1: tests of the privacy guard (the pre-push hook). Synthetic tokens only; no PostgreSQL, no install, no secret, no network beyond the checkout.
+  # The protected strings are NOT in the repository, so CI cannot run the guard against them: it proves the TOOL (including the symbolic-link case that the
+  # Windows development account cannot run). See docs/security/privacy-guard.md.
+  privacy-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Tool versions
+        run: |
+          git --version
+          node --version
+
+      - name: Privacy guard tests
+        run: node --test --test-reporter=spec tools/privacy-guard/guard.test.mjs tools/privacy-guard/push.test.mjs
