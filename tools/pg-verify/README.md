@@ -165,6 +165,10 @@ pnpm --filter @saas-inventory/pg-verify test:embedded     # opt-in: the init/rec
 > and the shutdown that follows. **2026-12-01** used the asynchronous `run()`: every step finished correctly, so it went through the success path only and no step failed. A failed step is not a failure of the server's lifecycle. This README does not claim that a failure
 > of startup, identity verification, database creation or shutdown, a timeout of a step or of the server's lifecycle, the exclusivity of the `mkdir` claim between simultaneous runs, the library's exit hook, the external and attached modes,
 > POSIX or PostgreSQL 16.15 have been demonstrated, nor that the result repeats or that the cause of the earlier failures is proven. The entry is **not closed**.
+>
+> **Unit, typecheck and lint validation (2026-12-01, `4874f43`).** Separate from the real runs above: `pnpm --filter @saas-inventory/pg-verify test` (615 tests in 92 suites, 0 failed, 0 skipped), `typecheck` and `lint` all ended with exit code 0, with the output preserved outside the repository
+> (figures and provenance: register entry `PGV-HARDEN-A`, "Reproducible local validation (2026-12-01)"). It covers only the 17 files of the `test` script. `test:embedded`, `test:qa-readonly` and `verify` were **not** run in it, and it is not a validation against PostgreSQL.
+> Repeating the real run, fault injection and the external and attached modes were not among the closing criteria of the entry and are not made requirements here. The owner's decisions on `UA-01` to `UA-10`, on the ten open points and on whether `PGV-HARDEN-A` and `UA-10` block FASE 19 are still pending.
 
 **Steps run without blocking the event loop (`97d423b`).** `run()` awaits `runStep` (`step-runner.ts`, `spawn`). In embedded mode the server's log is a pipe that only the verifier's own process reads; with the earlier `spawnSync` the event loop was frozen for the
 whole step. Node now keeps serving the event loop, so that log is drained while the steps run, integration included. That this was the cause of the 2026-11-30 failures is **probable, not demonstrated** (see the register). Known limit: with `shell: true`, a step
