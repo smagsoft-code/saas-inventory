@@ -9,6 +9,20 @@ a separate, later decision and is **not** part of this control.
 The protected strings are deliberately **not written in this repository** (not here, not in the tool, not in the tests). They are held outside the versioned tree, in the Git common directory.
 Reference for the tool itself: [tools/privacy-guard/README.md](../../tools/privacy-guard/README.md).
 
+## History cleanup — scope decided by the owner (D6, 2026-12-01)
+
+The owner decided the **scope** of a future cleanup of the local history. This is a scope decision: it is **not** an authorization to rewrite anything, and no rewrite has been authorized or done.
+
+1. A future rewrite may affect **only the local commits that are not yet published** on the remote. Everything already published is kept intact: no rewriting of published commits.
+2. No `git push --force`, no `--force-with-lease` and no equivalent operation. Publishing must never need to overwrite the remote.
+3. `origin/develop` (the local tracking ref) is **not** assumed to be the current state of the remote. Before U3 (the rewrite) the real state of the remote must be verified by a separately authorized procedure; until then which commits are published is not established.
+4. The commits that are local and the commits that are published must be identified exactly (from that verified state) before anything is rewritten.
+5. For every local commit that is eventually rewritten, evidence of the old-hash to new-hash mapping must be kept.
+6. The documents that cite a hash that changes (this repository's `CLAUDE.md`, the register and the roadmap cite several) must be updated.
+7. The backups created in U2 (outside the repository) stay untouched.
+
+Relation to earlier decisions: the owner's decision to keep the already published Git history (no `git filter-repo`/BFG), recorded for the QA credentials in [qa-credential-rotation.md](qa-credential-rotation.md), is neither revoked nor extended by D6; D6 also keeps published history intact. D6 does **not** decide what to do if a protected string were found in already published history: that would need a new owner decision. Status of the control and open items: [pending-register.md](../roadmap/pending-register.md), `PRIVACY-GUARD`.
+
 ## Status — what is and is not demonstrated
 
 - Implemented in `4874f43`: unit tests and integration tests with synthetic tokens (a real `git push` against local bare remotes, a linked worktree, a bare repository, damaged patterns files, tool failures, limits, interruptions and the read-only audit mode). The CI job `privacy-guard` is **defined** to run the same tests (it is the only place the symbolic-link case would run, because the Windows development account cannot create links); **it has not been shown to run** (the commit message says "has not run yet").

@@ -670,12 +670,21 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   - Reproducible execution of the tests (`pnpm test:privacy-guard`); other clients, clones and machines; the three linked worktrees.
 - **Consequence to keep visible `[C]`, from `privacy-guard.md`:** with the patterns installed, the local history of `develop` is reported as rejected by the guard, so a push of `develop` would be refused until the owner decides what to do with the history. Cleaning the history is a separate decision, not authorized and not part of this control.
 - **No ADR** records this control or its branch policy (no non-fast-forward on `develop`). Whether it needs one is the owner's decision.
+- **Owner decision D6 — scope of a future history cleanup (2026-12-01; communicated by the owner `[C]`; a scope decision, NOT an authorization to rewrite, and no rewrite has been done):**
+  1. A future rewrite affects **only the local commits that are not yet published** on the remote; published history is kept intact (no rewriting of published commits).
+  2. No `push --force`, `push --force-with-lease` or equivalent.
+  3. `origin/develop` is **not** assumed to be the current state of the remote. The real state of the remote must be verified by a separately authorized procedure **before U3**; until then which commits are published is not established (the local ref is only a hint, and no `fetch` has been run).
+  4. The local and the published commits must be identified exactly from that verified state before anything is rewritten.
+  5. Evidence of the old-hash to new-hash mapping is kept for every local commit that is eventually rewritten.
+  6. The documents that cite a hash that changes (`CLAUDE.md`, this register, `roadmap.md`) must be updated.
+  7. The backups created in U2 (outside the repository) stay untouched.
+  - **Relation to earlier decisions:** the decision to keep the already published history (no `git filter-repo`/BFG) recorded in [qa-credential-rotation.md](../security/qa-credential-rotation.md) is neither revoked nor extended; D6 also preserves published history. D6 does **not** decide what to do if a protected string were found in already published history (that would need a new owner decision), and it does not decide **whether or when** to rewrite. U3 stays blocked until its own conditions are met (an independent second copy with compared hashes, a restoration rehearsal, the verified state of the remote, and the owner's other pending decisions).
 - **Status:** `open` — implemented, with historical `[C]` test evidence only, and with the hook's effect on a real push and the CI job `NV`. **Not closed.** The owner has **not** classified it as blocking or not blocking for FASE 19, and this entry does not do so. FASE 19 remains in progress and not complete; FASE 20 is not authorized to start.
 - **Evidence and owner decisions proposed for considering closure (not an approved closure criterion):** the owner has not set a closing criterion for this entry, and none of the following is a requirement; they are what would make a later closure decision better informed.
   1. Reproducible output of the tests (`pnpm test:privacy-guard`), preserved outside the repository with its command, HEAD and exit code.
   2. A first verifiable run of the CI job `privacy-guard` (it can only run after a publication, which depends on the decision on the history).
   3. A verification of the hook's behaviour on a push, in whatever way the owner authorizes.
-  4. The owner's decision on the history that contains the protected strings, and the owner's classification of this entry as blocking or not blocking for FASE 19.
+  4. The owner's decision on whether and when to execute a history cleanup (its scope is already fixed by D6: only local, unpublished commits), and the owner's classification of this entry as blocking or not blocking for FASE 19.
 
 ## B. Notifications / n8n
 
