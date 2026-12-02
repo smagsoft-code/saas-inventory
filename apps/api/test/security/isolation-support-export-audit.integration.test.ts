@@ -165,6 +165,12 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('support read audit — dow
         expect(res.body.includes(customerMarker), `${label}: the body carries no tenant data`).toBe(false);
         expect(res.body.toLowerCase().includes('simulated audit outage'), `${label}: the internal cause is not echoed`).toBe(false);
         expect(String(res.headers['content-type'] ?? ''), `${label}: no workbook is sent`).not.toContain('spreadsheetml');
+        // OBS-FASTIFY-INVALID-PAYLOAD (C-03): the error is a JSON envelope that no longer looks like the download the route had prepared.
+        expect(String(res.headers['content-type'] ?? ''), `${label}: the error is JSON`).toContain('application/json');
+        expect(res.headers['content-disposition'], `${label}: the error is not labelled as an attachment`).toBeUndefined();
+        const correlationId = String(res.headers['correlation-id'] ?? '');
+        expect(correlationId, `${label}: the Correlation-Id header is kept`).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+        expect(res.json(), `${label}: the ApiErrorShape contract, unchanged`).toEqual({ statusCode: 500, code: 'INTERNAL_ERROR', message: 'An unexpected error occurred.', correlationId });
       }
       const attempts = spy.mock.calls.filter(([e]) => e.actionCode === READ).length - attemptsBefore;
       expect(attempts, 'exactly one write attempt per refused read').toBe(3);

@@ -217,6 +217,12 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('support session — Kardex
       expect(res.statusCode, 'refused while the audit is down').toBe(500);
       expectNotAPdf(res, 'audit outage');
       expect(res.rawPayload.length, 'a small JSON error, not a document').toBeLessThan(1000);
+      // OBS-FASTIFY-INVALID-PAYLOAD (C-03): the error is a JSON envelope that no longer looks like the download the route had prepared.
+      expect(String(res.headers['content-type'] ?? ''), 'the error is JSON').toContain('application/json');
+      expect(res.headers['content-disposition'], 'the error is not labelled as an attachment').toBeUndefined();
+      const correlationId = String(res.headers['correlation-id'] ?? '');
+      expect(correlationId, 'the Correlation-Id header is kept').toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+      expect(res.json(), 'the ApiErrorShape contract, unchanged').toEqual({ statusCode: 500, code: 'INTERNAL_ERROR', message: 'An unexpected error occurred.', correlationId });
       for (const secret of [A.sku, A.orderNumber, A.orderId, 'simulated audit outage', 'kardex']) {
         expect(res.body.toLowerCase().includes(secret.toLowerCase()), `the error body leaks "${secret.slice(0, 14)}"`).toBe(false);
       }

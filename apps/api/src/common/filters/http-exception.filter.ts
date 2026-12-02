@@ -29,6 +29,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
 
     const body: ApiErrorShape = { statusCode, code, message, correlationId };
+    // OBS-FASTIFY-INVALID-PAYLOAD (C-03). A download route sets its file headers (Content-Type, Content-Disposition, sometimes
+    // Cache-Control) BEFORE returning its Buffer, and an interceptor that runs afterwards (the support read audit, fail-closed) can still
+    // reject. The response is then not sent yet but already carries those headers. Sending this JSON object under a non-JSON
+    // Content-Type makes Fastify throw FST_ERR_REP_INVALID_PAYLOAD_TYPE, and what finally reaches the client is the same envelope but
+    // still labelled as an attachment (and cacheable). The error is therefore normalised before it is sent: JSON, no download name, no
+    // inherited cache policy. Every other header (Correlation-Id, security headers) and the status are left untouched.
+    void response.removeHeader('content-disposition');
+    void response.removeHeader('cache-control');
+    void response.header('content-type', 'application/json; charset=utf-8');
     void response.status(statusCode).send(body);
   }
 }
