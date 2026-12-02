@@ -154,8 +154,8 @@ and get it agreed before implementing.
 ## Current project status
 
 > **Verified status — 2026-12-01** `[V]` (read from Git and from the documents below on that date; **a snapshot, not a
-> source: `git` is the source for the repository state**). Branch `develop`, HEAD `97d423b`, 58 commits ahead of the local ref
-> `origin/develop` (the state of the remote was not verified with `fetch`; nothing is pushed automatically — §7.8). The code of the `tools/pg-verify`
+> source: `git` is the source for the repository state**). Branch `develop`, HEAD `e4af8587054dcb17b79bac8ceb5c09a7476bbee4` at the time of reading (before the commit that records this snapshot), 61 commits ahead of the **local** ref
+> `origin/develop`. The state of the remote was **not verified**: no `fetch` was run, so that number says nothing about the remote; nothing is pushed automatically — §7.8. A local `pre-push` guard against publishing protected strings was added after `97d423b` (`4874f43`); its status, test evidence and unverified items live only in the register (`PRIVACY-GUARD`) and it is not closed. The code of the `tools/pg-verify`
 > hardening `PGV-HARDEN-A`, including the asynchronous `run()` (`97d423b`), is **committed in `develop`**, and the previous synchronization of its documentation
 > is committed too (`7cae976`). Real embedded runs of `verify` against a disposable PostgreSQL are recorded: **2026-11-30 `FAIL`** (before `97d423b`) and
 > **2026-12-01 `PASS`** (one run, after it). That does not demonstrate the cause of the earlier failures or repeatability, and the entry **stays open**

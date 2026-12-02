@@ -22,6 +22,8 @@ Where this register cites "a paragraph of `CLAUDE.md`" by title (for example "St
 the local ref `origin/develop` (no `fetch`). The synchronization that the 2026-11-30 note calls "not committed yet" **is committed** (`7cae976`). Two real `verify` runs of `PGV-HARDEN-A` are now recorded in its entry (section D): **2026-11-30 `FAIL`** and
 **2026-12-01 `PASS`**; **the entry stays open**. The documentation update that records them was written before its own commit: `git status` / `git log` say whether it has been committed. `roadmap.md` ("Estado vigente") was synchronized afterwards, the same day, under a separate authorization.
 
+*Note (2026-12-01, later) — repository state `[V]` (read with `git` at that moment; a snapshot, `git` is the source):* branch `develop`, HEAD `e4af8587054dcb17b79bac8ceb5c09a7476bbee4` (before the commit that records this note), 61 commits ahead of the **local** ref `origin/develop`. That number counts against a local tracking ref; the state of the remote was **not verified** (no `fetch`). Since the note above, `4b6b5e2`, `4874f43` (the local pre-push guard: see `PRIVACY-GUARD`) and `e4af858` were committed. The earlier note stays as history.
+
 This register separates *implemented* work from *validated* work. An item is never closed here
 without evidence a reader can re-run. It is the starting point for the FASE 19 audit; it does not
 replace per-phase reports.
@@ -653,6 +655,27 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   `docs/decisions/0022-pricing-tiers-and-discount-approval.md` states the exception, its scope (by default the Administrador) and its audit trail (`requested_by == approved_by` in `audit_log`).
   **Second clause NOT demonstrated** — no evidence that the six documents were aligned; the wording drift is tracked as F6 audit item H5 (`H3-H6-LABELS`, open).
 - **Status:** `fixed-pending-validation` (was `open — needs an owner decision`).
+
+### PRIVACY-GUARD *(new, 2026-12-01 — local pre-push guard against publishing protected strings; implemented; `open`; not classified by the owner as blocking or not blocking)*
+
+*Identifier note:* the guard's own documents call it "REV-05 / U1". That "U1" has nothing to do with the "U1–U4" of the reset-guard series (`F19-RESET-GUARD`). This entry is named `PRIVACY-GUARD` to avoid the collision; `REV-05` is not defined anywhere else in the repository.
+
+- **What exists `[V]`** (`git`, code and documents): commit `4874f430cdfc1a9d419c7fbcd51c1e0e989f4aef` (2026-12-01), `security(privacy-guard): add a pre-push guard against publishing protected strings`, 11 files: `.githooks/pre-push` (executable bit `100755` in the index), `tools/privacy-guard/` (`cli.mjs`, `guard.mjs`, `guard.test.mjs`, `push.test.mjs`, `test-helpers.mjs`, `README.md`), a job `privacy-guard` in `.github/workflows/ci.yml`, three scripts in `package.json`, `CONTRIBUTING.md` and `docs/security/privacy-guard.md`. It is the only commit that touches the tool.
+- **What it does, and no more:** the hook refuses a push when an object it would send contains one of a set of protected strings, and refuses a non-fast-forward update of `refs/heads/develop`. It fails closed. The strings are held outside the repository (`<git-common-dir>/privacy-guard/`) and are deliberately not written in this register. It removes nothing from the history. Operations, limits and bypasses: [privacy-guard.md](../security/privacy-guard.md) (they are not repeated here).
+- **Local configuration `[V]`** (read-only `git config --get core.hooksPath`, 2026-12-01, last reading): `core.hooksPath` is `.githooks` in the main clone. This shows that the hook is **configured** there; it does **not** show that it works. It says nothing about other clones or worktrees (at the time of writing, the three linked worktrees contain no `.githooks/pre-push`).
+- **Test evidence `[C]`:** the message of `4874f43` reports **145 tests, 144 passed locally and 1 skipped** (the symbolic-link case, which the development account cannot create). The figure comes from that commit message. **No output of that run is preserved** (no log, no exit code, no evidence directory) and it has not been reproduced since. A static count of test declarations is not comparable with the figure and is not used against it. It is a communicated result, not a reproducible proof, and it closes no control.
+- **NOT VERIFIED `[NV]`:**
+  - **Effective behaviour of the hook on a real push:** no push to the real remote has been made. The documents report that the audit mode and the real shim, fed with the description of a push, **rejected the 59 local commits that existed at that moment** and accepted the clean prefix and the published base; that check has no preserved output (`[C]`, not a reproducible proof).
+  - **The CI job `privacy-guard`:** the commit message says it "has not run yet"; no later evidence exists.
+  - Reproducible execution of the tests (`pnpm test:privacy-guard`); other clients, clones and machines; the three linked worktrees.
+- **Consequence to keep visible `[C]`, from `privacy-guard.md`:** with the patterns installed, the local history of `develop` is reported as rejected by the guard, so a push of `develop` would be refused until the owner decides what to do with the history. Cleaning the history is a separate decision, not authorized and not part of this control.
+- **No ADR** records this control or its branch policy (no non-fast-forward on `develop`). Whether it needs one is the owner's decision.
+- **Status:** `open` — implemented, with historical `[C]` test evidence only, and with the hook's effect on a real push and the CI job `NV`. **Not closed.** The owner has **not** classified it as blocking or not blocking for FASE 19, and this entry does not do so. FASE 19 remains in progress and not complete; FASE 20 is not authorized to start.
+- **Evidence and owner decisions proposed for considering closure (not an approved closure criterion):** the owner has not set a closing criterion for this entry, and none of the following is a requirement; they are what would make a later closure decision better informed.
+  1. Reproducible output of the tests (`pnpm test:privacy-guard`), preserved outside the repository with its command, HEAD and exit code.
+  2. A first verifiable run of the CI job `privacy-guard` (it can only run after a publication, which depends on the decision on the history).
+  3. A verification of the hook's behaviour on a push, in whatever way the owner authorizes.
+  4. The owner's decision on the history that contains the protected strings, and the owner's classification of this entry as blocking or not blocking for FASE 19.
 
 ## B. Notifications / n8n
 

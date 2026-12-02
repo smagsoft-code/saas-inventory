@@ -11,11 +11,12 @@ Reference for the tool itself: [tools/privacy-guard/README.md](../../tools/priva
 
 ## Status — what is and is not demonstrated
 
-- Implemented and tested locally: unit tests and integration tests with synthetic tokens (a real `git push` against local bare remotes, a linked worktree, a bare repository, damaged patterns files, tool failures,
-  limits, interruptions and the read-only audit mode). The same tests run in CI (job `privacy-guard`; it is the only place the symbolic-link case runs, because the Windows development account cannot create links).
-- Checked on the real repository with the real patterns, **without publishing** (the audit mode and the real shim fed with the description of a push): the 59 local commits are **rejected**
-  (23 distinct file versions match), the clean prefix up to `03087f2` and the published base are **accepted**.
-- **Not demonstrated:** a real push to the real remote (none was made), other clients (GUI tools, IDE sync buttons that do not run hooks), other machines, and any clone that has not installed the hook.
+- Implemented in `4874f43`: unit tests and integration tests with synthetic tokens (a real `git push` against local bare remotes, a linked worktree, a bare repository, damaged patterns files, tool failures, limits, interruptions and the read-only audit mode). The CI job `privacy-guard` is **defined** to run the same tests (it is the only place the symbolic-link case would run, because the Windows development account cannot create links); **it has not been shown to run** (the commit message says "has not run yet").
+- **Test evidence is historical and communicated `[C]`:** the message of `4874f43` reports 145 tests, 144 passed and 1 skipped. No output of that run is preserved, and it has not been reproduced since. Figures and provenance: [pending-register.md](../roadmap/pending-register.md), `PRIVACY-GUARD` (they are not repeated here).
+- Reported as checked on the real repository with the real patterns, **without publishing** (the audit mode and the real shim fed with the description of a push), when 59 local commits existed: those commits were **rejected** (23 distinct file versions match), and the clean prefix up to `03087f2` and the published base were **accepted** `[C]`, with no preserved output. The local history has grown since.
+- **Configuration:** `core.hooksPath` is `.githooks` in the main clone (read on 2026-12-01). That shows the hook is configured there, **not** that it works.
+- **Not verified:** the effective behaviour of the hook on a real push; the CI job; reproducible execution of the tests.
+- **Not demonstrated:** a real push to the real remote (none was made), other clients (GUI tools, IDE sync buttons that do not run hooks), other machines, any clone that has not installed the hook, and the linked worktrees described below.
 
 ## Install and maintain
 
