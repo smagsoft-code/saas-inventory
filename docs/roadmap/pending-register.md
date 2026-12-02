@@ -283,11 +283,13 @@ improvement or limitation.
   | Structural | catalog checks (reported) | — | 45/45 RLS enabled + FORCE; each with an `app_tenant` `FOR ALL` policy on `app.tenant_id` | structural; does not replace dynamic proof |
   **Rollback/integrity:** the UPDATE and SELECT/DELETE suites compared the A/B snapshots of the 45 tables with the initial state — identical; no persistent change from
   the transactional fixtures (the committed twin tenants of each suite are kept by design, not cleaned). (Connection types: see the correction entry below.)
+  *[Update 2026-12-02: a snapshot taken after a rollback shows only that nothing persisted; it does not show that a statement was blocked. The evidence of blocking is the SQLSTATE in `rls-update-check` and the counts read inside the transaction in
+  `rls-select-delete-check`.]*
   **Criteria of `GAP-F19-RLS-IDOR-DEPTH` (state):** *demonstrated* — INSERT `WITH CHECK` 45/45; UPDATE `WITH CHECK` dynamic on the 33 reachable tables; DELETE
   isolation dynamic on the 12 tables with the privilege; SELECT isolation on the suite's tables (mixed-scope and no-context); structural policy/FORCE shape of 45/45
   (reported); the HTTP sweeps already recorded elsewhere in this register, for their listed surfaces only. *Partial* — UPDATE (12 tables) and DELETE (31 tables) are protected
   only by missing GRANT (a defensible design, but not an RLS proof, and a future GRANT would remove that protection without a failing test); SELECT dynamic proof is
-  not per-table for all 45 in a single suite. *Pending* — verification of the security attributes of the roles (`app_tenant` not superuser, no `BYPASSRLS`, no
+  not per-table for all 45 in a single suite. *[Correction 2026-12-02: of the 12 UPDATE tables, `order_items` is not protected only by a missing GRANT: it holds a column-level UPDATE. The 12 is the count without UPDATE on `tenant_id`.]* *Pending* — verification of the security attributes of the roles (`app_tenant` not superuser, no `BYPASSRLS`, no
   memberships) as an executable assertion; own-row UPDATE and own-row DELETE through a direct `app_tenant` connection (INSERT is already direct — see the correction entry); an owner decision on whether the GRANT-only tables
   need a guard that fails if a GRANT is added; HTTP surfaces outside the sweep (PDF exports, product images / QR management / roles-users admin, other reports,
   repeated-run stability); F6 H3–H6. **Not claimed:** that the 45 tables have complete dynamic evidence for SELECT, INSERT, UPDATE and DELETE. **State: `GAP-F19-RLS-IDOR-DEPTH`
@@ -303,6 +305,7 @@ improvement or limitation.
   12 exclusions by privilege (attribution limit: replica mode is a superuser device to separate RLS from `prevent_tenant_id_change`; a direct `app_tenant` login cannot reproduce it);
   SELECT/DELETE `rls-select-delete-check` 44/44 — A/B own/foreign/global rows on `event_outbox` and `audit_log`, no-context SELECT empty on 7 tables, DELETE foreign-refused + own-deleted on
   12 tables; `auth_refresh_tokens` and `event_outbox` DELETE `42501` = GRANT, not RLS; the other 33 tables have no DELETE privilege (GRANT only, no dynamic RLS evidence).
+  *[Correction 2026-12-02: "the other 33 tables" should read "the other 31": 33 is the total without DELETE, including the two tables just named.]*
   *Traceability result:* every table has an INSERT trace (I) and a SELECT trace (S1 `rls-sweep` for 36, S2 `multi-tenancy-rls` for 8 incl. `auth_refresh_tokens`, S3 for `event_outbox`);
   no table lacks a SELECT trace; `event_outbox` has the S3 one and the direct-connection read in `event-processor.integration.test.ts:333` (already cited in the static audit above — see the correction
   entry for what it does and does not prove); S1/S2 results were not re-verified in this pass.
@@ -313,12 +316,15 @@ improvement or limitation.
   *Connection types (fact in code).* **S1** `rls-sweep`, **S2** `multi-tenancy-rls` and **I** `rls-insert-check` connect **directly** with `getAppTenantClient()` (`TEST_APP_TENANT_DATABASE_URL`;
   I at `runInsert` → `appTenant.begin`). **U** `rls-update-check` and **S3** `rls-select-delete-check` use `f19_admin` with `SET LOCAL ROLE app_tenant` (U needs a superuser for `session_replication_role = replica`).
   The direct suites do **not** assert `current_user` inside the session: that the role is `app_tenant` is **inferred** from the URL that `target-guard.ts` requires to name `app_tenant`.
+  *[Correction 2026-12-02 (static read of the current code): **I does assert identity** — `rls-insert-check` checks `current_user` and `session_user` inside `runInsert` (lines 229-235). **S1 and S2 do not**; for them the role is only inferred from the URL.
+  `target-guard.ts` checks the URL user name in the `f19` profile (`assertF19Url`) but **not** in the baseline profile (`assertBaseline`); under `pg-verify` the URL names `app_tenant` because the harness builds it that way.]*
   *UPDATE.* Direct, negative only (foreign rows → 0 rows, snapshot unchanged): S1 **26** tables with UPDATE privilege (25 whole-table + `order_items`, column-level only) and S2 **8** tables (7 `cases` +
   `auth_refresh_tokens`) = **34**; neither has a positive own-row UPDATE. S1's "move own rows to the other tenant" case is `P0001` (trigger), not RLS `WITH CHECK`. Suite **U** is a different count:
   **33** tables with UPDATE on `tenant_id`, dynamic `WITH CHECK` (`42501`, trigger silenced) vs trigger-active contrast (`P0001`), via `SET ROLE`. 34 (direct, foreign UPDATE 0 rows) and 33 (U, `tenant_id` change) are not the same set or the same property.
+  *[Correction 2026-12-02: "snapshot unchanged" applies to **S1 only**. S2's foreign UPDATE asserts an affected-row count of 0 and does **not** read the row back as tenant B after the UPDATE.]*
   *DELETE.* S1: **11** tables with DELETE, foreign DELETE → 0 rows, no positive own-row DELETE; its other tables prove `42501` (GRANT). S2: `tenant_logos` foreign DELETE → 0 rows; `warehouses`, `categories`,
   `brands`, `customers`, `users`, `tenant_settings` → `42501` (GRANT). S3 (via `SET ROLE`): **12** tables, foreign DELETE refused with the target intact **and** positive own-row DELETE with the other tenant intact — the only own-row DELETE
-  control anywhere. `auth_refresh_tokens` and `event_outbox` → `42501` (GRANT, S3-D). The 33 tables without DELETE give no independent dynamic RLS evidence.
+  control anywhere. [Update 2026-12-02: S3 is no longer the only own-row DELETE control; see "Direct own-row and no-context UPDATE / DELETE" below.] `auth_refresh_tokens` and `event_outbox` → `42501` (GRANT, S3-D). The 33 tables without DELETE give no independent dynamic RLS evidence.
   *INSERT.* I is a **direct** connection over 45 tables (the "direct-login suite for INSERT" is **not** pending); S2 also covers a foreign-tenant INSERT on `warehouses`.
   *Structural catalog assertion (already executed — not a general pending item).* U (`STRUCTURAL` block) and S3 query `pg_policy`/`pg_class` for the 45 tables. U asserts: RLS enabled and forced; exactly one policy applies to
   `app_tenant` or PUBLIC; `polcmd = '*'`; not PUBLIC; `WITH CHECK` present; `WITH CHECK` text identical to `USING`; the `WITH CHECK` text *contains* `app.tenant_id`. S3 asserts the same except the `WITH CHECK` points
@@ -329,6 +335,7 @@ improvement or limitation.
   (`app_event_processor` role, same file ~lines 319-326), which is not tenant isolation evidence. The mixed-scope own/foreign/global proof for `event_outbox` is S3 (via `SET ROLE`).
   *Pending (replaces the earlier wording).* Own-row **DELETE** through a direct `app_tenant` connection; own-row **UPDATE** through a direct `app_tenant` connection; optionally an explicit `current_user = 'app_tenant'` assertion in S1, S2 and I
   (only if the owner decides to strengthen that guarantee); full-expression check of the policy text (optional). **Retired as pending:** a direct-connection INSERT suite. **`GAP-F19-RLS-IDOR-DEPTH` stays OPEN; FASE 19 is NOT closed.**
+  *[Update 2026-12-02: the in-session `current_user` assertion is missing in **S1 and S2 only**, not in every direct suite (I has it). Own-row UPDATE / DELETE through a direct connection: see "Direct own-row and no-context UPDATE / DELETE" below.]*
 - **Full run of 2026-11-10 (`COMUNICADO`, pointer).** Four phases on F19 reported green (3,002 passed, 96 skipped, 0 failed; 154 file executions); full record, corrections and open items in the
   entry "Update 2026-11-10" of `PG-VERIFY-FULL-RUN`. It adds results for `rls-sweep`, `multi-tenancy-rls` and the HTTP `isolation-*` suites on F19, but as communicated figures without the original outputs. It does **not**
   decide the open items of this GAP (owner decisions, GRANT-only tables, HTTP surfaces without nominal tests, external SQL, F6/IMG H3–H6): **`GAP-F19-RLS-IDOR-DEPTH` stays OPEN; FASE 19 is NOT complete.**
@@ -340,10 +347,11 @@ improvement or limitation.
   connection, decision on the GRANT-only tables, HTTP surfaces outside the sweep, F6 H3–H6, a formal decision on whether the evidence suffices). All the RLS and HTTP figures in this entry are `[C]`
   (run by the owner, no primary output preserved) except where a line says that the assistant ran or read something.
   *[Update 2026-12-02: "role attributes as an executable assertion" is no longer missing, and some figures now have preserved output — see "Reconciliation of 2026-12-02" below. The status stays `open`.]*
+  *[Update 2026-12-02: a direct own-row UPDATE / DELETE test now exists and has one recorded run — see "Direct own-row and no-context UPDATE / DELETE" below. The formal status is unchanged: `open`.]*
 - **Reconciliation of 2026-12-02 — existing code and the preserved run of 2026-12-01** (documentation only: no test, lint, typecheck or database was run for it; nothing above is deleted; **no status changes**).
   - **`app_tenant` role assertion `[V]` (code, `git log`).** `apps/api/test/database/app-tenant-role-guard.ts`, `collectAppTenantRoleProblems` (added in `0144876`, 2026-11-13), reads the catalog and reports: the role not existing; a value other
     than expected for `rolcanlogin`, `rolsuper`, `rolbypassrls`, `rolinherit`, `rolcreaterole`, `rolcreatedb`; any direct membership (`pg_auth_members`); any effective membership (`pg_has_role … 'MEMBER'`). It has three consumers, each expecting no
-    problem: `rls-insert-check`, `rls-update-check` and `rls-select-delete-check`. This **supersedes** the earlier statements of this entry that the attributes are never asserted or that the executable assertion is pending (the static audit, the
+    problem: `rls-insert-check`, `rls-update-check` and `rls-select-delete-check`. *[Update 2026-12-02: since `77cceea`, `rls-own-row-direct` is a fourth consumer.]* This **supersedes** the earlier statements of this entry that the attributes are never asserted or that the executable assertion is pending (the static audit, the
     consolidation and the traceability bullets of 2026-11-06, and the 2026-11-25 status). **Limits:** it does **not** check that `app_tenant` owns no table, nor `rolreplication`; migration `0000` still declares no attributes.
   - **Source of the run figures `[V]`** (read by the assistant on 2026-12-02 from the preserved output, **outside the repository**, not reproducible from it): the 2026-12-01 `verify` run recorded in `PGV-HARDEN-A`, "Real runs"
     (`C:\Users\<you>\Documents\saas-inventory-evidence\pgv-harden-a-postcommit-20261201-121028\`): HEAD `97d423b` with a clean tree (preflight), embedded **PostgreSQL 18.4**, baseline profile, one run, exit code 0; parallel phase **71/71 files,
@@ -385,6 +393,30 @@ improvement or limitation.
   - **Still open (none closed here):** own-row UPDATE and own-row DELETE through a direct `app_tenant` connection; the decision on the GRANT-only tables; the table-ownership limitation above; F6-APR H3–H6; IMG-H3…H6 (`H3-H6-LABELS`);
     the depth of the QR, PDF and print surfaces and the other HTTP surfaces without sufficient evidence; validation on PostgreSQL 16.15 and on F19; repeatability; the formal decision on whether the evidence suffices.
     **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete and FASE 20 stays not eligible; `PRIVACY-GUARD` remains an independent blocker.**
+    *[Update 2026-12-02: of the items listed as still open here, direct own-row UPDATE / DELETE now has a test and one recorded run — next bullet. The formal status is unchanged.]*
+- **Direct own-row and no-context UPDATE / DELETE — suite and one preserved run, 2026-12-02** `[V]` (run by the assistant; output kept **outside the repository**, not reproducible from it; **no status changes**).
+  - **Suite:** `apps/api/test/database/rls-own-row-direct.integration.test.ts`, committed in `77cceea`. Direct `app_tenant` connection, no `SET ROLE`; `current_user` and `session_user` are asserted inside the transactions under test.
+  - **Run:** one `pg-verify verify` run on an embedded, disposable **PostgreSQL 18.4** (`127.0.0.1:55490`), filtered to this file. Status `COMPLETED`, exit code 0; **181/181 passed, 0 failed, 0 skipped**, each case listed in the log. Type check of the API `test` project and ESLint of
+    the file: exit code 0. The server shut down normally; the data directory was removed and no listener or new `postgres` process remained.
+  - **Which content was tested:** the run was made **before** the commit, at HEAD `2214f26` with the file untracked. The SHA-256 of the tested file, `7eacb65e80b1f33033ddd96a7411cfdae5a1da54d6ff5105b3d924ba4acdb599`, equals that of the Git blob in `77cceea`
+    (compare against the blob: a Windows checkout may rewrite line endings).
+  - **138 dynamic UPDATE / DELETE cases:** own-row UPDATE 34 tables; UPDATE with no tenant context 34 with `app.tenant_id` NULL and 34 with `''`; own-row DELETE 12 tables; DELETE with no tenant context 12 with NULL and 12 with `''`.
+  - **42 guards / preconditions — not dynamic isolation evidence:** session identity (1); structural catalog checks of the `app_tenant` attributes and memberships (1), of the exact 34 UPDATE / 12 DELETE privilege sets (1) and of the triggers that fire on
+    UPDATE / DELETE (1); non-vacuity of the fixtures, one per table (38).
+  - **1 final rollback check:** integrity only, **not** RLS evidence.
+  - **Evidence:** `C:\Users\<you>\Documents\saas-inventory-evidence\rls-own-row-direct-20261202-162915\`. `SHA256SUMS.txt` (24 entries, re-verified with 0 mismatches) has SHA-256 `b91b5ec29302f15c68eda54b57d67b1462357d81192dab27aad54c3dc2158d67`.
+  - **Incidents recorded in that directory:** the first launch of the run script failed at PowerShell parameter binding, before any of its statements ran, so `verify` was not started by it; after the run, one line of `30-summary.txt` had mixed in the serial
+    phase's "No test files found" message, and it was corrected, the correction noted in that file and the manifest regenerated.
+  - **Limits:** one run, no repeatability; not validated on PostgreSQL 16.15 or on F19; no negative control (not run against a deliberately weakened policy); UPDATE assigns **one column per table**; the own-row DELETE locates one childless row by key, so
+    the SELECT policy also applies; tables without the UPDATE / DELETE privilege are not covered (7 of the 45 have neither: `order_payments`, `inventory_transfer_receipt_items`, `inventory_transfer_receipts`, `inventory_movements`, `product_lots`,
+    `event_outbox`, `audit_log`); foreign-tenant UPDATE / DELETE is not exercised by this suite; the manifest fixes the files as they were left, in a local directory that remains writable.
+  - **Effect on earlier pending wording:** "own-row UPDATE / DELETE through a direct connection" (the 2026-11-06 bullets, the 2026-11-25 status and the "Reconciliation of 2026-12-02") is no longer a missing test or a missing run, **within the limits above**.
+    One run does not by itself satisfy the formal decision on whether the evidence suffices, which is still pending.
+  - **Review observations that stay open** (labels local to this entry's 2026-12-02 review; unrelated to other `D-n` labels of this register): **D-2** — snapshots taken after a rollback do not by themselves show that a statement was blocked;
+    **D-3** — S2 does not read the row back as tenant B after the foreign UPDATE; **D-4** — S1 and S2 do not assert the session identity, and the baseline target guard does not validate the URL user name.
+  - **Also still open:** repeatability; PostgreSQL 16.15 and F19; a negative control; UPDATE of more than one column per table; an own-row DELETE without the SELECT policy intervening; tables without the privileges; the decision on the GRANT-only tables;
+    the ownership of the 45 tenant-owned tables; F6 H3–H6, IMG H3–H6 and the HTTP, QR and PDF surfaces; the formal sufficiency decision. **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete; FASE 20 stays not eligible (blocked);
+    `PRIVACY-GUARD` remains an independent blocker.**
 
 ### AUDIT-RETENTION-AND-TENANT-VISIBILITY *(new, 2026-10-27 — PROPOSAL drafted, awaiting approval; nothing implemented)*
 
