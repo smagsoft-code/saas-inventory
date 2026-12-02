@@ -357,6 +357,9 @@ The direct suites do **not** assert `current_user` inside the session: that the 
 (An earlier version of this section listed I as `SET ROLE`; that was wrong.)
 - **I:** 45 POSITIVE + 45 CONTROL + 45 NEGATIVE foreign `tenant_id` + 45 NEGATIVE no-context + 2 `NULL` (`audit_log`, `event_outbox`) + 5 guards. Rejection = `42501` with no constraint name,
   RLS attributed by exclusion (INSERT granted, no INSERT trigger, CONTROL valid). Only the NEGATIVE cases are isolation evidence.
+  *[Update 2026-12-02: "187/187" and "5 guards" describe the 2026-11-06 run. The current file has **189** tests (the same 182 table cases, 6 guards — one of them the `app_tenant` role assertion — and 1 final-state test). In the preserved run of
+  2026-12-01 (embedded PostgreSQL 18.4, baseline profile) it passed 189/189, and its **92 `[rls-insert]` lines** (45 foreign `tenant_id`, 45 no context, 2 `NULL`) each show SQLSTATE `42501`, `routine=ExecWithCheckOptions` and a row-level-security
+  policy violation of the table concerned: direct attribution for that run. Source, hashes and limits: pending register, `GAP-F19-RLS-IDOR-DEPTH`, "Reconciliation of 2026-12-02".]*
 - **U:** 33 tables with UPDATE on `tenant_id`. DYNAMIC: `session_replication_role = replica` silences `prevent_tenant_id_change` so the A→B change reaches RLS `WITH CHECK` (`42501`);
   CONTRAST with the trigger active: `P0001` (trigger, **not** RLS). **Attribution limit:** replica mode is a superuser-only device that isolates RLS from the trigger; it is not how
   `app_tenant` runs in production, and a direct `app_tenant` login cannot reproduce it. 12 tables are skipped (no UPDATE on `tenant_id`). LEGIT/CONTROL are not isolation proof.
@@ -420,6 +423,9 @@ The direct suites do **not** assert `current_user` inside the session: that the 
 - No table has a *complete* dynamic proof of all four operations (by construction, via privileges): do not read the INSERT column as per-table coverage of anything but INSERT.
 - Tables without an exact one-to-one correspondence: per-table **no-context** SELECT for `warehouses`/`auth_refresh_tokens` rests on S2 only, and for the 36 S1 tables on S1's no-context test;
   `event_outbox` has S3 plus the direct isolation read of `event-processor.integration.test.ts:333`; S1/S2 results were not re-verified in this pass.
+- **Cells corroborated by the preserved run of 2026-12-01** *(added 2026-12-02; the cells above are not rewritten; PostgreSQL 18.4 only, not 16.15 or F19)*: **INSERT (I)** — the NEGATIVE cases of all 45 rows are individually identified in the log.
+  **S1** (`rls-sweep`), **S2** (`multi-tenancy-rls`) and the `event-processor` file passed **as whole files**; that any single cell passed is an inference from that. **U** and **S3** cells are **not** corroborated: both suites are excluded from that
+  profile and their figures stay owner-reported.
 - **Per-operation coverage by connection type (static audit, 2026-11-06).** *UPDATE, direct, negative only* (foreign rows → 0 rows): S1 on 26 tables (25 whole-table + `order_items`, column-level) and S2 on 8
   (`warehouses`, `categories`, `brands`, `customers`, `users`, `tenant_settings`, `tenant_logos`, `auth_refresh_tokens`) = 34; **no positive own-row UPDATE** in either. This 34 is **not** the 33 of U: U tests
   the `tenant_id` change (`WITH CHECK`, trigger silenced vs active) on 33 tables via `SET ROLE`. *DELETE:* S1 11 tables and S2 `tenant_logos` — foreign DELETE → 0 rows, **no** positive own-row DELETE (direct);
@@ -432,6 +438,9 @@ The direct suites do **not** assert `current_user` inside the session: that the 
 (2) Dynamic UPDATE `WITH CHECK`: 33 tables (a direct login cannot silence the trigger). (3) Dynamic DELETE: 12 tables; own-row DELETE only via `SET ROLE`. (4) SELECT evidence is spread over S1/S2/S3 and its
 per-table trace is the table above. (5) `app_tenant` attributes are observed (owner-reported) but not declared in a migration nor asserted by an automated test. **Pending:** own-row DELETE and own-row UPDATE
 through a direct connection; optionally an explicit `current_user` assertion in S1/S2/I. **`GAP-F19-RLS-IDOR-DEPTH` stays OPEN; FASE 19 is NOT closed.**
+*[Update 2026-12-02, supersedes the second half of limitation (5): the attributes and memberships of `app_tenant` **are** asserted by an automated check, `collectAppTenantRoleProblems` (`apps/api/test/database/app-tenant-role-guard.ts`, added
+2026-11-13), used by I, U and S3. They are still not declared in a migration. The check does **not** verify that `app_tenant` owns no table; and the `pg-verify` ownership check ("tables are owned by app_migrator") queries `tenants` only, so it does
+not demonstrate the ownership of the 45 tenant-owned tables (pending).]*
 
 ### Full run of 2026-11-10 (`COMUNICADO`)
 
@@ -460,6 +469,7 @@ on F19 by this run. The matrix rows keep the evidence class recorded with each o
   the other 31 tables have no dynamic DELETE evidence. Structural: 45/45 RLS + FORCE + `FOR ALL` policy on `app.tenant_id` (not dynamic proof). A/B snapshots unchanged.
   Connection types (corrected): U and S3 use `f19_admin` + `SET ROLE app_tenant`; INSERT (I), `rls-sweep` and `multi-tenancy-rls` connect directly — see the section above. **Not claimed:** complete dynamic evidence of
   SELECT/INSERT/UPDATE/DELETE for all 45 tables. Pending: executable role-attribute verification, own-row DELETE/UPDATE through a direct connection, the GRANT-only tables' decision. The GAP stays open; FASE 19 is not closed.
+  *[Update 2026-12-02: the executable role-attribute verification now exists (see "Limitations kept open" above); the other items remain pending.]*
 - **Ledger — beyond order and return references:** transfer codes, import numbers and typed reasons were attacked over HTTP (`ISO-LED-08…12`);
   the typed reason of receipts / adjustments is shown as written **by decision** (accepted risk). Attacked over HTTP in the
   third pass (`ISO-LED-13…18`): `sales-summary`, `payments` (+ export), `movements-summary`, `transfers-summary`, `imports-summary`, the transfers
@@ -470,6 +480,11 @@ on F19 by this run. The matrix rows keep the evidence class recorded with each o
 - Surfaces outside the mandatory list: product images, QR management, customers CRUD beyond their export, roles/users
   admin, reports other than payments/movements/inventory summary, the public QR resolver (covered by 5S).
 - **PDF** exports (`format=pdf`) — only `xlsx` downloads were parsed and inspected.
+  *[Update 2026-12-02 — the two bullets above ("Surfaces outside the mandatory list" and "PDF") are partly out of date; they are kept as history of the 2026-10-26 sweep. Product images (`isolation-product-images`) and users / roles
+  (`isolation-users-roles`) now have HTTP isolation suites, and aggregate reports and the product catalogue have cases in `ISO-LED-13…16` and `ISO-LED-19…20`. QR has one cross-tenant case in `test/qr/qr.integration.test.ts` (get, revoke, resolve-by-code → 404; its title also names "list",
+  which the body does not exercise). Some PDF output **is** inspected in this document (`LED-05`, `LED-09`, `LED-17`, `SUP-29…31`). These files passed as whole files in the preserved run of 2026-12-01 (figures only in the pending register,
+  "Reconciliation of 2026-12-02"). **Not claimed:** that any of these surfaces is covered. The depth of the suites was not reviewed; QR beyond that case, the other PDF exports and print views, customers CRUD beyond their export and repeated runs
+  stay open.]*
 - The **asynchronous Import Worker** claim/processing over HTTP: job state and results are covered; cross-tenant claiming of
   the worker's own DB role is covered at database level by `import-worker.integration.test.ts`, not re-probed here.
 - Time-based session expiry, rate limiting and brute force (existing tests cover expiry; no new probe).

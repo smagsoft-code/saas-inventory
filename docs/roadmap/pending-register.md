@@ -335,9 +335,56 @@ improvement or limitation.
 - **Sub-status of the HTTP sweep (not the status of this GAP):** `closed-with-evidence` `[C]` — closed according to figures communicated by the owner, not independently verified (see the next bullet) — **for the listed HTTP surfaces and the stated probes only.** Not covered, and therefore still
   open under FASE 19: PDF exports, product images / QR management / roles-users admin / other reports,
   repeated-run stability. **This is not "tenant isolation validated" for the whole system, and FASE 19 is not complete.**
+  *[Update 2026-12-02: the list of uncovered surfaces is partly out of date — see "Reconciliation of 2026-12-02" below. The text is kept as written.]*
 - **Status of `GAP-F19-RLS-IDOR-DEPTH` as a whole (2026-11-25): `open`.** Its open items are the ones listed above (role attributes as an executable assertion, own-row UPDATE/DELETE through a direct
   connection, decision on the GRANT-only tables, HTTP surfaces outside the sweep, F6 H3–H6, a formal decision on whether the evidence suffices). All the RLS and HTTP figures in this entry are `[C]`
   (run by the owner, no primary output preserved) except where a line says that the assistant ran or read something.
+  *[Update 2026-12-02: "role attributes as an executable assertion" is no longer missing, and some figures now have preserved output — see "Reconciliation of 2026-12-02" below. The status stays `open`.]*
+- **Reconciliation of 2026-12-02 — existing code and the preserved run of 2026-12-01** (documentation only: no test, lint, typecheck or database was run for it; nothing above is deleted; **no status changes**).
+  - **`app_tenant` role assertion `[V]` (code, `git log`).** `apps/api/test/database/app-tenant-role-guard.ts`, `collectAppTenantRoleProblems` (added in `0144876`, 2026-11-13), reads the catalog and reports: the role not existing; a value other
+    than expected for `rolcanlogin`, `rolsuper`, `rolbypassrls`, `rolinherit`, `rolcreaterole`, `rolcreatedb`; any direct membership (`pg_auth_members`); any effective membership (`pg_has_role … 'MEMBER'`). It has three consumers, each expecting no
+    problem: `rls-insert-check`, `rls-update-check` and `rls-select-delete-check`. This **supersedes** the earlier statements of this entry that the attributes are never asserted or that the executable assertion is pending (the static audit, the
+    consolidation and the traceability bullets of 2026-11-06, and the 2026-11-25 status). **Limits:** it does **not** check that `app_tenant` owns no table, nor `rolreplication`; migration `0000` still declares no attributes.
+  - **Source of the run figures `[V]`** (read by the assistant on 2026-12-02 from the preserved output, **outside the repository**, not reproducible from it): the 2026-12-01 `verify` run recorded in `PGV-HARDEN-A`, "Real runs"
+    (`C:\Users\<you>\Documents\saas-inventory-evidence\pgv-harden-a-postcommit-20261201-121028\`): HEAD `97d423b` with a clean tree (preflight), embedded **PostgreSQL 18.4**, baseline profile, one run, exit code 0; parallel phase **71/71 files,
+    1282/1282 tests**; serial phase **3/3 files, 31/31 tests**. Between `97d423b` and `1a9e758`, under `apps/api` and `database`, only the HTTP error filter, its spec and two support suites changed (`git diff --name-only`).
+  - **SHA-256 baseline taken on 2026-12-02** (read-only; nothing was written in that directory). The directory held no hash manifest, so these values fix the files **as read on 2026-12-02** and **do not demonstrate their integrity between 2026-12-01 and that reading**.
+    `00-preflight-git.txt` `50d1eb980231e279d415ec3faf1b9af286dc913ab8fc2cb0a9c4fa043c729945`; `01-versions.txt` `685b084544566e4cd3a25842fe6cf92dfbf63c0cea4c274c1afd2cff52e47801`;
+    `04-verify-stdout.txt` `3da11e7e13bcc96e1c6197b8ed1358d0f8077bb8288f202fac2ea251fbdc84e6`; `05-exit-code.txt` `b259d9278dcd46079ed99cad46dff0ec0515aeba5b3a246689c90f0b10b2865e`.
+  - **File-level results read in the log `[V]`** (all tests of each file passed):
+
+    | File | Tests |
+    |---|---:|
+    | `test/database/rls-insert-check` | 189 |
+    | `test/database/rls-sweep` | 249 |
+    | `test/database/multi-tenancy-rls` | 36 |
+    | `test/database/migrations` | 8 |
+    | `test/events/event-processor` | 13 |
+    | `test/security/isolation-product-images` | 14 |
+    | `test/security/isolation-users-roles` | 16 |
+    | `test/security/isolation-reports-and-transfer-notes` | 6 |
+    | `test/qr/qr` | 22 |
+
+  - **INSERT `WITH CHECK`, individually identified `[V]`.** The log holds **92 `[rls-insert]` lines**: 45 distinct tables with a foreign `tenant_id`, the same 45 with no tenant context, and 2 with `tenant_id NULL` (`audit_log`, `event_outbox`).
+    All 92 show SQLSTATE `42501`, `routine=ExecWithCheckOptions` and a row-level-security policy violation naming the same table as the line. For this run the attribution to RLS is therefore direct, not only by exclusion; it supersedes, for this run
+    only, the 2026-11-06 remark that the diagnostic values were not inspected (that remark was about the owner's F19 run, whose output is still not available).
+  - **189 against 187.** The 187/187 of 2026-11-06 is kept as the figure of that run. The current file yields 189 by a static count: 45 × 4 table cases + 2 `NULL` cases + 6 guards + 1 final-state test (the role assertion is one of the guards).
+  - **Inferences `[INF]`, not individual results:** the POSITIVE and CONTROL cases, the guards (the `app_tenant` role assertion included) and the final-state test passed, because the whole file passed with no skip; the log shows no individual line for them.
+    The same holds for any single case inside the other files of the table, including the isolation read of `event-processor` cited above.
+  - **HTTP surfaces: what the preserved run supports, and no more.** *Product images* (`isolation-product-images`; from the test titles: cross-tenant list, upload, download and delete answered 404 with nothing changed, plus RBAC and anonymous cases).
+    *Users and roles* (`isolation-users-roles`; from the titles: cross-tenant role assignment, role read / edit / delete, listings, location assignments, `core.roles.assign`, deleted roles, mass assignment). *QR:* `test/qr/qr` (22 tests in the file) contains
+    one cross-tenant case; its body checks that another tenant gets 404 on get, revoke and resolve-by-code and that the owner still resolves (200). **Its title also names "list", which the body does not exercise.** This does not cover the QR surface
+    (bulk generation, location QR and public resolution were not reviewed for cross-tenant behaviour). *PDF:* the sweep matrix already records PDF assertions for some ledger, transfer and Kardex cases; that is not coverage of every PDF export or print view.
+    The depth of these suites was **not** reviewed, and the existence of a passing suite closes no surface.
+  - **Preserved structural checks of the same run `[V]`:** 45 tenant-owned tables, each with RLS enabled, FORCE and at least one policy; `app_tenant` without `BYPASSRLS`; no application role with `SUPERUSER`, `CREATEROLE` or `CREATEDB`;
+    `app_tenant` unable to disable RLS on, or drop the policy of, `warehouses`.
+  - **Limitation of `pg-verify` `[V]` (code; pending, not changed here):** the check printed as "tables are owned by app_migrator" (`tools/pg-verify/verify-real-postgres.ts`) queries the owner of **`tenants` only**, a platform-scoped table without RLS.
+    It does **not** demonstrate the ownership of the 45 tenant-owned tables.
+  - **Not covered by that run:** `rls-update-check` and `rls-select-delete-check` are excluded from the baseline profile, so UPDATE `WITH CHECK` and the S3 SELECT/DELETE figures remain `[C]`. Nothing here is a validation on PostgreSQL 16.15 or on F19,
+    and one run shows no repeatability.
+  - **Still open (none closed here):** own-row UPDATE and own-row DELETE through a direct `app_tenant` connection; the decision on the GRANT-only tables; the table-ownership limitation above; F6-APR H3–H6; IMG-H3…H6 (`H3-H6-LABELS`);
+    the depth of the QR, PDF and print surfaces and the other HTTP surfaces without sufficient evidence; validation on PostgreSQL 16.15 and on F19; repeatability; the formal decision on whether the evidence suffices.
+    **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete and FASE 20 stays not eligible; `PRIVACY-GUARD` remains an independent blocker.**
 
 ### AUDIT-RETENTION-AND-TENANT-VISIBILITY *(new, 2026-10-27 — PROPOSAL drafted, awaiting approval; nothing implemented)*
 
