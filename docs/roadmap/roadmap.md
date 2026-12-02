@@ -387,7 +387,7 @@ explicit review/commit.
 
 ## Current status
 
-### Estado vigente — 2026-12-01 (repositorio) / 2026-11-25 (fases)
+### Estado vigente — 2026-12-02 (repositorio) / 2026-11-25 (fases)
 
 *Etiquetas de evidencia (definidas en [pending-register.md](pending-register.md), "Leyenda de procedencia"):* `[V]` verificado
 en archivo/Git, `[X]` confirmado por revisión cruzada, `[C]` comunicado por el propietario sin evidencia primaria conservada,
@@ -395,8 +395,8 @@ en archivo/Git, `[X]` confirmado por revisión cruzada, `[C]` comunicado por el 
 
 - **Fases** `[V]`: FASE 0–18 implementadas y confirmadas en commits. **FASE 19: EN CURSO, NO COMPLETA.** FASE 20–24: **NO INICIADAS**.
   **FASE 20: NO APTA** para comenzar (ver el cierre de F19 y los criterios de entrada, más abajo). No se concede ninguna excepción de entrada.
-- **Repositorio** `[V]` (instantánea leída el 2026-12-01; la fuente es `git`): rama `develop`, HEAD `e4af858` (antes del commit que registra esta instantánea), 61 commits por delante del ref **local**
-  `origin/develop` (hubo un push previo; el estado actual del remoto **no se verificó** con `fetch`, por lo que esa cifra no dice nada sobre el remoto; ningún push es automático). Después de `97d423b` se añadieron `4b6b5e2`, `4874f43` (guardia local `pre-push`; véase `PRIVACY-GUARD` en el [registro](pending-register.md), no cerrada) y `e4af858`. El **código** del hardening de `tools/pg-verify` `PGV-HARDEN-A`, incluido el `run()` asíncrono (`97d423b`), está **commiteado en `develop`**, y la sincronización documental anterior también (`7cae976`). Hay ejecuciones reales de `verify` contra un PostgreSQL desechable registradas: **2026-11-30 `FAIL`** (antes de `97d423b`) y **2026-12-01 `PASS`** (una sola, posterior). Eso no demuestra la causa de los fallos anteriores ni la repetibilidad, y la entrada **sigue abierta** (cifras, límites y puntos abiertos: [registro](pending-register.md), `PGV-HARDEN-A`). Si la actualización documental que recoge estas ejecuciones está commiteada: ver `git status` / `git log`.
+- **Repositorio** `[V]` (instantánea leída el 2026-12-02; la fuente es `git`): rama `develop`, HEAD `84f2cb5` (antes del commit que registra esta instantánea), 65 commits por delante del ref **local**
+  `origin/develop` (hubo un push previo; el estado actual del remoto **no se verificó** con `fetch`, por lo que esa cifra no dice nada sobre el remoto; ningún push es automático). Después de `97d423b` se añadieron `4b6b5e2`, `4874f43` (guardia local `pre-push`; véase `PRIVACY-GUARD` en el [registro](pending-register.md), no cerrada) y `e4af858`. La instantánea anterior, cuyo HEAD base era `e4af858`, la registró `ff4bf89` (registro de `PRIVACY-GUARD` y actualización de las instantáneas); después se añadieron `ca8dc09` (decisión D6 del propietario), `adfd265` (corrección de cabeceras HTTP en errores de descarga) y `84f2cb5` (registro documental de ese cambio). El **código** del hardening de `tools/pg-verify` `PGV-HARDEN-A`, incluido el `run()` asíncrono (`97d423b`), está **commiteado en `develop`**, y la sincronización documental anterior también (`7cae976`). Hay ejecuciones reales de `verify` contra un PostgreSQL desechable registradas: **2026-11-30 `FAIL`** (antes de `97d423b`) y **2026-12-01 `PASS`** (una sola, posterior). Eso no demuestra la causa de los fallos anteriores ni la repetibilidad, y la entrada **sigue abierta** (cifras, límites y puntos abiertos: [registro](pending-register.md), `PGV-HARDEN-A`). Si la actualización documental que recoge estas ejecuciones está commiteada: ver `git status` / `git log`.
 - **Trabajo posterior a FASE 18** (roles, onboarding/soporte, Kardex, ventas, rediseño UI/UX, …): implementado y con commits, **no validado
   formalmente** — véase "Work after FASE 18".
 - **Orden de trabajo del propietario dentro del cierre de FASE 19** `[C]` (indicado por el propietario el 2026-11-25; es una **orden
@@ -432,7 +432,7 @@ la guardia local `pre-push` `PRIVACY-GUARD` (implementada en `4874f43`; efecto r
 **Pendiente (no redactado a propósito):** los criterios técnicos detallados de observabilidad (criterios 3–5). Hoy solo existe la
 lista de alcance de la sección "Future phases"; escribirlos requiere decisiones y alcance aprobados por el propietario.
 
-### Verified status — 2026-10-26 *(histórico, conservado; lo vigente está en "Estado vigente — 2026-12-01 (repositorio) / 2026-11-25 (fases)" y en el registro)*
+### Verified status — 2026-10-26 *(histórico, conservado; lo vigente está en "Estado vigente — 2026-12-02 (repositorio) / 2026-11-25 (fases)" y en el registro)*
 
 > Este bloque es una **instantánea fechada**. Donde contradiga el "Estado vigente" o el registro (por ejemplo "FASE 19–24 not started", el
 > HEAD `2215f5d`, el cierre del 2026-10-26 de `PG-VERIFY-FULL-RUN` o de `GAP-F19-RLS-IDOR-DEPTH` "para las superficies listadas"), prevalecen
