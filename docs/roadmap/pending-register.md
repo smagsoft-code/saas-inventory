@@ -1658,6 +1658,33 @@ IMG-H3…H6 stay open until the owner identifies their origin and scope. They ar
 - **Status:** `closed-with-evidence` — **schema/snapshot synchronisation only**. Not covered by this closure: the integration suite
   against a real database for the changed schema file, and everything under `MIG-IDENTITY-HISTORY`, which is unrelated to this item.
 
+### LOCAL-BACKUP-20261203 *(new, 2026-12-03, informational — a local backup and one restore test; it opens, closes and changes no status)*
+
+- **What was made `[V]`** (preserved summary, `%USERPROFILE%\Documents\saas-inventory-evidence\backup-u3-20261203T140458Z\`; finished 2026-12-03T14:08:49Z; HEAD
+  `ce8f0ef8a98d549667b7fcb297a50c1c9fac7df8`), on an external disk, under `D:\saas-inventory-backups\`:
+  - snapshot `u3-20261203T140458Z`: 8,131 files, 122,011,588 bytes; SHA-256 of its `INVENTORY.sha256`: `196e8b5b18a15f004b2de6f2d4bb0223a99398f9ac1c1677ef38abb368e6a14b`. It holds the Git common directory,
+    bundles (refs and stash), the four worktrees, the approved scratchpad scripts, patches of uncommitted changes and a copy of earlier evidence (245 files);
+  - copy of the earlier backup `u2-20261202T022959Z` (original on `H:\saas-inventory-backups\`), without its four `.env.example` files: 7,807 files, 117,073,250 bytes; SHA-256 of
+    `u2-20261202T022959Z.inventory.sha256`: `afa9101b32c9ede8a9143bc455cf4bf895f2eb6414ec0a7db7dcf67a015fe237`. SHA-256 of the original `SHA256SUMS` of that backup, as listed in that inventory:
+    `164ee4baeaa1b645cb237f53be27da572a63ee19540e1256ffb9cd6bb3e93486`;
+  - the summary records 0 failed checks and 0 evidence files excluded by the secret review (a heuristic: this does not prove the copy is free of secrets).
+  - SHA-256 of that `summary.txt`: `94ef89e8447de3c0f96f1fc273d2dac7d0fdfdd377daa2f7b92d30110c97696a`; of the script `backup-u3.mjs`: `d1acb9e851e1d5f113c29ed1d1e4f73593d0ce5d9173b4b29945c1c922ed634f`. That folder has no `SHA256SUMS` of its own.
+- **Re-verification after locking and remounting the disk `[V]`, output not preserved as a file:** u3 8,131/8,131 and u2 7,807/7,807, with no different, missing or unlisted file.
+- **Restore test of u3, first attempt: FAILED `[V]`** (`...\restore-test-20261203T141941Z\`; SHA-256 of `summary.txt`: `6036c2fb3ab1eb3cedd3176fe37537314c0a14bfca7886e1c5ae3844d0fd6b23`). The test script stopped while recording the original state,
+  on a `node_modules` junction of a temporary worktree (4 checks OK); the restore folder was not created. The script's pruning rule was corrected and the test was run again under a new authorization.
+- **Restore test of u3, second attempt: PASSED `[V]`** (one run; `...\restore-test-20261203T143034Z\`; finished 2026-12-03T14:31:11Z; 57 checks OK, 0 FAIL; SHA-256 of `summary.txt`: `6aa5117b503f99fb59474e75ef225f3e14e0f451c4319eb42697369296bcef4b`,
+  of `SHA256SUMS.txt`: `1233f942e45c730123aa49244a908b8a7ea13c4f4a0c2338e27e3b7dedf09337`). It showed: 8,102 files copied into the restore folder from the selected folders of the backup (not all of its 8,131 files), equal to the inventory before any edit; the four restored worktrees resolve inside the restore folder;
+  refs and stash equal to the recorded ones; `git fsck --full` without errors; statuses equal to the recorded ones plus the expected `.env.example` deletion; the saved patches byte-exact; a clone from the bundle and recovery of the stash from its bundle;
+  8 earlier evidence folders verified (115/115 entries); the original repository unchanged. The restore folder was deleted afterwards under a separate authorization; its absence was checked on 2026-12-03 `[V]`.
+- **Disk protection and health `[C]`** (output pasted or reported by the owner, not preserved as a file): the external disk was fully encrypted with BitLocker (XTS-AES 256, protection on); unlocking with the password and with the recovery key was reported as working;
+  custody of the recovery key was reported by the owner. SMART information was partial (reallocated and pending sectors unknown); the owner accepted that limit.
+- **Limits `[V]`/`[NV]`:** covers files and Git only. Not included: `.env*` files and secrets, databases, object storage, regenerable folders such as `node_modules`, the rest of the session scratchpad. Not tested `[NV]`: dependency install, build, tests or application start from the
+  restored copy; restoring the u2 folder; Git operations inside the restored evidence repositories; another machine. The three evidence folders named above are not inside the u3 snapshot; no other copy of them is recorded.
+- **Warnings.** Do **not** run steps 2 and 3 of the `RESTORE.md` of `u2-20261202T022959Z` (on either disk): its temporary-worktree `.git` pointers point into the original repository. The original on `H:` is unencrypted and on the same physical disk as the working copy.
+  Both backups contain the original history, including protected strings: they must not be uploaded to any cloud service or published.
+- **What this does not do.** It is **not** the F19 backup of `PG-VERIFY-FULL-RUN` and does not satisfy its `PENDIENTE` item *D. Preservation*. The `u3-...` snapshot name is unrelated to step `U3` of `PRIVACY-GUARD`; whether this copy and this restore test count towards the
+  conditions of that step is an owner decision, **not taken**. FASE 19 remains in progress and not complete.
+
 ## E. UI/UX redesign — declared finished, not matched to the written spec
 
 ### UIUX-SPEC-VS-IMPLEMENTATION — **decided 2026-10-26 (owner): option B**
