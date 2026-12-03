@@ -36,7 +36,7 @@ export const PERMISSION_LABELS: Record<string, PermissionLabel> = {
   'pricing.cost.view': { label: 'Ver costos y márgenes', help: 'Mostrar el costo de los productos y, con él, la ganancia de las ventas y el valor del inventario.' },
   'pricing.floor.view': { label: 'Ver el precio mínimo', help: 'Mostrar el precio mínimo al que se puede vender cada producto.' },
   'pricing.discount.request': { label: 'Solicitar descuentos especiales', help: 'Pedir aprobación para vender por debajo del precio base.' },
-  'pricing.discount.approve': { label: 'Aprobar descuentos especiales', help: 'Aprobar o rechazar las solicitudes de descuento y ver su reporte. No puede aprobar las suyas.' },
+  'pricing.discount.approve': { label: 'Aprobar descuentos especiales', help: 'Aprobar o rechazar las solicitudes de descuento, incluidas las propias, y ver su reporte.' },
   'pricing.policy.manage': { label: 'Configurar políticas de precios', help: 'Definir desde qué descuento se exige aprobación y el máximo descuento permitido.' },
   // Inventario
   'inventory.view': { label: 'Ver inventario', help: 'Consultar existencias, kardex y movimientos de todos los almacenes. No permite modificarlos.' },

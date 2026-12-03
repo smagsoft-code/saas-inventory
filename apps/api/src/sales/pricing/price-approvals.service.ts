@@ -66,9 +66,9 @@ function isUniqueViolation(error: unknown): boolean {
  *                                                  index `(tenant_id, order_item_id) WHERE status =
  *                                                  'pending'` is the DB backstop.
  * - approve  (`POST /price-approvals/:id/approve`) — `pricing.discount.approve`. Conditional
- *                                                  `UPDATE ... WHERE status = 'pending'`; the
- *                                                  requester can never approve their own request
- *                                                  (§49 / test P7).
+ *                                                  `UPDATE ... WHERE status = 'pending'`; any
+ *                                                  holder may resolve, their own request included
+ *                                                  (ADR-0022, amendment of 2026-10-26 / test P7).
  * - reject   (`POST /price-approvals/:id/reject`)  — `pricing.discount.approve`. Same conditional
  *                                                  update; a rejected request can never authorize a
  *                                                  confirm (§65 / test P12).
@@ -460,9 +460,9 @@ export class PriceApprovalsService {
 
   /** Writes a previously-computed price edit onto `order_items` and recomputes the parent order's
    * totals from every one of its lines — never just the edited one, since a multi-line order's
-   * other lines are untouched but still need to be summed. Only ever called while the order is
-   * `pending` (both call sites hold a lock that guarantees this — `request`'s own `orders` lock,
-   * `resolve`'s `price_approvals` CAS which cannot win against anything but a `pending` order). */
+   * other lines are untouched but still need to be summed. Meant only for a `pending` order. Both
+   * call sites hold the parent `orders` row lock (F6-H2 lock order). `request` checks the status on
+   * that locked row; `resolve` does not check it and relies on its request still being `pending`. */
   private async applyPriceEdit(
     tx: TenantTransaction,
     tenantId: string,
