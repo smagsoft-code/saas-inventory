@@ -1684,6 +1684,10 @@ IMG-H3…H6 stay open until the owner identifies their origin and scope. They ar
   Both backups contain the original history, including protected strings: they must not be uploaded to any cloud service or published.
 - **What this does not do.** It is **not** the F19 backup of `PG-VERIFY-FULL-RUN` and does not satisfy its `PENDIENTE` item *D. Preservation*. The `u3-...` snapshot name is unrelated to step `U3` of `PRIVACY-GUARD`; whether this copy and this restore test count towards the
   conditions of that step is an owner decision, **not taken**. FASE 19 remains in progress and not complete.
+- **Note 2026-12-03, later — second copy of the three evidence folders (it changes no status).** It supersedes the sentence above saying that no other copy of them is recorded. `[V]`: the folders `backup-u3-20261203T140458Z`, `restore-test-20261203T141941Z` and `restore-test-20261203T143034Z`
+  (10 files, 2,204,231 bytes) were copied once, under a separate authorization, to `D:\saas-inventory-backups\evidence-u3-20261203\` (36 checks passed). SHA-256 of its `SHA256SUMS.txt`: `bdf580dfcad893613d9cea334c9f3053a3b983d2b731b52a58c49f4e3310ee9a`.
+  Read back later the same day `[V]`, output not preserved as a file: 12/12 manifest entries equal, none different, missing or unlisted; the 10 evidence files equal to their sources. That the disk was reconnected between the copy and the read-back is `[INF]`, from the times of Windows partition events.
+  `copy-record.txt` inside that folder records only the checks made before it was written. The repository backup `u3` does not include commits later than `ce8f0ef`. Whether the external disk is kept in a different physical location from the working copy is `[NV]`; none is recorded. FASE 19 remains in progress and not complete.
 
 ## E. UI/UX redesign — declared finished, not matched to the written spec
 
