@@ -153,13 +153,14 @@ and get it agreed before implementing.
 
 ## Current project status
 
-> **Verified status — 2026-12-02** `[V]` (read from Git and from the documents below on that date; **a snapshot, not a
-> source: `git` is the source for the repository state**). Branch `develop`, HEAD `4e2d764f1f63d28a4462374427de199ffc9ffd9e` at the time of reading (before the commit that records this snapshot), 72 commits ahead of (and 0 behind) the **local** ref
+> **Verified status — 2026-12-03** `[V]` (read from Git and from the documents below on that date; **a snapshot, not a
+> source: `git` is the source for the repository state**). Branch `develop`, HEAD `ce30671c313180ec6b80664384955eb0fceb231e` at the time of reading (before the commit that records this snapshot), 80 commits ahead of (and 0 behind) the **local** ref
 > `origin/develop`, which was last updated on 2026-10-31 according to its reflog (an update by push). The state of the remote was **not verified**: no `fetch` was run, so that number says nothing about the remote; nothing is pushed automatically — §7.8. A local `pre-push` guard against publishing protected strings was added after `97d423b` (`4874f43`); its status, test evidence and unverified items live only in the register (`PRIVACY-GUARD`) and it is not closed. The code of the `tools/pg-verify`
 > hardening `PGV-HARDEN-A`, including the asynchronous `run()` (`97d423b`), is **committed in `develop`**, and the previous synchronization of its documentation
-> is committed too (`7cae976`). Real embedded runs of `verify` against a disposable PostgreSQL are recorded: **2026-11-30 `FAIL`** (before `97d423b`) and
-> **2026-12-01 `PASS`** (one run, after it). That does not demonstrate the cause of the earlier failures or repeatability, and the entry **stays open**
-> (figures, limits and open items: only in the register). Whether the update that records these runs is committed: see `git status` / `git log`.
+> is committed too (`7cae976`). Real embedded runs of `verify` against a disposable PostgreSQL are recorded: **2026-11-30 `FAIL`** (before `97d423b`),
+> **2026-12-01 `PASS`** (after it) and **2026-12-03 `PASS`** (one full run on `ce30671`). That does not demonstrate the cause of the earlier failures or
+> repeatability, and `PGV-HARDEN-A` and `PG-VERIFY-FULL-RUN` **keep their status** (figures, limits and open items: only in the register). Whether the
+> update that records these runs is committed: see `git status` / `git log`.
 
 **Phases.** FASE 0–18 are implemented. **FASE 19 (Security Hardening & Testing) is IN PROGRESS and NOT complete.**
 FASE 20–24 are not started, and **FASE 20 is not eligible to start** until FASE 19 is complete and reviewed and its own
