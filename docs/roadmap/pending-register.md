@@ -674,7 +674,7 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   `409` before any write while a request is pending; `422` without writing for a regular line; the line is read after the order lock; every `newPrice` change is audited (`order.line_price_changed`), not best-effort.
 - **Also corrected in the same work** (found in the N-1 review): the order screen kept the payment amount it had when mounted, so a total changed by a refresh would have left Confirm blocked (inferred from the code, not reproduced before the fix); the line was read before the order lock; the price change had no audit of the previous price; the DTO text implied a prior rejection.
 - **Checks `[V]`** (assistant's runs, 2026-12-03, on the uncommitted working tree over `ce70ae9`; only the `pg-verify` output was preserved as files): `apps/web` unit tests **138 files, 1012/1012**; `apps/api` `src/sales/pricing` unit tests 65/65; lint and typecheck of both apps, exit code 0.
-  The whole `apps/api` unit suite: **1669/1670, one failure** in `src/database/migration-integrity/ci-workflow.spec.ts` (expects 5 `node-version` entries in `ci.yml`, finds 6). Neither file is modified by this work; the Git history shows `ci.yml` last changed in `4874f43` and the spec before it, so it is read as pre-existing `[INF]` (not re-run on a clean tree). Not fixed here.
+  The whole `apps/api` unit suite: **1669/1670, one failure** in `src/database/migration-integrity/ci-workflow.spec.ts` (expects 5 `node-version` entries in `ci.yml`, finds 6). Neither file is modified by this work; the Git history shows `ci.yml` last changed in `4874f43` and the spec before it, so it is read as pre-existing `[INF]` (not re-run on a clean tree). Not fixed here. *[Update 2026-12-03: see `FINDING-CI-WORKFLOW-NODE-COUNT`.]*
   Embedded `pg-verify verify` (PostgreSQL 18.4, port 55490) filtered to `approval sales-exceptional-pricing sales-transition-concurrency sales-summary-exceptional isolation-seller-scope`: **Test Files 11 passed (11); Tests 141 passed (141)**; the serial phase matched no file; `COMPLETED`, exit 0.
   Evidence: `%USERPROFILE%\Documents\saas-inventory-evidence\apr-newprice-fix-20261203-115011\` (copies of the changed files, diff and output), `SHA256SUMS.txt` sha256 `23865bbe9d7a0e528abdf550d21cd40e936039bef5d6d2fcd19c8c0dbf0e132b`. The documents were edited after that run.
 - **Limits:** one run, PostgreSQL 18.4 only; not the full integration suite; no browser check. The read-after-lock test was not run against the previous code. API clients other than the web were not searched for.
@@ -822,6 +822,15 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   `docs/decisions/0022-pricing-tiers-and-discount-approval.md` states the exception, its scope (by default the Administrador) and its audit trail (`requested_by == approved_by` in `audit_log`).
   **Second clause NOT demonstrated** — no evidence that the six documents were aligned; the wording drift is tracked as F6 audit item H5 (`H3-H6-LABELS`, open).
 - **Status:** `fixed-pending-validation` (was `open — needs an owner decision`).
+
+### FINDING-CI-WORKFLOW-NODE-COUNT *(new, 2026-12-03 — found while checking `FINDING-APR-NEWPRICE-ROLLBACK`)*
+
+- **Found `[V]`:** `apps/api/src/database/migration-integrity/ci-workflow.spec.ts` expected 5 `node-version: 20` entries in `ci.yml` and found 6, so the `apps/api` unit suite failed (1669/1670 on the working tree of that finding).
+- **Cause `[V]` (Git history):** `4874f43` added the `privacy-guard` job to `ci.yml` and did not update the spec; the workflow had 5 entries in its parent and has 6 at `b6556a6`. The job is intentional: the commit message announces it and the workflow comments its purpose. It installs nothing, so the count of frozen installs stays 4.
+- **Correction:** the expectation is 6 and its comment names both jobs that install nothing. `ci.yml` was not changed.
+- **Checks `[V]`** (assistant's runs, 2026-12-03, on the uncommitted working tree over `b6556a6`; output not preserved as a file): `apps/api` unit suite **105 files, 1670/1670**; lint and typecheck of `apps/api`, exit code 0.
+- **Limits:** local run only. No GitHub Actions run was made or consulted, so nothing changes about the CI job of `PRIVACY-GUARD`, and that entry keeps its status.
+- **Status:** `fixed-pending-validation`. Closing it is the owner's decision.
 
 ### PRIVACY-GUARD *(new, 2026-12-01; updated 2026-12-02 — local pre-push guard against publishing protected strings; implemented; tests, real-pattern audits and a real `git push` in a disposable environment recorded; CI not run; `open`; **classified by the owner as BLOCKING for closing FASE 19**)*
 
