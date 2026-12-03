@@ -666,6 +666,10 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 - **Needed:** the owner's decision on the contract, then a change and an integration test that reads the line back after the request.
 - **Severity:** P2 (proposed). Not classified by the owner as blocking or not blocking for FASE 19.
 - **Status:** `open`.
+- **Update 2026-12-03 — reproduced `[V]`** (this supersedes "not reproduced" and "no integration test of the case was found" above): integration test `apps/api/test/sales/price-approval-defects-characterization.integration.test.ts`, embedded `pg-verify verify`
+  (PostgreSQL 18.4, port 55490), filtered to that file, on `da10b23` plus the then untracked test: 1 file, 2/2 passed, `COMPLETED`, exit 0. After a rejection, `newPrice` 100 (= `base_price`) answered `422`; read back from the database, the order stayed `pending` with line and total at 70, still exceptional,
+  the request `rejected@70`, and `confirm` answered `409`. Control: `newPrice` 85 answered `201` and was persisted. Evidence (assistant's run): `%USERPROFILE%\Documents\saas-inventory-evidence\apr-defects-20261203-112604\`,
+  `SHA256SUMS.txt` sha256 `c5c015618617c3cf909c705a7a2191bdbbe885f438c571157f2c23efc0d065aa`. The test passes **because** the defect is present: it is not a regression guard of a correct behaviour. It reproduced again in the run recorded in the next entry. The defect is **not** fixed.
 
 ### FINDING-APR-RESOLVE-ORDER-STATUS *(new, 2026-12-03 — found while correcting H5; potential risk, not part of H3–H6)*
 
@@ -676,7 +680,17 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 - **Options (proposed, none approved):** `resolve` requires a `pending` order; `confirm` cancels pending requests; or both.
 - **Needed:** an integration test with the policy off, and a correction if it reproduces.
 - **Severity:** P2 (proposed). Not classified by the owner as blocking or not blocking for FASE 19.
-- **Status:** `open` (`to-verify`).
+- **Status:** `open` (`to-verify`). *[Superseded by the updates below.]*
+- **Update 2026-12-03 — reproduced before the fix `[V]`:** same run and evidence as the reproduction of the previous entry (`apr-defects-20261203-112604`; the policy row was written directly to the disposable database). With the policy off, `confirm` answered `200` with a request still `pending`; approving it with
+  price 75 answered `200`, and the confirmed order read back with line, subtotal and total at 75, payments at 70 and the request `approved@75`. So no constraint, trigger or grant prevented the write in that run.
+- **Update 2026-12-03 — correction:** `resolve` now answers `409` to an **approval** when the locked order is not `pending`, before computing or writing anything. Rejecting stays allowed, and re-approving an already approved request stays idempotent. `confirm` and the policy were not changed, so an order can still be
+  confirmed with a request left `pending` when the policy is off. Unit tests added to `price-approvals.service.spec.ts`; the case in the integration test above now asserts the corrected behaviour (the file name still says "characterization", which now applies only to `FINDING-APR-NEWPRICE-ROLLBACK`).
+- **Checks `[V]`** (assistant's runs, 2026-12-03, on the uncommitted working tree over `da10b23`): `price-approvals.service.spec.ts` 45/45; lint and typecheck of `apps/api`, exit code 0 (output of these three not preserved as a file). Embedded `pg-verify verify` (port 55490) filtered to
+  `price-approval sales-exceptional-pricing sales-transition-concurrency f6-h2`: **Test Files 4 passed (4); Tests 45 passed (45)** (2 + 20 + 15 + 8); the serial phase matched no file; `COMPLETED`, exit 0. With the policy off, approving after `confirm`, with and without a price, answered `409` and changed nothing;
+  rejecting answered `200` and left the order unchanged. Evidence: `%USERPROFILE%\Documents\saas-inventory-evidence\apr-resolve-status-fix-20261203-113408\` (tested files, diff and output), `SHA256SUMS.txt` sha256 `71ee029d053ee4ef07d11798c0ed9bc2cc78fa54fbd84486afe394f1cf65b950`.
+  After that run, one alignment space was restored in a class comment of `price-approvals.service.ts`; the unit spec, lint and typecheck were run again (45/45, exit 0), `pg-verify` was not.
+- **Limits:** one run, PostgreSQL 18.4 only; not the full suite. The reproduction did not read events, audit rows or inventory movements, and the integration case does not either (the unit test asserts that no domain event is appended). A cancelled order is covered by the unit test only. No data was searched for sales already altered this way.
+- **Status:** `fixed-pending-validation`. Closing it is the owner's decision.
 
 ### FINDING-APPROVER-WAREHOUSE-WORKFLOWS *(new — result of the cross-seller attack matrix, no defect)*
 
