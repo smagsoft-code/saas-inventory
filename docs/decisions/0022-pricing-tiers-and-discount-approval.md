@@ -127,3 +127,32 @@ wants dual control must grant `pricing.discount.approve` only to people who do n
 requests. Tests `P7`/`P7b`/`P25` and the service spec encode the new rule; the older statements in
 `modules.md`, `security.md`, the F17 screen catalog and `CLAUDE.md` FASE 13 text are historical and
 carry a pointer to this amendment.
+
+## Amendment (2026-12-03): `newPrice` on `POST /price-approvals` — contract
+
+Owner decision. `POST /price-approvals` accepts an optional `newPrice` that proposes a different price for the line of a
+`pending` order. The behaviour existed in code without being recorded here, and a price at or above `base_price` could not
+be saved: the write was rolled back by the `422` that followed it (`FINDING-APR-NEWPRICE-ROLLBACK`). **No earlier rejection
+is required.** For a `newPrice` different from the line's current price:
+
+| Line before | Resulting price | Answer |
+| --- | --- | --- |
+| any | below `base_price` | price saved, request filed at that price — `201`, the approval (unchanged) |
+| exceptional | `base_price` or above | price saved, **no request** — `200` `{ outcome: 'price_updated', orderId, orderItemId, unitPrice, lineTotal, orderTotal }` |
+| not exceptional | `base_price` or above | nothing written — `422` |
+| a request for the line is `pending` | any | nothing written — `409` |
+
+Conditions of the decision:
+
+1. The line is read **after** the parent `orders` row is locked, so a call that waited behind another price change decides on
+   the new price.
+2. Every price change made through `newPrice` is audited in the same transaction (`order.line_price_changed`, with the
+   previous and new price, line total and order total). This audit is **not** best-effort: if it fails, nothing is saved.
+3. No new domain event: a `price_updated` answer publishes nothing.
+4. Unchanged: the permission `pricing.discount.request`, the seller scope (ADR-0040), the `max_price` ceiling and the
+   tenant hard floor. Earlier `rejected` or `approved` requests stay as history.
+
+Consequences: a holder of `pricing.discount.request` can take an exceptional line up to `max_price` without approval, as
+when negotiating at checkout. Repeating a call that answered `200` answers `422`, because the line is no longer exceptional.
+Whether this route must also require the order's location to be assigned to the caller is **not decided here**
+(`FINDING-APR-REQUEST-LOCATION-SCOPE` in the pending register).

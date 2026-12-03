@@ -669,7 +669,26 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 - **Update 2026-12-03 — reproduced `[V]`** (this supersedes "not reproduced" and "no integration test of the case was found" above): integration test `apps/api/test/sales/price-approval-defects-characterization.integration.test.ts`, embedded `pg-verify verify`
   (PostgreSQL 18.4, port 55490), filtered to that file, on `da10b23` plus the then untracked test: 1 file, 2/2 passed, `COMPLETED`, exit 0. After a rejection, `newPrice` 100 (= `base_price`) answered `422`; read back from the database, the order stayed `pending` with line and total at 70, still exceptional,
   the request `rejected@70`, and `confirm` answered `409`. Control: `newPrice` 85 answered `201` and was persisted. Evidence (assistant's run): `%USERPROFILE%\Documents\saas-inventory-evidence\apr-defects-20261203-112604\`,
-  `SHA256SUMS.txt` sha256 `c5c015618617c3cf909c705a7a2191bdbbe885f438c571157f2c23efc0d065aa`. The test passes **because** the defect is present: it is not a regression guard of a correct behaviour. It reproduced again in the run recorded in the next entry. The defect is **not** fixed.
+  `SHA256SUMS.txt` sha256 `c5c015618617c3cf909c705a7a2191bdbbe885f438c571157f2c23efc0d065aa`. The test passes **because** the defect is present: it is not a regression guard of a correct behaviour. It reproduced again in the run recorded in the next entry. The defect is **not** fixed. *[Superseded by the next update.]*
+- **Update 2026-12-03 — contract decided and implemented** (owner; [ADR-0022](../decisions/0022-pricing-tiers-and-discount-approval.md), amendment of 2026-12-03, which holds the contract; no earlier rejection required). `request` saves an exceptional line raised to `base_price` or above and answers `200` `price_updated`;
+  `409` before any write while a request is pending; `422` without writing for a regular line; the line is read after the order lock; every `newPrice` change is audited (`order.line_price_changed`), not best-effort.
+- **Also corrected in the same work** (found in the N-1 review): the order screen kept the payment amount it had when mounted, so a total changed by a refresh would have left Confirm blocked (inferred from the code, not reproduced before the fix); the line was read before the order lock; the price change had no audit of the previous price; the DTO text implied a prior rejection.
+- **Checks `[V]`** (assistant's runs, 2026-12-03, on the uncommitted working tree over `ce70ae9`; only the `pg-verify` output was preserved as files): `apps/web` unit tests **138 files, 1012/1012**; `apps/api` `src/sales/pricing` unit tests 65/65; lint and typecheck of both apps, exit code 0.
+  The whole `apps/api` unit suite: **1669/1670, one failure** in `src/database/migration-integrity/ci-workflow.spec.ts` (expects 5 `node-version` entries in `ci.yml`, finds 6). Neither file is modified by this work; the Git history shows `ci.yml` last changed in `4874f43` and the spec before it, so it is read as pre-existing `[INF]` (not re-run on a clean tree). Not fixed here.
+  Embedded `pg-verify verify` (PostgreSQL 18.4, port 55490) filtered to `approval sales-exceptional-pricing sales-transition-concurrency sales-summary-exceptional isolation-seller-scope`: **Test Files 11 passed (11); Tests 141 passed (141)**; the serial phase matched no file; `COMPLETED`, exit 0.
+  Evidence: `%USERPROFILE%\Documents\saas-inventory-evidence\apr-newprice-fix-20261203-115011\` (copies of the changed files, diff and output), `SHA256SUMS.txt` sha256 `23865bbe9d7a0e528abdf550d21cd40e936039bef5d6d2fcd19c8c0dbf0e132b`. The documents were edited after that run.
+- **Limits:** one run, PostgreSQL 18.4 only; not the full integration suite; no browser check. The read-after-lock test was not run against the previous code. API clients other than the web were not searched for.
+- **Not changed:** the order screen still hides Cancel while an exceptional line lacks approval (owner decision pending), and its notice still says "precio mínimo" although the trigger is `base_price`.
+- **Status:** `fixed-pending-validation`. Closing it, and whether it blocks FASE 19, are the owner's decisions.
+
+### FINDING-APR-REQUEST-LOCATION-SCOPE *(new, 2026-12-03 — L-1 of the N-1 review; not reproduced)*
+
+- **Found `[V]` by reading the code:** `PriceApprovalsService.request` applies the seller scope (ADR-0040) but does not call `LocationAuthorizationService`, while `OrdersService.confirm` does; no such call was seen in `OrdersService.cancel` either. The F6-H1 amendment of ADR-0040 lists the reads, `approve` and `reject`, not `POST /price-approvals`.
+- **Potential impact `[INF]`, `[NV]` in execution:** a holder of `pricing.discount.request` without the order's location among its assignments could file a request, or change the price with `newPrice` (now also up to `max_price` without approval), on an order it can see. ADR-0024 and ADR-0035 were not reviewed in depth.
+- **Options (proposed, none approved):** `request` requires access to the order's location; review `cancel` in the same decision; or record that these routes are governed by the seller scope only.
+- **Needed:** the owner's decision, then an integration test and, if so decided, the check.
+- **Severity:** P2 (proposed). Not classified by the owner as blocking or not blocking for FASE 19.
+- **Status:** `open` (decision pending).
 
 ### FINDING-APR-RESOLVE-ORDER-STATUS *(new, 2026-12-03 — found while correcting H5; potential risk, not part of H3–H6)*
 

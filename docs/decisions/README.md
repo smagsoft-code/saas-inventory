@@ -55,7 +55,7 @@ Each ADR lives in this directory as `NNNN-short-title.md` (four-digit sequence n
 | [0019](0019-suppliers-ownership.md) | Suppliers as a CATALOG-Owned Reference Entity | Accepted |
 | [0020](0020-multi-location-inventory-transfers.md) | Multi-Location Inventory Transfers and In-Transit Representation | Accepted |
 | [0021](0021-sales-returns-disposition.md) | Sales Returns and Disposition via Non-Sellable Locations | Accepted |
-| [0022](0022-pricing-tiers-and-discount-approval.md) | Three-Tier Pricing, Price History, and Exceptional-Discount Approval | Accepted — amended 2026-10-05 (trigger `base_price`) and 2026-10-26 (no separation-of-duties block on resolving a request) |
+| [0022](0022-pricing-tiers-and-discount-approval.md) | Three-Tier Pricing, Price History, and Exceptional-Discount Approval | Accepted — amended 2026-10-05 (trigger `base_price`), 2026-10-26 (no separation-of-duties block on resolving a request) and 2026-12-03 (`newPrice` contract of `POST /price-approvals`) |
 | [0023](0023-document-type-and-external-invoicing.md) | Document Type Selection (Invoice / Sales Note) and the External-Invoicing Boundary | Accepted |
 | [0024](0024-location-scoped-authorization.md) | Location-Scoped Authorization as an RBAC Extension | Accepted |
 | [0025](0025-flutter-for-mobile.md) | Flutter for Mobile Applications | Accepted |
