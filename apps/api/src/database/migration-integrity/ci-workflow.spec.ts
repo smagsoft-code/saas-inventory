@@ -76,7 +76,7 @@ describe('ci.yml — PostgreSQL 16.15 migration jobs', () => {
 
   it('installs with the frozen lockfile in every job and on the same Node major as the existing job', () => {
     expect(yml.match(/pnpm install --frozen-lockfile/g)).toHaveLength(4);
-    expect(yml.match(/node-version: 20/g)).toHaveLength(5); // + the secret-scan job, which needs Node but installs nothing
+    expect(yml.match(/node-version: 20/g)).toHaveLength(6); // + the secret-scan and privacy-guard jobs, which need Node but install nothing
     expect(yml).not.toMatch(/pnpm install(?! --frozen-lockfile)/);
   });
 
