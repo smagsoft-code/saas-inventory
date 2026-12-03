@@ -15,7 +15,7 @@ Status: local development and testing are implemented (D-8E.24). Staging and pro
 1. **No script of the testing side may reach the development data.** The disposable target is checked, not assumed, before anything is created
    or deleted (`tools/pg-verify/env-guard.ts`): protected ports, database name pattern, directory name, overlap with the development
    directory and a `.persistent` marker. The `apps/api` integration suite has its own, independent guard,
-   `apps/api/test/database/target-guard.ts`: it validates the destination of the `TEST_*` URLs per profile and, since commit `08bb9e8`, vetoes the
+   `apps/api/test/database/target-guard.ts`: it validates the destination of the `TEST_*` URLs per profile and, since commit `08bb9e8` (`1ab085f` since the [history rewrite of 2026-12-03](../security/history-rewrite-map-2026-12-03.md)), vetoes the
    destructive reset (`assertDestructiveResetAllowed`) for the `f19` profile, for any URL on port `55460` and for the `f19_admin` login. The two guards do
    **not** have the same scope or behaviour (different checks, different protected-port lists) and neither replaces the other. Limits of the veto
    (tunnels and port forwards, live identity check, `reset-demo`, seeds, `bootstrap-dev-roles`, Drizzle): `F19-RESET-GUARD` in

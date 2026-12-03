@@ -170,7 +170,7 @@ pnpm --filter @saas-inventory/pg-verify test:embedded     # opt-in: the init/rec
 > (figures and provenance: register entry `PGV-HARDEN-A`, "Reproducible local validation (2026-12-01)"). It covers only the 17 files of the `test` script. `test:embedded`, `test:qa-readonly` and `verify` were **not** run in it, and it is not a validation against PostgreSQL.
 > Repeating the real run, fault injection and the external and attached modes were not among the closing criteria of the entry and are not made requirements here. The owner's decisions on `UA-01` to `UA-10`, on the ten open points and on whether `PGV-HARDEN-A` and `UA-10` block FASE 19 are still pending.
 
-**Steps run without blocking the event loop (`97d423b`).** `run()` awaits `runStep` (`step-runner.ts`, `spawn`). In embedded mode the server's log is a pipe that only the verifier's own process reads; with the earlier `spawnSync` the event loop was frozen for the
+**Steps run without blocking the event loop (`97d423b`, now `31c15ab`: [history rewrite of 2026-12-03](../../docs/security/history-rewrite-map-2026-12-03.md)).** `run()` awaits `runStep` (`step-runner.ts`, `spawn`). In embedded mode the server's log is a pipe that only the verifier's own process reads; with the earlier `spawnSync` the event loop was frozen for the
 whole step. Node now keeps serving the event loop, so that log is drained while the steps run, integration included. That this was the cause of the 2026-11-30 failures is **probable, not demonstrated** (see the register). Known limit: with `shell: true`, a step
 timeout kills only the direct child (the shell); on Windows, what the shell started may stay alive. Ctrl+C during a step has not been tested.
 

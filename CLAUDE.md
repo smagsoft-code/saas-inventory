@@ -153,14 +153,17 @@ and get it agreed before implementing.
 
 ## Current project status
 
-> **Verified status — 2026-12-03** `[V]` (read from Git and from the documents below on that date; **a snapshot, not a
-> source: `git` is the source for the repository state**). Branch `develop`, HEAD `cf4355e179695e61ff8cdbb0ab98b3f37f2c8314` at the time of reading (before the commit that records this snapshot), 89 commits ahead of (and 0 behind) the **local** ref
-> `origin/develop`, which was last updated on 2026-10-31 according to its reflog (an update by push). The state of the remote was **not verified**: no `fetch` was run, so that number says nothing about the remote; nothing is pushed automatically — §7.8. A local `pre-push` guard against publishing protected strings was added after `97d423b` (`4874f43`); its status, test evidence and unverified items live only in the register (`PRIVACY-GUARD`) and it is not closed. The code of the `tools/pg-verify`
-> hardening `PGV-HARDEN-A`, including the asynchronous `run()` (`97d423b`), is **committed in `develop`**, and the previous synchronization of its documentation
-> is committed too (`7cae976`). Real embedded runs of `verify` against a disposable PostgreSQL are recorded: **2026-11-30 `FAIL`** (before `97d423b`),
-> **2026-12-01 `PASS`** (after it) and **2026-12-03 `PASS`** (two full runs, one on `ce30671` and a later one on `cf4355e`). That does not demonstrate the cause of the earlier failures or
+> **Verified status — 2026-12-03** `[V]` (read from Git and from the documents below on that date, **after the local history rewrite**; **a snapshot, not a
+> source: `git` is the source for the repository state**). Branch `develop`, HEAD `caff8c82d0c9e3cc46a74c8497736ece632f786d` at the time of reading (before the commit that records this snapshot), 96 commits ahead of (and 0 behind) the **local** ref
+> `origin/develop` (`913ae6a`). On the same day the unpublished local commits of `develop` were rewritten to remove protected strings: **hashes cited before that rewrite are old ones**; resolve them with the
+> [old-to-new map](docs/security/history-rewrite-map-2026-12-03.md). `develop-pre-rewrite` keeps the old history and, with the other old refs, **must not be published**. A `git ls-remote` run before the rewrite advertised only `913ae6a`; that is a
+> snapshot of that moment. The session ran no `fetch` of the remote (the editor's own autofetch had been fetching: see the register); nothing is pushed automatically — §7.8. The local `pre-push` guard against publishing
+> protected strings (commit `4874f43`, now `eaf7984`) keeps its status, test evidence and unverified items only in the register (`PRIVACY-GUARD`) and it is not closed. The code of the `tools/pg-verify`
+> hardening `PGV-HARDEN-A`, including the asynchronous `run()` (`97d423b`, now `31c15ab`), is **committed in `develop`**, and the previous synchronization of its documentation
+> is committed too (`7cae976`, now `df04364`). Real embedded runs of `verify` against a disposable PostgreSQL are recorded: **2026-11-30 `FAIL`** (before `97d423b`),
+> **2026-12-01 `PASS`** (after it) and **2026-12-03 `PASS`** (two full runs, one on `ce30671` and a later one on `cf4355e`; both are pre-rewrite hashes and their new images were not themselves run). That does not demonstrate the cause of the earlier failures or
 > repeatability, and `PGV-HARDEN-A` and `PG-VERIFY-FULL-RUN` **keep their status** (figures, limits and open items: only in the register). Whether the
-> update that records these runs is committed: see `git status` / `git log`.
+> update that records this snapshot is committed: see `git status` / `git log`.
 
 **Phases.** FASE 0–18 are implemented. **FASE 19 (Security Hardening & Testing) is IN PROGRESS and NOT complete.**
 FASE 20–24 are not started, and **FASE 20 is not eligible to start** until FASE 19 is complete and reviewed and its own

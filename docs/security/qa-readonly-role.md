@@ -157,7 +157,7 @@ directory and stop their own server; neither connects to anything else.
 - `test/migration-harness/cluster.ts`: protected ports extended with 55450 and 55470 (its random port range 55461-55499 included 55470).
 - **Protected-port lists are independent (clarification, 2026-11-24; documentation only).** `test/migration-harness/cluster.ts` keeps its own `PROTECTED_PORTS`
   (`5432, 55432, 55433, 55440, 55450, 55460, 55470`). `tools/pg-verify/env-guard.ts` and `apps/api/test/database/target-guard.ts` have their own, separate protections, and the three lists
-  are **not** claimed to be synchronised. **Update (commit `a1857f5`, `test(api): complete F19 reset guard port protection`):** port `55460` (the isolated FASE 19 server) is now
+  are **not** claimed to be synchronised. **Update (commit `a1857f5`, `28b2cf1` since the [history rewrite of 2026-12-03](history-rewrite-map-2026-12-03.md), `test(api): complete F19 reset guard port protection`):** port `55460` (the isolated FASE 19 server) is now
   in `cluster.ts`'s `PROTECTED_PORTS` and in the error message of `parseExternalEndpoint`; earlier text saying it was absent (protected only by the "fresh server" rule of the external-server mode,
   `MIGRATION_HARNESS_SERVER_URL`) is superseded, and the "fresh server" rule remains as an additional check. This is a static code change: it was **not** executed with the migration harness
   (`NO VERIFICADO`). See `F19-RESET-GUARD` in [pending-register.md](../roadmap/pending-register.md), which stays open.
