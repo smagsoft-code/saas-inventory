@@ -643,6 +643,40 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
   `.approve` grant. **`GAP-F19-RLS-IDOR-DEPTH` stays open; FASE 19 is not closed.**
 - **Status:** `closed-with-evidence` for H2 (8/8); the regression suites of the previous entry passed (5 files, 77 tests, owner's run on F19).
   H3, H4, H5, H6 and `GAP-F19-RLS-IDOR-DEPTH` remain **open**.
+  *[Update 2026-12-03: for H5, see the next entry. H3, H4, H6 and `GAP-F19-RLS-IDOR-DEPTH` are unchanged.]*
+
+### FINDING-F6-H5-SELF-APPROVAL-WORDING *(F6 audit H5; review and correction of 2026-12-03)*
+
+- **Found `[V]` (read from code and documents):** after the 2026-10-26 amendment of [ADR-0022](../decisions/0022-pricing-tiers-and-discount-approval.md) (no separation-of-duties block), three places still said otherwise or were out of date: the role-editor help of
+  `pricing.discount.approve` in `apps/web/src/lib/core/permission-labels.ts` ("No puede aprobar las suyas"), the class comment of `price-approvals.service.ts`, and the `pricing.discount.approve` row of the permission table in
+  [database.md](../architecture/database.md). The `pricing.discount.request` row still named `min_price` instead of `base_price` (amendment of 2026-10-05), and the comment of the price-edit method described the lock order used before F6-H2. The review is
+  based on the label "stale self-approval wording"; no original F6 audit report was found in the repository, so the scope of H5 as read here is `[INF]`.
+- **Correction:** the help text and the two comments in `a02db0240f8f5cdb02d907ed5910db70fe11ea28`; the two permission rows of `database.md` in the commit that records this entry. No behaviour changed.
+- **Checks `[V]`** (run by the assistant on 2026-12-03, on the working tree later committed; output not preserved as a file): `price-approvals.service.spec.ts` 41/41; 8 web test files for permission labels and roles, 26/26; lint and typecheck of `apps/api` and `apps/web`, exit code 0.
+  No integration test, full suite or browser check was run, and no test asserts the new wording.
+- **Not changed:** older statements that already carry a 2026-10-26 update note (`security.md`, `modules.md`, the FASE 13 text of `database.md`, `f17-screen-catalog.md`) are kept as history. A new search for other stale wording beyond the places reviewed was not made.
+- **Status:** `fixed-pending-validation`. Closing it is the owner's decision.
+
+### FINDING-APR-NEWPRICE-ROLLBACK *(new, 2026-12-03 — found in the F6-APR H3–H6 review; not part of H3–H6)*
+
+- **Found `[V]` by reading the code; not reproduced:** `PriceApprovalsService.request` writes `newPrice` to the line and then, if the line is no longer exceptional, throws `422` inside the same tenant transaction, so the write is rolled back. The comment there says the seller correctly
+  lands on "no approval needed". The unit test of that case (`price-approvals.service.spec.ts`) asserts the write call on a test double, which rolls nothing back; no integration test of the case was found.
+- **Impact `[INF]`:** after a rejection, "Editar precio" with a value at or above `base_price` returns an error and the line keeps the rejected price. The order-detail screen (`order-actions.tsx`) also offers no cancel while an exceptional line lacks approval.
+- **Options (proposed, none approved):** persist the price and answer successfully without creating a request (changes the response contract); a separate price-edit endpoint; or restrict the screen to prices below `base_price` and allow cancelling.
+- **Needed:** the owner's decision on the contract, then a change and an integration test that reads the line back after the request.
+- **Severity:** P2 (proposed). Not classified by the owner as blocking or not blocking for FASE 19.
+- **Status:** `open`.
+
+### FINDING-APR-RESOLVE-ORDER-STATUS *(new, 2026-12-03 — found while correcting H5; potential risk, not part of H3–H6)*
+
+- **Found `[V]` by reading the code:** `PriceApprovalsService.resolve` locks the parent order but does not check its status; `OrderItemsRepository.updatePriceWhilePending` leaves that check to the service; and `OrdersService.confirm` skips the approval gate when
+  `tenant_price_policies.exceptional_discount_requires_approval` is `false`.
+- **Potential impact `[INF]`, `[NV]` in execution:** with that policy off, an order could be confirmed while a request is still `pending`; approving it afterwards with another price would rewrite the line and the totals of a confirmed sale. No endpoint to turn the policy off was found in the API.
+  Whether a database constraint, trigger or grant prevents the write was not checked.
+- **Options (proposed, none approved):** `resolve` requires a `pending` order; `confirm` cancels pending requests; or both.
+- **Needed:** an integration test with the policy off, and a correction if it reproduces.
+- **Severity:** P2 (proposed). Not classified by the owner as blocking or not blocking for FASE 19.
+- **Status:** `open` (`to-verify`).
 
 ### FINDING-APPROVER-WAREHOUSE-WORKFLOWS *(new — result of the cross-seller attack matrix, no defect)*
 
@@ -1347,7 +1381,7 @@ Three unrelated groups share the labels "H3…H6" (the IMG group has no known de
 
 | Series | Origin | Meaning of H3…H6 | State (as recorded in this register) |
 | --- | --- | --- | --- |
-| **F6-APR** | F6 audit of price approvals, 2026-11-06 (`FINDING-F6-H2-APPROVAL-LOCK-ORDER`, ADR-0040 amendment) | H3 no default hard floor · H4 best-effort audit · H5 stale self-approval wording · H6 flat `.approve` grant | **`open`; no owner decision and no fix are recorded in this register**. H1 (location scope) and H2 (lock order) are labelled `closed-with-evidence` but their evidence is `[C]` (owner’s runs, no primary output preserved): under the legend above that is not a reproducible proof. |
+| **F6-APR** | F6 audit of price approvals, 2026-11-06 (`FINDING-F6-H2-APPROVAL-LOCK-ORDER`, ADR-0040 amendment) | H3 no default hard floor · H4 best-effort audit · H5 stale self-approval wording · H6 flat `.approve` grant | **`open`; no owner decision and no fix are recorded in this register**. H1 (location scope) and H2 (lock order) are labelled `closed-with-evidence` but their evidence is `[C]` (owner’s runs, no primary output preserved): under the legend above that is not a reproducible proof. *[Update 2026-12-03: H5 corrected, `fixed-pending-validation` (`FINDING-F6-H5-SELF-APPROVAL-WORDING`); H3, H4 and H6 stay `open`.]* |
 | **MIG** | migration-integrity audit, 2026-10-28 (`MIG-IDENTITY-HISTORY`, D-8A…D-8E) | e.g. H3 post-run owner/RLS invariants, H6 concurrency lock | handled in the `MIG-*` entries; **not** part of this entry nor of the F19 owner decisions |
 | **IMG** | **unknown** (origen desconocido) | **SIN DEFINIR** | **`open`, `[NV]`**: IMG-H3, IMG-H4, IMG-H5 and IMG-H6 appear only as names (in `PG-VERIFY-FULL-RUN`, in the pointer inside `GAP-F19-RLS-IDOR-DEPTH` and in the historical block of `roadmap.md`); no document gives their text, their origin or their status. **IMG-H3…H6: SIN DEFINIR. Origen desconocido. No se asigna significado ni alcance.** |
 
