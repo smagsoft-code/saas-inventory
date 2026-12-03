@@ -229,6 +229,39 @@ describe('PriceApprovalsService.approve / reject', () => {
     });
   });
 
+  it.each(['confirmed', 'cancelled'])('409s approving a pending request of a %s order, writing nothing', async (orderStatus) => {
+    const { service, priceApprovalsRepository, orderItemsRepository, ordersRepository, domainEventPublisher } = build();
+    ordersRepository.lockById.mockResolvedValue({ id: 'order-1', status: orderStatus, tenantId: TENANT, placedByUserId: REQUESTER });
+    priceApprovalsRepository.lockById.mockResolvedValue(PENDING_ROW);
+    for (const price of [undefined, 90]) {
+      await expect(service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META, price)).rejects.toThrow(ConflictException);
+    }
+    expect(priceApprovalsRepository.resolveIfPending).not.toHaveBeenCalled();
+    expect(orderItemsRepository.updatePriceWhilePending).not.toHaveBeenCalled();
+    expect(ordersRepository.updateTotals).not.toHaveBeenCalled();
+    expect(domainEventPublisher.append).not.toHaveBeenCalled();
+  });
+
+  it('still lets a pending request of a confirmed order be rejected, without touching the line or the totals', async () => {
+    const { service, priceApprovalsRepository, orderItemsRepository, ordersRepository } = build();
+    ordersRepository.lockById.mockResolvedValue({ id: 'order-1', status: 'confirmed', tenantId: TENANT, placedByUserId: REQUESTER });
+    priceApprovalsRepository.lockById.mockResolvedValue(PENDING_ROW);
+    priceApprovalsRepository.resolveIfPending.mockResolvedValue({ ...PENDING_ROW, status: 'rejected', approvedBy: APPROVER });
+    const result = await service.reject(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META);
+    expect(result.status).toBe('rejected');
+    expect(orderItemsRepository.updatePriceWhilePending).not.toHaveBeenCalled();
+    expect(ordersRepository.updateTotals).not.toHaveBeenCalled();
+  });
+
+  it('keeps re-approving an already approved request idempotent after its order was confirmed', async () => {
+    const { service, priceApprovalsRepository, ordersRepository } = build();
+    ordersRepository.lockById.mockResolvedValue({ id: 'order-1', status: 'confirmed', tenantId: TENANT, placedByUserId: REQUESTER });
+    priceApprovalsRepository.lockById.mockResolvedValue({ ...PENDING_ROW, status: 'approved', approvedBy: APPROVER });
+    const result = await service.approve(TENANT, APPROVER, APPROVE_PERMS, 'pa-1', META);
+    expect(result.status).toBe('approved');
+    expect(priceApprovalsRepository.resolveIfPending).not.toHaveBeenCalled();
+  });
+
   it('is idempotent when already resolved to the same status', async () => {
     const { service, priceApprovalsRepository } = build();
     priceApprovalsRepository.lockById.mockResolvedValue({ ...PENDING_ROW, status: 'approved', approvedBy: APPROVER });

@@ -69,6 +69,7 @@ function isUniqueViolation(error: unknown): boolean {
  *                                                  `UPDATE ... WHERE status = 'pending'`; any
  *                                                  holder may resolve, their own request included
  *                                                  (ADR-0022, amendment of 2026-10-26 / test P7).
+ *                                                  409 if the parent order is no longer `pending`.
  * - reject   (`POST /price-approvals/:id/reject`)  — `pricing.discount.approve`. Same conditional
  *                                                  update; a rejected request can never authorize a
  *                                                  confirm (§65 / test P12).
@@ -357,6 +358,14 @@ export class PriceApprovalsService {
       if (existing.status !== 'pending') {
         throw new ConflictException(`This request is already resolved (status "${existing.status}").`);
       }
+      // FINDING-APR-RESOLVE-ORDER-STATUS — a request can still be `pending` after its order left `pending` (the tenant policy
+      // lets `confirm` through without an approval). Approving then would authorize, or rewrite, a sale that is already closed;
+      // rejecting stays allowed. Decided on the LOCKED order row, before anything is computed or written.
+      if (status === 'approved' && order.status !== 'pending') {
+        throw new ConflictException(
+          `An exceptional-discount request can only be approved while the order is "pending" (currently "${order.status}").`,
+        );
+      }
 
       // Owner redesign: an administrator approving this request may edit the price instead of
       // just accepting the amount the seller asked for — validated and COMPUTED here, before the
@@ -460,9 +469,9 @@ export class PriceApprovalsService {
 
   /** Writes a previously-computed price edit onto `order_items` and recomputes the parent order's
    * totals from every one of its lines — never just the edited one, since a multi-line order's
-   * other lines are untouched but still need to be summed. Meant only for a `pending` order. Both
-   * call sites hold the parent `orders` row lock (F6-H2 lock order). `request` checks the status on
-   * that locked row; `resolve` does not check it and relies on its request still being `pending`. */
+   * other lines are untouched but still need to be summed. Meant only for a `pending` order: both
+   * call sites hold the parent `orders` row lock (F6-H2 lock order) and check the status on that
+   * locked row before calling this. */
   private async applyPriceEdit(
     tx: TenantTransaction,
     tenantId: string,
