@@ -114,6 +114,7 @@ function build() {
     pricePoliciesRepository,
     domainEventPublisher,
     locationAuthorizationService,
+    auditLogService,
   };
 }
 
@@ -178,17 +179,90 @@ describe('PriceApprovalsService.request', () => {
     expect(values.requestedPrice).toBe('85.00');
   });
 
-  it('a resubmission price that clears the exceptional-discount band needs no approval (422), after mutating the line', async () => {
-    const { service, orderItemsRepository } = build();
-    await expect(
-      service.request(TENANT, REQUESTER, REQUEST_PERMS, { orderItemId: 'oi-1', reason: 'raised price', newPrice: 100 }, META),
-    ).rejects.toThrow(UnprocessableEntityException);
+  const raise = { orderItemId: 'oi-1', reason: 'raised price', newPrice: 100 };
+
+  it('saves a newPrice that takes an exceptional line out of the band, filing nothing and publishing nothing', async () => {
+    const { service, orderItemsRepository, ordersRepository, priceApprovalsRepository, domainEventPublisher, auditLogService } = build();
+    ordersRepository.lockById.mockResolvedValue({ id: 'order-1', status: 'pending', tenantId: TENANT, placedByUserId: REQUESTER, total: '140.00' });
+    orderItemsRepository.listByOrder.mockResolvedValue([{ ...ORDER_ITEM, lineTotal: '200.00', discountAmount: '40.00' }]);
+    const result = await service.request(TENANT, REQUESTER, REQUEST_PERMS, raise, META);
+    expect(result).toEqual({ outcome: 'price_updated', orderId: 'order-1', orderItemId: 'oi-1', unitPrice: 100, lineTotal: 200, orderTotal: 200 });
     expect(orderItemsRepository.updatePriceWhilePending).toHaveBeenCalledWith(expect.anything(), TENANT, 'oi-1', {
       unitPriceSnapshot: '100.00',
       lineTotal: '200.00',
       discountAmount: '40.00',
       isExceptionalDiscount: false,
     });
+    expect(ordersRepository.updateTotals).toHaveBeenCalled();
+    expect(priceApprovalsRepository.create).not.toHaveBeenCalled();
+    expect(domainEventPublisher.append).not.toHaveBeenCalled();
+    expect(auditLogService.record).toHaveBeenCalledTimes(1);
+    expect(auditLogService.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        actionCode: 'order.line_price_changed',
+        entityType: 'order',
+        entityId: 'order-1',
+        beforeState: expect.objectContaining({ unitPrice: '70', orderTotal: '140.00', isExceptionalDiscount: true }),
+        afterState: expect.objectContaining({ unitPrice: '100.00', orderTotal: '200.00', isExceptionalDiscount: false }),
+      }),
+    );
+  });
+
+  it('does not swallow a failure of the price-change audit, so the transaction fails', async () => {
+    const { service, auditLogService } = build();
+    auditLogService.record.mockRejectedValue(new Error('audit down'));
+    await expect(service.request(TENANT, REQUESTER, REQUEST_PERMS, raise, META)).rejects.toThrow('audit down');
+  });
+
+  it('audits the price change too when the newPrice is still exceptional', async () => {
+    const { service, auditLogService } = build();
+    await service.request(TENANT, REQUESTER, REQUEST_PERMS, { ...raise, newPrice: 85 }, META);
+    expect(auditLogService.record.mock.calls.map((call) => (call[1] as { actionCode: string }).actionCode)).toEqual([
+      'order.line_price_changed',
+      'price_approval.requested',
+    ]);
+  });
+
+  it('409s a newPrice while a request for the line is pending, writing nothing', async () => {
+    const { service, priceApprovalsRepository, orderItemsRepository, ordersRepository, auditLogService } = build();
+    priceApprovalsRepository.findPendingByOrderItem.mockResolvedValue(PENDING_ROW);
+    for (const newPrice of [100, 85]) {
+      await expect(service.request(TENANT, REQUESTER, REQUEST_PERMS, { ...raise, newPrice }, META)).rejects.toThrow(ConflictException);
+    }
+    expect(orderItemsRepository.updatePriceWhilePending).not.toHaveBeenCalled();
+    expect(ordersRepository.updateTotals).not.toHaveBeenCalled();
+    expect(auditLogService.record).not.toHaveBeenCalled();
+  });
+
+  it('refuses to reprice a line that was never exceptional to another regular price (422), writing nothing', async () => {
+    const { service, orderItemsRepository, auditLogService } = build();
+    orderItemsRepository.findById.mockResolvedValue({ ...ORDER_ITEM, unitPriceSnapshot: '100', isExceptionalDiscount: false });
+    await expect(service.request(TENANT, REQUESTER, REQUEST_PERMS, { ...raise, newPrice: 110 }, META)).rejects.toThrow(
+      UnprocessableEntityException,
+    );
+    expect(orderItemsRepository.updatePriceWhilePending).not.toHaveBeenCalled();
+    expect(auditLogService.record).not.toHaveBeenCalled();
+  });
+
+  it('rejects a requestedPrice that does not match the newPrice before writing anything', async () => {
+    const { service, orderItemsRepository } = build();
+    await expect(service.request(TENANT, REQUESTER, REQUEST_PERMS, { ...raise, requestedPrice: 70 }, META)).rejects.toThrow(
+      UnprocessableEntityException,
+    );
+    expect(orderItemsRepository.updatePriceWhilePending).not.toHaveBeenCalled();
+  });
+
+  it('decides on the line as re-read AFTER the order lock, not on the copy read before it', async () => {
+    const { service, orderItemsRepository, ordersRepository, priceApprovalsRepository } = build();
+    orderItemsRepository.findById
+      .mockResolvedValueOnce(ORDER_ITEM)
+      .mockResolvedValueOnce({ ...ORDER_ITEM, unitPriceSnapshot: '100', isExceptionalDiscount: false });
+    await expect(service.request(TENANT, REQUESTER, REQUEST_PERMS, { orderItemId: 'oi-1', reason: 'x reason' }, META)).rejects.toThrow(
+      UnprocessableEntityException,
+    );
+    expect(orderItemsRepository.findById.mock.invocationCallOrder[1]!).toBeGreaterThan(ordersRepository.lockById.mock.invocationCallOrder[0]!);
+    expect(priceApprovalsRepository.create).not.toHaveBeenCalled();
   });
 
   it('leaves the line untouched when newPrice equals the price already on it', async () => {

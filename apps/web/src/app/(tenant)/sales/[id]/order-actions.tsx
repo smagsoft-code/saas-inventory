@@ -8,6 +8,8 @@ import {
   PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
   type PaymentMethod,
+  type PriceApproval,
+  type PriceUpdatedResult,
 } from '../../../../lib/types/sales';
 import { Alert } from '../../../../components/ui/alert';
 import { Button } from '../../../../components/ui/button';
@@ -89,7 +91,8 @@ type Action = 'confirm' | 'cancel' | 'request';
  *    (`pricing.discount.request`) for a below-base line, with a fixed `reason` — no form. Owner
  *    redesign: once a request is `rejected`, "Editar precio" resubmits with `newPrice` instead —
  *    any valid price, not necessarily above base (validated server-side the same way a negotiated
- *    price is at checkout).
+ *    price is at checkout). The server decides the outcome: a filed request, or `price_updated`
+ *    when the new price needs no approval.
  */
 export function OrderActions({
   orderId,
@@ -146,9 +149,11 @@ export function OrderActions({
   const [selectedMethods, setSelectedMethods] = useState<Set<PaymentMethod>>(
     () => new Set<PaymentMethod>(['cash']),
   );
-  const [amounts, setAmounts] = useState<Partial<Record<PaymentMethod, string>>>(() => ({
-    cash: total.toFixed(2),
-  }));
+  // Only used for a split payment: a single method always pays the current `total`, which can change
+  // while this stays mounted (a price edit followed by `router.refresh()`).
+  const [amounts, setAmounts] = useState<Partial<Record<PaymentMethod, string>>>({});
+  const amountOf = (method: PaymentMethod): string =>
+    selectedMethods.size === 1 ? total.toFixed(2) : (amounts[method] ?? '');
 
   function toggleMethod(method: PaymentMethod): void {
     const wasSingle = selectedMethods.size === 1;
@@ -162,10 +167,7 @@ export function OrderActions({
       next.add(method);
     }
     setSelectedMethods(next);
-    if (next.size === 1) {
-      const only = [...next][0]!;
-      setAmounts({ [only]: total.toFixed(2) });
-    } else {
+    if (next.size > 1) {
       setAmounts((prev) => {
         const copy: Partial<Record<PaymentMethod, string>> = {};
         for (const m of next) {
@@ -176,7 +178,7 @@ export function OrderActions({
     }
   }
 
-  const paymentsTotal = [...selectedMethods].reduce((sum, m) => sum + (Number(amounts[m]) || 0), 0);
+  const paymentsTotal = [...selectedMethods].reduce((sum, m) => sum + (Number(amountOf(m)) || 0), 0);
   const paymentsMatch = Math.abs(paymentsTotal - total) < AMOUNT_TOLERANCE && total > 0;
 
   // `success` keeps the card (and the toast inside it) mounted for its own 3s-then-fade lifetime
@@ -211,19 +213,26 @@ export function OrderActions({
   }
 
   async function submitRequest(orderItemId: string, newPrice?: number): Promise<void> {
+    let priceUpdated = false;
     await run(
       'request',
-      () =>
-        apiFetch('/api/v1/price-approvals', {
+      async () => {
+        const result = await apiFetch<PriceApproval | PriceUpdatedResult>('/api/v1/price-approvals', {
           method: 'POST',
           body: {
             orderItemId,
             reason: approvalReason,
             ...(newPrice !== undefined ? { newPrice } : {}),
           },
-        }),
+        });
+        priceUpdated = 'outcome' in result && result.outcome === 'price_updated';
+      },
       () => {
-        setJustRequested((prev) => new Set(prev).add(orderItemId));
+        if (priceUpdated) {
+          setSuccess('Precio actualizado');
+        } else {
+          setJustRequested((prev) => new Set(prev).add(orderItemId));
+        }
         setEditingLineId(null);
       },
     );
@@ -235,7 +244,7 @@ export function OrderActions({
     }
     const payments = [...selectedMethods].map((method) => ({
       paymentMethod: method,
-      amount: Number(amounts[method]),
+      amount: Number(amountOf(method)),
     }));
     await run(
       'confirm',
@@ -429,7 +438,7 @@ export function OrderActions({
                       min={0}
                       step="0.01"
                       aria-label={`Monto en ${PAYMENT_METHOD_LABELS[method]}`}
-                      value={amounts[method] ?? ''}
+                      value={amountOf(method)}
                       disabled={selectedMethods.size === 1}
                       onChange={(e) =>
                         setAmounts((prev) => ({ ...prev, [method]: e.target.value }))

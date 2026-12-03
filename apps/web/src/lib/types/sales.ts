@@ -345,14 +345,25 @@ export interface PriceApproval {
  * order with `isExceptionalDiscount = true`; the server derives every price from that frozen row.
  * `reason` is the only field the client legitimately supplies; `requestedPrice` is an optional
  * cross-check that must equal the frozen line price (`422` on mismatch) — the UI does not send it.
- * `newPrice` is the owner redesign for resubmitting after a rejection: proposes a different price
- * for the line before filing this new request (validated the same way a negotiated price is at
- * checkout). Omit to file against the price already on the line. */
+ * `newPrice` proposes a different price for the line (validated the same way a negotiated price is
+ * at checkout). Omit to file against the price already on the line. */
 export interface CreatePriceApprovalInput {
   orderItemId: string;
   reason: string;
   requestedPrice?: number;
   newPrice?: number;
+}
+
+/** The `200` answer of `POST /price-approvals` — `PriceUpdatedResponseDto`: `newPrice` took the line
+ * out of the exceptional band, so it was saved and no request was filed. A filed request answers
+ * `201` with the `PriceApproval` itself (no `outcome` field). */
+export interface PriceUpdatedResult {
+  outcome: 'price_updated';
+  orderId: string;
+  orderItemId: string;
+  unitPrice: number;
+  lineTotal: number;
+  orderTotal: number;
 }
 
 /** `POST /price-approvals/:id/approve` body — `ResolvePriceApprovalDto`. `price`, when present and

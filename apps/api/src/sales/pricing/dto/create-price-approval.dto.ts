@@ -30,7 +30,7 @@ export class CreatePriceApprovalDto {
     type: Number,
     minimum: 0,
     description:
-      'Owner redesign: resubmitting after a rejection may propose a different price for the line before filing this new request — validated the same way checkout validates a negotiated price (max price ceiling, tenant hard floor). Omit to file against the price already on the line.',
+      'Proposes a different price for the line (no earlier rejection is required), validated the same way checkout validates a negotiated price (max price ceiling, tenant hard floor). Below base_price a request is filed at that price (201). If it takes an exceptional line to base_price or above, the price is saved and nothing is filed (200, price_updated). 409 while a request for the line is pending. Omit to file against the price already on the line.',
   })
   @IsOptional()
   @IsNumber()

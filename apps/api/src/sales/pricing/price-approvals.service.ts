@@ -32,6 +32,7 @@ import { canReadAllApprovals, canSeeOrderOfSeller } from '../orders/order-seller
 import type { CreatePriceApprovalDto } from './dto/create-price-approval.dto';
 import type { ListPriceApprovalsQueryDto } from './dto/list-price-approvals-query.dto';
 import type { PriceApprovalResponseDto } from './dto/price-approval-response.dto';
+import type { PriceUpdatedResponseDto } from './dto/price-updated-response.dto';
 
 /** The arithmetic result of editing a line's price — computed up front (no I/O), so a caller can
  * validate and compute everything before deciding whether/when to actually write it. */
@@ -64,7 +65,10 @@ function isUniqueViolation(error: unknown): boolean {
  *                                                  row so a concurrent confirm / second request
  *                                                  for the same line serializes; the partial unique
  *                                                  index `(tenant_id, order_item_id) WHERE status =
- *                                                  'pending'` is the DB backstop.
+ *                                                  'pending'` is the DB backstop. With a `newPrice`
+ *                                                  that takes an exceptional line out of that band
+ *                                                  the price is saved and nothing is filed (`200`,
+ *                                                  `price_updated`; ADR-0022, 2026-12-03).
  * - approve  (`POST /price-approvals/:id/approve`) — `pricing.discount.approve`. Conditional
  *                                                  `UPDATE ... WHERE status = 'pending'`; any
  *                                                  holder may resolve, their own request included
@@ -177,15 +181,16 @@ export class PriceApprovalsService {
     permissions: string[],
     dto: CreatePriceApprovalDto,
     meta: AuditMeta,
-  ): Promise<PriceApprovalResponseDto> {
+  ): Promise<PriceApprovalResponseDto | PriceUpdatedResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
-      let orderItem = await this.orderItemsRepository.findById(tx, tenantId, dto.orderItemId);
-      if (!orderItem) {
+      // Read without a lock, only to learn which order the line belongs to.
+      const probe = await this.orderItemsRepository.findById(tx, tenantId, dto.orderItemId);
+      if (!probe) {
         throw new NotFoundException('Order line not found.');
       }
       // Lock the parent order — a concurrent confirm (which also locks it first, §102) or a second
       // request for the same order serializes here.
-      const order = await this.ordersRepository.lockById(tx, tenantId, orderItem.orderId);
+      const order = await this.ordersRepository.lockById(tx, tenantId, probe.orderId);
       // Same seller scope as every read of the order (FINDING-SELLER-SCOPE-APPROVALS-RETURNS): a seller without
       // `sales.orders.view_all` cannot request an approval — nor rewrite the price with `newPrice` — for a line of
       // an order they did not place. 404 first, before any status-dependent answer.
@@ -198,32 +203,82 @@ export class PriceApprovalsService {
         );
       }
 
-      // Owner redesign: resubmitting after a rejection may propose a different price for the line
-      // before filing this new request. Applied before the exceptional-discount check below so a
-      // vendor raising the price to (or above) base_price correctly lands on "no approval needed"
-      // rather than filing a request against a price that's no longer exceptional.
-      if (dto.newPrice !== undefined && roundMoney(dto.newPrice) !== Number(orderItem.unitPriceSnapshot)) {
-        const pricePolicy = await this.pricePoliciesRepository.getEffective(tx, tenantId);
-        const plan = this.computePriceEdit(orderItem, dto.newPrice, pricePolicy);
-        orderItem = await this.applyPriceEdit(tx, tenantId, orderItem, plan);
+      // Read the line again now that the order is locked: every writer of its lines holds that lock, so only this copy can be
+      // trusted (the one above may predate a price change that committed while this call was waiting).
+      let orderItem = await this.orderItemsRepository.findById(tx, tenantId, dto.orderItemId);
+      if (!orderItem || orderItem.orderId !== order.id) {
+        throw new NotFoundException('Order line not found.');
       }
 
-      if (!orderItem.isExceptionalDiscount) {
+      // Owner redesign: `newPrice` proposes a different price for the line (no earlier rejection is required). Everything is
+      // validated against the price the line will end up with, BEFORE anything is written.
+      let plan: PriceEditPlan | undefined;
+      if (dto.newPrice !== undefined && roundMoney(dto.newPrice) !== Number(orderItem.unitPriceSnapshot)) {
+        // The price of a line with a request awaiting resolution cannot be changed from here.
+        await this.assertNoPendingRequest(tx, tenantId, orderItem.id);
+        const pricePolicy = await this.pricePoliciesRepository.getEffective(tx, tenantId);
+        plan = this.computePriceEdit(orderItem, dto.newPrice, pricePolicy);
+      }
+
+      // An exceptional line taken out of that band is saved with no request (ADR-0022, 2026-12-03). A line that was never
+      // exceptional cannot be repriced to another regular price through this route.
+      const leavesExceptionalBand = plan !== undefined && !plan.isExceptional && orderItem.isExceptionalDiscount;
+      if (!leavesExceptionalBand && !(plan ? plan.isExceptional : orderItem.isExceptionalDiscount)) {
         throw new UnprocessableEntityException(
           "This order line's price is within the authorized range — no exceptional-discount approval is needed.",
         );
       }
-      const requestedPrice = Number(orderItem.unitPriceSnapshot);
-      if (dto.requestedPrice !== undefined && roundMoney(dto.requestedPrice) !== roundMoney(requestedPrice)) {
+      const finalPrice = plan ? plan.unitPrice : Number(orderItem.unitPriceSnapshot);
+      if (dto.requestedPrice !== undefined && roundMoney(dto.requestedPrice) !== roundMoney(finalPrice)) {
         throw new UnprocessableEntityException(
           "requestedPrice does not match the order line's negotiated price; the price cannot be changed via an approval request.",
         );
       }
 
-      const alreadyPending = await this.priceApprovalsRepository.findPendingByOrderItem(tx, tenantId, orderItem.id);
-      if (alreadyPending) {
-        throw new ConflictException('An exceptional-discount request for this order line is already pending.');
+      if (plan) {
+        const previous = orderItem;
+        const edit = await this.applyPriceEdit(tx, tenantId, previous, plan);
+        orderItem = edit.orderItem;
+        // Deliberately not best-effort: a price change must not be saved without its trace, written in this same transaction.
+        await this.auditLogService.record(tx, {
+          tenantId,
+          actorId,
+          actionCode: 'order.line_price_changed',
+          entityType: 'order',
+          entityId: order.id,
+          beforeState: {
+            orderItemId: previous.id,
+            unitPrice: previous.unitPriceSnapshot,
+            lineTotal: previous.lineTotal,
+            orderTotal: order.total,
+            isExceptionalDiscount: previous.isExceptionalDiscount,
+          },
+          afterState: {
+            orderItemId: orderItem.id,
+            unitPrice: orderItem.unitPriceSnapshot,
+            lineTotal: orderItem.lineTotal,
+            orderTotal: edit.orderTotal,
+            isExceptionalDiscount: orderItem.isExceptionalDiscount,
+            reason: dto.reason,
+          },
+          correlationId: meta.correlationId,
+          ipAddress: meta.ipAddress,
+        });
+        if (!plan.isExceptional) {
+          // Nothing is filed, so no approval event either.
+          return {
+            outcome: 'price_updated' as const,
+            orderId: order.id,
+            orderItemId: orderItem.id,
+            unitPrice: Number(orderItem.unitPriceSnapshot),
+            lineTotal: Number(orderItem.lineTotal),
+            orderTotal: Number(edit.orderTotal),
+          };
+        }
+      } else {
+        await this.assertNoPendingRequest(tx, tenantId, orderItem.id);
       }
+      const requestedPrice = Number(orderItem.unitPriceSnapshot);
 
       const minPrice = Number(orderItem.minPriceSnapshot);
       const basePrice = Number(orderItem.basePriceSnapshot);
@@ -477,7 +532,7 @@ export class PriceApprovalsService {
     tenantId: string,
     orderItem: OrderItemRow,
     plan: PriceEditPlan,
-  ): Promise<OrderItemRow> {
+  ): Promise<{ orderItem: OrderItemRow; orderTotal: string }> {
     const updated = await this.orderItemsRepository.updatePriceWhilePending(tx, tenantId, orderItem.id, {
       unitPriceSnapshot: moneyString(plan.unitPrice),
       lineTotal: moneyString(plan.lineTotal),
@@ -493,7 +548,13 @@ export class PriceApprovalsService {
       // No tax engine in this phase (§31) — total is always exactly the subtotal.
       total: moneyString(subtotal),
     });
-    return updated;
+    return { orderItem: updated, orderTotal: moneyString(subtotal) };
+  }
+
+  private async assertNoPendingRequest(tx: TenantTransaction, tenantId: string, orderItemId: string): Promise<void> {
+    if (await this.priceApprovalsRepository.findPendingByOrderItem(tx, tenantId, orderItemId)) {
+      throw new ConflictException('An exceptional-discount request for this order line is already pending.');
+    }
   }
 
   private assertCanView(permissions: string[]): void {

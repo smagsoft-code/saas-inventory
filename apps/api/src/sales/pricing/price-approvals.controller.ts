@@ -1,7 +1,7 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { PaginatedResult } from '@saas-inventory/types';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthPrincipal, TenantRequestContext } from '../../common/context/request-context';
 import { CurrentPermissions } from '../../common/decorators/current-permissions.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
@@ -11,6 +11,7 @@ import { RequirePermissions } from '../../common/decorators/require-permissions.
 import { CreatePriceApprovalDto } from './dto/create-price-approval.dto';
 import { ListPriceApprovalsQueryDto } from './dto/list-price-approvals-query.dto';
 import { PriceApprovalResponseDto } from './dto/price-approval-response.dto';
+import { PriceUpdatedResponseDto } from './dto/price-updated-response.dto';
 import { ResolvePriceApprovalDto } from './dto/resolve-price-approval.dto';
 import { PriceApprovalsService } from './price-approvals.service';
 
@@ -54,18 +55,25 @@ export class PriceApprovalsController {
 
   @Post()
   @RequirePermissions('pricing.discount.request')
-  @ApiCreatedResponse({ type: PriceApprovalResponseDto })
+  @ApiCreatedResponse({ type: PriceApprovalResponseDto, description: 'An approval request was filed.' })
+  @ApiOkResponse({ type: PriceUpdatedResponseDto, description: '`newPrice` took the line out of the exceptional band: saved, nothing filed.' })
   async request(
     @CurrentTenant() tenantId: string,
     @CurrentUser() principal: AuthPrincipal,
     @CurrentPermissions() permissions: TenantRequestContext['permissions'],
     @Body() dto: CreatePriceApprovalDto,
     @Req() request: FastifyRequest,
-  ): Promise<PriceApprovalResponseDto> {
-    return this.priceApprovalsService.request(tenantId, principal.userId, permissions, dto, {
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<PriceApprovalResponseDto | PriceUpdatedResponseDto> {
+    const result = await this.priceApprovalsService.request(tenantId, principal.userId, permissions, dto, {
       correlationId: request.correlationId,
       ipAddress: request.ip,
     });
+    // Nothing was created, so not the `201` of a filed request.
+    if ('outcome' in result) {
+      reply.status(200);
+    }
+    return result;
   }
 
   @Post(':id/approve')

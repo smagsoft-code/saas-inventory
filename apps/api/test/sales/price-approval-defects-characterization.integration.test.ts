@@ -3,19 +3,19 @@ import { generateId } from '@saas-inventory/shared';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { orderItems, orderPayments, orders, priceApprovals, tenantPricePolicies } from '../../src/database/schema';
+import { auditLog, eventOutbox, orderItems, orderPayments, orders, priceApprovals, tenantPricePolicies } from '../../src/database/schema';
 import { appPlatformIntegrationTestsEnabled, getMigratorDb } from '../database/helpers';
 import { makeClient, setIntegrationEnv, type Session } from './sales-harness';
 
 /**
- * Two findings of docs/roadmap/pending-register.md. Every value is read back from the database, never inferred from the
- * HTTP response.
+ * Regressions of two findings of docs/roadmap/pending-register.md (the file name dates from when they only characterized
+ * the defects). Every value is read back from the database, never inferred from the HTTP response.
  *
- *  - FINDING-APR-RESOLVE-ORDER-STATUS (REGRESSION): with `exceptional_discount_requires_approval = false`, an order is
- *    confirmed while a request is still pending; approving it afterwards is a 409 that changes nothing, rejecting it works.
- *  - FINDING-APR-NEWPRICE-ROLLBACK (CHARACTERIZATION, still open): resubmitting with a `newPrice` that is no longer
- *    exceptional answers 422 and the price write is rolled back with it. A pass means the defect is REPRODUCED; whoever
- *    fixes it must invert the assertions marked "DEFECT".
+ *  - FINDING-APR-RESOLVE-ORDER-STATUS: with `exceptional_discount_requires_approval = false`, an order is confirmed while a
+ *    request is still pending; approving it afterwards is a 409 that changes nothing, rejecting it works.
+ *  - FINDING-APR-NEWPRICE-ROLLBACK (ADR-0022, amendment of 2026-12-03): a `newPrice` that takes an exceptional line out of
+ *    that band is saved with no request (200), audited, with no event; plus the pending-request, regular-line and
+ *    read-after-lock conditions of the same amendment.
  */
 describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: price approval defects (integration)', () => {
   let app: NestFastifyApplication;
@@ -149,30 +149,132 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('sales: price approval defe
     expect(final).toMatchObject({ ...untouched, approvals: ['rejected@70'] });
   });
 
-  it('FINDING-APR-NEWPRICE-ROLLBACK: resubmitting at base_price answers 422 and the line keeps the rejected price', async () => {
-    const f = await exceptionalOrder('APR NewPrice Co');
+  const reject = (session: Session, approvalId: string) =>
+    c.inject({ method: 'POST', url: `/api/v1/price-approvals/${approvalId}/reject`, headers: c.writeHeaders(session) });
+
+  /** What a request may leave behind besides the order itself: the price-change audit rows and the number of outbox events. */
+  async function readTraces(tenantId: string) {
+    const { client, db } = getMigratorDb();
+    try {
+      const priceChanges = await db
+        .select()
+        .from(auditLog)
+        .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.actionCode, 'order.line_price_changed')));
+      const events = await db.select().from(eventOutbox).where(eq(eventOutbox.tenantId, tenantId));
+      return { priceChanges, events: events.length };
+    } finally {
+      await client.end();
+    }
+  }
+
+  async function rejectedOrder(company: string) {
+    const f = await exceptionalOrder(company);
     const requested = await requestApproval(f.admin, { orderItemId: f.orderItemId, reason: 'first attempt' });
     expect(requested.statusCode, requested.body).toBe(201);
-    const approvalId = (JSON.parse(requested.body) as { id: string }).id;
-    const rejected = await c.inject({ method: 'POST', url: `/api/v1/price-approvals/${approvalId}/reject`, headers: c.writeHeaders(f.admin) });
+    const rejected = await reject(f.admin, (JSON.parse(requested.body) as { id: string }).id);
     expect(rejected.statusCode, rejected.body).toBe(200);
+    return f;
+  }
+
+  it('FINDING-APR-NEWPRICE-ROLLBACK: raising a rejected line to base_price saves it (200), files nothing and unblocks confirm', async () => {
+    const f = await rejectedOrder('APR NewPrice Co');
+    const before = await readTraces(f.tenantId);
 
     const raised = await requestApproval(f.admin, { orderItemId: f.orderItemId, reason: 'raised to base price', newPrice: 100 });
     const after = await readState(f.tenantId, f.orderId);
     report('newPrice finding, response', raised.statusCode);
     report('newPrice finding, after newPrice=100', after);
 
-    // DEFECT: 422, and the write of the new price is rolled back with it; the order stays blocked.
-    expect(raised.statusCode, raised.body).toBe(422);
-    expect(after).toMatchObject({ orderStatus: 'pending', unitPrice: 70, lineTotal: 70, orderTotal: 70, isExceptional: true, approvals: ['rejected@70'] });
-    const stillBlocked = await confirm(f.admin, f.orderId, 70);
-    expect(stillBlocked.statusCode, stillBlocked.body).toBe(409);
+    expect(raised.statusCode, raised.body).toBe(200);
+    expect(JSON.parse(raised.body)).toEqual({
+      outcome: 'price_updated',
+      orderId: f.orderId,
+      orderItemId: f.orderItemId,
+      unitPrice: 100,
+      lineTotal: 100,
+      orderTotal: 100,
+    });
+    expect(after).toMatchObject({ orderStatus: 'pending', unitPrice: 100, lineTotal: 100, orderSubtotal: 100, orderTotal: 100, isExceptional: false, approvals: ['rejected@70'] });
+    const traces = await readTraces(f.tenantId);
+    expect(traces.events, 'no event is published for a price change').toBe(before.events);
+    expect(traces.priceChanges).toHaveLength(1);
+    expect(traces.priceChanges[0]).toMatchObject({ entityType: 'order', entityId: f.orderId, actorId: f.admin.user.id });
+    expect(Number((traces.priceChanges[0]!.beforeState as { unitPrice: string }).unitPrice)).toBe(70);
+    expect(Number((traces.priceChanges[0]!.afterState as { unitPrice: string }).unitPrice)).toBe(100);
 
-    // CONTROL: the same write path persists when the new price is still exceptional.
+    // A line that is no longer exceptional cannot be repriced through this route: 422, nothing written.
+    const regular = await requestApproval(f.admin, { orderItemId: f.orderItemId, reason: 'reprice a regular line', newPrice: 110 });
+    expect(regular.statusCode, regular.body).toBe(422);
+    expect(await readState(f.tenantId, f.orderId)).toEqual(after);
+    expect((await readTraces(f.tenantId)).priceChanges).toHaveLength(1);
+
+    const confirmed = await confirm(f.admin, f.orderId, 100);
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    expect(await readState(f.tenantId, f.orderId)).toMatchObject({ orderStatus: 'confirmed', orderTotal: 100, paid: 100 });
+  });
+
+  it('a newPrice that is still exceptional files a request at that price (201) and audits the change', async () => {
+    const f = await rejectedOrder('APR Below Co');
     const stillBelow = await requestApproval(f.admin, { orderItemId: f.orderItemId, reason: 'still below base', newPrice: 85 });
     expect(stillBelow.statusCode, stillBelow.body).toBe(201);
-    const control = await readState(f.tenantId, f.orderId);
-    report('newPrice finding, control newPrice=85', control);
-    expect(control).toMatchObject({ unitPrice: 85, orderTotal: 85, isExceptional: true, approvals: ['pending@85', 'rejected@70'] });
+    const state = await readState(f.tenantId, f.orderId);
+    expect(state).toMatchObject({ unitPrice: 85, orderTotal: 85, isExceptional: true, approvals: ['pending@85', 'rejected@70'] });
+    expect((await readTraces(f.tenantId)).priceChanges).toHaveLength(1);
+
+    // While that request is pending the price cannot be changed from here, in either direction: 409, nothing written.
+    for (const newPrice of [100, 90]) {
+      const refused = await requestApproval(f.admin, { orderItemId: f.orderItemId, reason: 'change while pending', newPrice });
+      expect(refused.statusCode, refused.body).toBe(409);
+    }
+    expect(await readState(f.tenantId, f.orderId)).toEqual(state);
+    expect((await readTraces(f.tenantId)).priceChanges).toHaveLength(1);
+  });
+
+  it('a request that waited behind a price change decides on the new price: no request is filed with the old one', async () => {
+    const f = await rejectedOrder('APR Stale Co');
+    // The gate: a migrator transaction holds the order row so both requests queue, in a fixed order, before either one runs.
+    const gate = getMigratorDb().client;
+    const monitor = getMigratorDb().client;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: (xid: string) => void;
+    const xidOf = new Promise<string>((resolve) => (locked = resolve));
+    const gateDone = gate.begin(async (tx) => {
+      await tx`select id from orders where id = ${f.orderId}::uuid for update`;
+      const [row] = await tx`select pg_current_xact_id()::xid::text as xid`;
+      locked(String(row?.['xid']));
+      await held;
+    });
+    const waitUntilBlocked = async (xid: string, tupleWaiters: number) => {
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const [row] = await monitor`
+          select count(*) filter (where locktype = 'transactionid' and transactionid::text = ${xid}) as tx_waiters,
+                 count(*) filter (where locktype = 'tuple' and relation = 'public.orders'::regclass) as tuple_waiters
+          from pg_locks where not granted`;
+        if (Number(row?.['tx_waiters']) >= 1 && Number(row?.['tuple_waiters']) >= tupleWaiters) return;
+        if (Date.now() > deadline) throw new Error('the requests did not block behind the gate');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+
+    try {
+      const xid = await xidOf;
+      const raising = requestApproval(f.admin, { orderItemId: f.orderItemId, reason: 'raise', newPrice: 100 }).then((res) => res);
+      await waitUntilBlocked(xid, 0);
+      const filing = requestApproval(f.admin, { orderItemId: f.orderItemId, reason: 'file at the current price' }).then((res) => res);
+      await waitUntilBlocked(xid, 1);
+      release();
+      const [raised, filed] = await Promise.all([raising, filing]);
+      report('stale read, statuses', [raised.statusCode, filed.statusCode]);
+      expect(raised.statusCode, raised.body).toBe(200);
+      expect(filed.statusCode, filed.body).toBe(422);
+      expect(await readState(f.tenantId, f.orderId)).toMatchObject({ unitPrice: 100, orderTotal: 100, isExceptional: false, approvals: ['rejected@70'] });
+    } finally {
+      release();
+      await gateDone;
+      await gate.end();
+      await monitor.end();
+    }
   });
 });

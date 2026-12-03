@@ -57,6 +57,24 @@ describe('OrderActions', () => {
     expect(JSON.stringify(mockedFetch.mock.calls)).not.toMatch(/tenantId/i);
   });
 
+  it('a single payment method follows a total that changes while mounted, and confirm sends the new one', async () => {
+    mockedFetch.mockResolvedValueOnce({});
+    const props = { orderId: ORDER, status: 'pending', canConfirm: true, canCancel: true, canRequestApproval: true, exceptionalLines: [], requesterName: NAME };
+    const { rerender } = render(<OrderActions {...props} total={70} />);
+    // a split and back to one method
+    fireEvent.click(screen.getByLabelText('Tarjeta'));
+    fireEvent.click(screen.getByLabelText('Efectivo'));
+    expect(screen.getByLabelText(/monto en tarjeta/i)).toHaveValue(70);
+    rerender(<OrderActions {...props} total={100} />);
+    expect(screen.getByLabelText(/monto en tarjeta/i)).toHaveValue(100);
+    fireEvent.click(screen.getByRole('button', { name: /confirmar pedido/i }));
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    expect(mockedFetch).toHaveBeenCalledWith('/api/v1/orders/order-1/confirm', {
+      method: 'POST',
+      body: { payments: [{ paymentMethod: 'card', amount: 100 }] },
+    });
+  });
+
   it('blocks confirm until a split payment sums to the total', async () => {
     render(
       <OrderActions orderId={ORDER} status="pending" total={100} canConfirm canCancel canRequestApproval exceptionalLines={[]} requesterName={NAME} />,
@@ -237,6 +255,25 @@ describe('OrderActions', () => {
         body: { orderItemId: 'oi-1', reason: `Descuento solicitado por ${NAME}.`, newPrice: 85 },
       });
       expect(screen.getByText('Solicitud enviada')).toBeInTheDocument();
+    });
+
+    it('a `price_updated` answer says the price was saved, not that a request was sent', async () => {
+      mockedFetch.mockResolvedValueOnce({ outcome: 'price_updated', orderId: ORDER, orderItemId: 'oi-1', unitPrice: 100, lineTotal: 100, orderTotal: 100 });
+      const props = { orderId: ORDER, status: 'pending', canConfirm: true, canCancel: true, canRequestApproval: true, requesterName: NAME };
+      const { rerender } = render(
+        <OrderActions {...props} total={70} exceptionalLines={[{ ...EXC[0]!, latestStatus: 'rejected', unitPrice: 70, maxPrice: 120 }]} />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /editar precio/i }));
+      fireEvent.change(screen.getByLabelText(/nuevo precio para sku-1/i), { target: { value: '100' } });
+      fireEvent.click(screen.getByRole('button', { name: /enviar con nuevo precio/i }));
+      await waitFor(() => expect(screen.getByText('Precio actualizado')).toBeInTheDocument());
+      expect(screen.queryByText('Solicitud enviada')).not.toBeInTheDocument();
+      expect(refreshMock).toHaveBeenCalled();
+      // what the refreshed page passes down: the line is no longer exceptional and the total changed
+      rerender(<OrderActions {...props} total={100} exceptionalLines={[]} />);
+      expect(screen.getByLabelText(/monto en efectivo/i)).toHaveValue(100);
+      expect(screen.getByRole('button', { name: /confirmar pedido/i })).toBeEnabled();
+      expect(screen.getByRole('button', { name: /cancelar pedido/i })).toBeInTheDocument();
     });
 
     it('once every exceptional line is `approved`, Confirmar/Cancelar and the payment method reappear', () => {
