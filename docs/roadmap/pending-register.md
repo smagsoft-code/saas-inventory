@@ -291,6 +291,7 @@ improvement or limitation.
   the transactional fixtures (the committed twin tenants of each suite are kept by design, not cleaned). (Connection types: see the correction entry below.)
   *[Update 2026-12-02: a snapshot taken after a rollback shows only that nothing persisted; it does not show that a statement was blocked. The evidence of blocking is the SQLSTATE in `rls-update-check` and the counts read inside the transaction in
   `rls-select-delete-check`.]*
+  *[Update 2026-12-04: for `rls-select-delete-check`, "counts read inside the transaction" applies to the FOREIGN DELETE cases, not to the DELETE without privilege — see H-2 in "D-2 — static review" below.]*
   **Criteria of `GAP-F19-RLS-IDOR-DEPTH` (state):** *demonstrated* — INSERT `WITH CHECK` 45/45; UPDATE `WITH CHECK` dynamic on the 33 reachable tables; DELETE
   isolation dynamic on the 12 tables with the privilege; SELECT isolation on the suite's tables (mixed-scope and no-context); structural policy/FORCE shape of 45/45
   (reported); the HTTP sweeps already recorded elsewhere in this register, for their listed surfaces only. *Partial* — UPDATE (12 tables) and DELETE (31 tables) are protected
@@ -431,6 +432,7 @@ improvement or limitation.
     *[Update 2026-12-04: of "PostgreSQL 16.15 and F19", listed above as open, PostgreSQL 16.15 now has one CI run — see "CI run on PostgreSQL 16.15" below. F19, D-2, D-3 and D-4 are unchanged.]*
     *[Update 2026-12-04, later: for D-3 and the S1 / S2 identity assertions of D-4 see "Second PostgreSQL 16.15 CI log read" below. D-2, the baseline target guard part of D-4 and F19 are unchanged.]*
     *[Update 2026-12-04, after `2662f76`: for the baseline target guard part of D-4 see "Baseline target guard hardened" below. D-2 and F19 are unchanged.]*
+    *[Update 2026-12-04, D-2: for a static review of D-2 see "D-2 — static review" below. D-2 is not declared closed; F19 is unchanged.]*
 - **Catalog ownership check — suite and one preserved run, 2026-12-02** `[V]` (run in the local project environment; output kept **outside the repository**, not reproducible from it; **no status changes**).
   - **Suite:** `apps/api/test/database/rls-ownership-catalog.integration.test.ts`, committed in `88b90de` (`c92e395` before the history rewrite; `test(api): verify tenant table ownership from the catalog`). It reads the catalog in READ ONLY transactions, through the login named by
     `TEST_MIGRATOR_DATABASE_URL` (session identity asserted, no `SET ROLE`; that login is not assumed to be `app_migrator`).
@@ -511,6 +513,28 @@ improvement or limitation.
   - **What it supersedes:** the statements, in this entry and in the documents that point to it, that the baseline target guard does not validate the URL user name, as descriptions of the code since `2662f76`. Whether D-4 is closed is **not** decided here.
   - **Still pending:** D-2; direct per-case evidence for D-3, the D-4 assertions and the two `42501` INSERTs; F19; a negative control; `rls-update-check` and `rls-select-delete-check`; the behaviour suites on the schema built by the `db:migrate` wrapper; the repeatability and formal sufficiency decisions.
   - **Status:** **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete; FASE 20 stays not eligible (blocked).**
+- **D-2 — static review of what shows a block and what a post-rollback snapshot shows, added 2026-12-04** (static read of the test code and migrations at `174da10`; **nothing was executed, no database or catalog was queried, and this is not run evidence; no status changes**). The labels H-1 to H-3 are local to this review and unrelated to other `H-n` labels of this register.
+  - **D-2 is correct as a limit of interpretation:** a snapshot taken after a rollback is the same whether or not the statement got through. In the cases of the six RLS behaviour suites read here, no block was found to rest on such a snapshot alone: each also has a direct assertion (SQLSTATE or affected-row count, according to the case).
+
+    | Suite | Cases | Direct assertion | Role of the snapshot / read-back |
+    |---|---|---|---|
+    | I `rls-insert-check` | NEGATIVE foreign, no context, `NULL` | SQLSTATE `42501`, no constraint name | taken after rollback: absence of residue only |
+    | U `rls-update-check` | DYNAMIC | SQLSTATE `42501`, no constraint name, not the trigger's message | taken after rollback: absence of residue only |
+    | S3 `rls-select-delete-check` | FOREIGN DELETE | affected rows 0 (by key and by `tenant_id`); B's row read before the rollback | the post-rollback snapshots: integrity only |
+    | S3 | DELETE without privilege (GRANT, not RLS) | SQLSTATE `42501` | see H-2 |
+    | O `rls-own-row-direct` | own-row and no-context UPDATE / DELETE | affected-row count and reads inside the transaction, before the rollback | the final check is already labelled not RLS evidence |
+    | S1 `rls-sweep` | zero-row foreign UPDATE / DELETE | affected rows 0 | the transaction commits and the rows are read afterwards: not a post-rollback snapshot (see H-3) |
+    | S1 | `42501` / `P0001` refusals | SQLSTATE | redundant to show the refusal |
+    | S2 `multi-tenancy-rls` | foreign UPDATE / DELETE | affected rows 0, or SQLSTATE `42501` where DELETE is not granted | the read-back as tenant B adds evidence in the zero-row cases; after a refusal it is redundant |
+    | S2 | rejected INSERTs | SQLSTATE `42501` | redundant to show the refusal |
+
+  - **H-1 (low) — wording.** Some titles and messages of I and U (for example "the other tenant's rows are untouched" in I) suggest that the snapshot shows the block; the proof is the direct assertion evaluated before it. No assertion or message was changed.
+  - **H-2 (low) — S3, DELETE without privilege.** The `afterInTx*` snapshots are taken inside the transaction but **after the savepoint that holds the `DELETE` has been rolled back**. The refusal is shown by `42501`, not by them, although their messages read "the refused DELETE left A's rows (control rows included) unchanged" (and the same for B). This narrows the 2026-12-02 update above ("counts read inside the transaction in `rls-select-delete-check`"): that statement applies to the FOREIGN cases, not to these.
+  - **H-3 (low) — S1 UPDATE probe.** The foreign UPDATE is `set probe = probe`. The static read of the migrations found no `set_updated_at` trigger on six of the 26 tables it runs on: `category_attributes`, `product_images`, `product_price_history`, `order_items`, `price_approvals`, `sales_return_items`.
+    On those, an UPDATE that got through RLS could leave the fingerprint identical; `count === 0` remains the direct signal available. Reading the migrations does not replace a check of the live catalog. The probe was not changed. **Decision pending:** assign a distinct value per table, or accept and document the limitation.
+  - **Independent limits, still open:** a negative control with a deliberately weakened policy on a disposable instance; as the tests assert it, the attribution of `42501` to RLS in I and U rests on exclusion guards: neither asserts `routine`. For I, recorded runs printed `routine=ExecWithCheckOptions`, which attributes those runs directly (observed, not asserted; see "Reconciliation of 2026-12-02" and "CI run on PostgreSQL 16.15"); no such observation is recorded here for U.
+    Also open: F19-specific evidence for U and S3 (their results remain `[C]`); the sufficiency of the RLS evidence as a whole.
+  - **Status:** **D-2 and H-3 are not declared closed**; whether this record is enough for D-2 is an owner decision. **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete; FASE 20 stays not eligible (blocked).**
 
 ### AUDIT-RETENTION-AND-TENANT-VISIBILITY *(new, 2026-10-27 — PROPOSAL drafted, awaiting approval; nothing implemented)*
 
