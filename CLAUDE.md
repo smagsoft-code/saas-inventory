@@ -153,17 +153,14 @@ and get it agreed before implementing.
 
 ## Current project status
 
-> **Verified status — 2026-12-03** `[V]` (read from Git and from the documents below on that date, **after the local history rewrite**; **a snapshot, not a
-> source: `git` is the source for the repository state**). Branch `develop`, HEAD `caff8c82d0c9e3cc46a74c8497736ece632f786d` at the time of reading (before the commit that records this snapshot), 96 commits ahead of (and 0 behind) the **local** ref
-> `origin/develop` (`913ae6a`). On the same day the unpublished local commits of `develop` were rewritten to remove protected strings: **hashes cited before that rewrite are old ones**; resolve them with the
-> [old-to-new map](docs/security/history-rewrite-map-2026-12-03.md). `develop-pre-rewrite` keeps the old history and, with the other old refs, **must not be published**. A `git ls-remote` run before the rewrite advertised only `913ae6a`; that is a
-> snapshot of that moment. The session ran no `fetch` of the remote (the editor's own autofetch had been fetching: see the register); nothing is pushed automatically — §7.8. The local `pre-push` guard against publishing
-> protected strings (commit `4874f43`, now `eaf7984`) keeps its status, test evidence and unverified items only in the register (`PRIVACY-GUARD`) and it is not closed. The code of the `tools/pg-verify`
-> hardening `PGV-HARDEN-A`, including the asynchronous `run()` (`97d423b`, now `31c15ab`), is **committed in `develop`**, and the previous synchronization of its documentation
-> is committed too (`7cae976`, now `df04364`). Real embedded runs of `verify` against a disposable PostgreSQL are recorded: **2026-11-30 `FAIL`** (before `97d423b`),
-> **2026-12-01 `PASS`** (after it) and **2026-12-03 `PASS`** (two full runs, one on `ce30671` and a later one on `cf4355e`; both are pre-rewrite hashes and their new images were not themselves run). That does not demonstrate the cause of the earlier failures or
-> repeatability, and `PGV-HARDEN-A` and `PG-VERIFY-FULL-RUN` **keep their status** (figures, limits and open items: only in the register). Whether the
-> update that records this snapshot is committed: see `git status` / `git log`.
+> **Verified status — 2026-12-03, after the publications** `[V]` (read from Git and from the documents below; **a snapshot, not a source: `git` is the source for the repository state**). Branch `develop`, HEAD `cdc365d4381c80d1bb977d90ae7af35cf7306366` at the time
+> of reading (before any commit that records this snapshot), equal to the **local** ref `origin/develop`; a `git ls-remote` of that day (2026-12-04T03:29:28Z) advertised only `HEAD` and `refs/heads/develop` at that commit (a snapshot of that moment). The owner published
+> `develop` `[C]`, without force; the work sessions pushed nothing, and nothing is pushed automatically — §7.8. Before publishing, the then unpublished local commits had been rewritten to remove protected strings: **hashes cited before that rewrite are old ones**; resolve them
+> with the [old-to-new map](docs/security/history-rewrite-map-2026-12-03.md). `develop-pre-rewrite` and the other old refs keep the old history and **must not be published** (never `git push --all` or `--mirror`).
+> **CI:** the runs of `8a0f191`, `58f32e8` and `db76444` failed; the run of `cdc365d` (`47258675141`) was **green in its six jobs** — one run, not a stability proof. `cdc365d` corrects the identified cause of the `pg-verify` stall; `MIG-CI-PGVERIFY-HANG` stays **open**
+> and its temporary `[debug]` output is still in place. The local `pre-push` guard `PRIVACY-GUARD` (its CI job has now run) is **not closed** and stays blocking for closing FASE 19.
+> Real embedded runs of `verify` against a disposable PostgreSQL are also recorded (**2026-11-30 `FAIL`**, **2026-12-01 `PASS`**, **2026-12-03 `PASS`**); `PGV-HARDEN-A` and `PG-VERIFY-FULL-RUN` **keep their status**. Figures, evidence, limits and open items: only in the
+> register. Whether the update that records this snapshot is committed: see `git status` / `git log`.
 
 **Phases.** FASE 0–18 are implemented. **FASE 19 (Security Hardening & Testing) is IN PROGRESS and NOT complete.**
 FASE 20–24 are not started, and **FASE 20 is not eligible to start** until FASE 19 is complete and reviewed and its own
