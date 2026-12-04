@@ -432,6 +432,8 @@ async function main(): Promise<void> {
     await run('db:seed', ['run', 'db:seed'], {
       MIGRATOR_BOOTSTRAP_DATABASE_URL: MIGRATOR_URL,
       DATABASE_URL: APP_TENANT_URL,
+      // Diagnostic (MIG-CI-PGVERIFY-HANG): the same as for db:reset-demo below.
+      SEED_DEBUG_ACTIVE_RESOURCES: '1',
     });
     await verifySeedResult();
 

@@ -17,4 +17,14 @@ seedDemoTenant()
     console.error('Seeding failed:', error);
     process.exitCode = 1;
   })
-  .finally(() => closePostgresClient());
+  .finally(() => {
+    // Diagnostic (MIG-CI-PGVERIFY-HANG, set by tools/pg-verify only): in CI this process stayed alive after printing its last line.
+    // The timer is unref'd, so it fires only if something else is still keeping the process alive; the first line proves whether
+    // closePostgresClient() was reached and the "returned" line whether it came back.
+    if (process.env['SEED_DEBUG_ACTIVE_RESOURCES'] === '1') {
+      console.error('[debug] seed: closing the app_tenant client');
+      setTimeout(() => console.error('[debug] seed: still alive 15 s later; active resources:', process.getActiveResourcesInfo()), 15_000).unref();
+      return closePostgresClient().then(() => console.error('[debug] seed: closePostgresClient() returned'));
+    }
+    return closePostgresClient();
+  });

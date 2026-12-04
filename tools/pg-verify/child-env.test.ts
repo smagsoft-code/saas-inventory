@@ -571,7 +571,7 @@ describe("the 'pg-verify-step' profile: a verifier step gets the essentials of t
   const STEP_OVERRIDES = [
     'MIGRATOR_BOOTSTRAP_DATABASE_URL', 'MIGRATOR_EXPECTED_DATABASE', 'MIGRATOR_INCREMENTAL_LOGIN', 'MIGRATOR_INCREMENTAL_PASSWORD', 'MIGRATOR_INCREMENTAL_DATABASE_URL',
     'APP_TENANT_PASSWORD', 'APP_PLATFORM_PASSWORD', 'APP_PUBLIC_RESOLVER_PASSWORD', 'APP_IMPORT_WORKER_PASSWORD', 'APP_EVENT_PROCESSOR_PASSWORD',
-    'DATABASE_URL', 'RESET_DEMO_DEBUG_ACTIVE_RESOURCES',
+    'DATABASE_URL', 'SEED_DEBUG_ACTIVE_RESOURCES', 'RESET_DEMO_DEBUG_ACTIVE_RESOURCES',
     'TEST_MIGRATOR_DATABASE_URL', 'TEST_APP_TENANT_DATABASE_URL', 'TEST_APP_PLATFORM_DATABASE_URL', 'TEST_APP_PUBLIC_RESOLVER_DATABASE_URL', 'TEST_APP_IMPORT_WORKER_DATABASE_URL', 'TEST_APP_EVENT_PROCESSOR_DATABASE_URL',
   ];
   const WINDOWS_ESSENTIALS = ['PATH', 'PATHEXT', 'COMSPEC', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE'];
@@ -624,7 +624,7 @@ describe("the 'pg-verify-step' profile: a verifier step gets the essentials of t
     const overrides = Object.fromEntries(STEP_OVERRIDES.map((n) => [n, `step-${n}`]));
     const env = buildChildEnv('pg-verify-step', systemBaselineOnly(parent), overrides);
     for (const name of STEP_OVERRIDES) assert.equal(env[name], `step-${name}`, `${name} override lost`);
-    assert.equal(STEP_OVERRIDES.length, 18);
+    assert.equal(STEP_OVERRIDES.length, 19);
     const present = new Set(upper(Object.keys(env)));
     for (const name of SHELL_BASELINE_NAMES) assert.ok(present.has(name.toUpperCase()), `${name} was dropped`);
     assert.equal(Object.keys(env).length, SHELL_BASELINE_NAMES.length + STEP_OVERRIDES.length);
