@@ -19,7 +19,10 @@
  *    host:port:database, have no query string, use a database named `saas_inventory_(verify|test)*`, and not use a
  *    protected development port (5432, 55432, 55433, 55440, 55460, 55470; 55460 is the F19 server itself, which only the
  *    `f19` profile may name). Port 55450 stays allowed here only because it is pg-verify's own default disposable port;
- *    the `f19` profile refuses it.
+ *    the `f19` profile refuses it. Each of the five application-role URLs must name its own role. The migrator URL may
+ *    name any bootstrap / superuser login (`postgres` under pg-verify, or that of an attached server), but none of those
+ *    five application roles. This checks the user NAME written in the URL only: it does not show who the session
+ *    actually is on the server (that is asserted inside the suites that do so).
  *
  * The F19 server is never a reset target: `assertDestructiveResetAllowed()` (src/database/f19-reset-veto.ts, re-exported here) refuses the destructive path
  * (`resetAndMigrate()` and everything it runs) for the `f19` profile, for any URL on the F19 port, and for the `f19_admin`
@@ -60,6 +63,13 @@ const F19_PROHIBITED_PORTS: ReadonlySet<string> = new Set(['5432', '55432', '554
 const BASELINE_PROHIBITED_PORTS: ReadonlySet<string> = new Set(['5432', '55432', '55433', '55440', '55460', '55470']);
 const BASELINE_DATABASE_NAME = /^saas_inventory_(verify|test)[a-z0-9_]*$/;
 const BASELINE_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost']);
+const MIGRATOR_TEST_VARIABLE = 'TEST_MIGRATOR_DATABASE_URL';
+/** The five application roles: every `TEST_*` URL role except the migrator's. */
+const APPLICATION_ROLES: ReadonlySet<string> = new Set(
+  Object.entries(F19_TEST_URL_ROLES)
+    .filter(([name]) => name !== MIGRATOR_TEST_VARIABLE)
+    .map(([, role]) => role),
+);
 
 export type TargetProfile = 'f19' | 'baseline';
 
@@ -126,7 +136,7 @@ function assertF19(env: TargetEnvironment): void {
 
 function assertBaseline(env: TargetEnvironment): void {
   let destination: string | undefined;
-  for (const name of Object.keys(F19_TEST_URL_ROLES)) {
+  for (const [name, role] of Object.entries(F19_TEST_URL_ROLES)) {
     const raw = env[name];
     if (raw === undefined || raw === '') continue; // unset = that suite is skipped, exactly as before
     const parsed = parseTarget(raw);
@@ -137,6 +147,12 @@ function assertBaseline(env: TargetEnvironment): void {
     const here = `${parsed.host === 'localhost' ? '127.0.0.1' : parsed.host}:${parsed.port}/${parsed.database}`;
     if (destination !== undefined && destination !== here) throw new TargetGuardError(name, 'does not point at the same destination as the other TEST_* URLs');
     destination = here;
+    // The migrator's bootstrap login has no fixed name here, so it is only forbidden from being an application role.
+    if (name === MIGRATOR_TEST_VARIABLE) {
+      if (APPLICATION_ROLES.has(parsed.username)) throw new TargetGuardError(name, 'user is an application role, not a bootstrap login');
+    } else if (parsed.username !== role) {
+      throw new TargetGuardError(name, 'user is not the role expected for this variable');
+    }
   }
 }
 

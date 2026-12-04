@@ -238,6 +238,74 @@ describe('profiles', () => {
   });
 });
 
+describe('without a profile, the user named by each URL is checked (the name in the URL, not the identity of a session)', () => {
+  const MIGRATOR = 'TEST_MIGRATOR_DATABASE_URL';
+  const APPLICATION_URLS = Object.entries(F19_TEST_URL_ROLES).filter(([name]) => name !== MIGRATOR);
+  const APPLICATION_ROLE_NAMES = APPLICATION_URLS.map(([, role]) => role);
+  const WRONG_ROLE_PAIRS = APPLICATION_URLS.flatMap(([name, expected]) =>
+    APPLICATION_ROLE_NAMES.filter((role) => role !== expected).map((role): [string, string] => [name, role]),
+  );
+  const baselineUrl = (user: string): string => url(user, '127.0.0.1', '55450', 'saas_inventory_verify');
+
+  /** All six URLs as pg-verify builds them: the bootstrap superuser on the migrator, each application role on its own variable. */
+  function fullBaselineEnv(overrides: Record<string, string | undefined> = {}): TargetEnvironment {
+    const env: Record<string, string | undefined> = {};
+    for (const [name, role] of Object.entries(F19_TEST_URL_ROLES)) env[name] = baselineUrl(name === MIGRATOR ? 'postgres' : role);
+    return { ...env, ...overrides };
+  }
+
+  it('covers five application URLs', () => {
+    expect(APPLICATION_URLS).toHaveLength(5);
+    expect(new Set(APPLICATION_ROLE_NAMES).size).toBe(5);
+  });
+
+  it('accepts the complete six-URL environment', () => {
+    expect(assertTestDatabaseTargets(fullBaselineEnv())).toBe('baseline');
+  });
+
+  it.each(APPLICATION_URLS)('%s refuses the postgres superuser', (name) => {
+    const error = refusal(fullBaselineEnv({ [name]: baselineUrl('postgres') }));
+    expect(error.variable).toBe(name);
+    expect(error.rule).toBe('user is not the role expected for this variable');
+  });
+
+  it.each(WRONG_ROLE_PAIRS)('%s refuses the other application role %s', (name, role) => {
+    const error = refusal(fullBaselineEnv({ [name]: baselineUrl(role) }));
+    expect(error.variable).toBe(name);
+    expect(error.rule).toBe('user is not the role expected for this variable');
+  });
+
+  it.each(APPLICATION_ROLE_NAMES)('the migrator URL refuses the application role %s', (role) => {
+    const error = refusal(fullBaselineEnv({ [MIGRATOR]: baselineUrl(role) }));
+    expect(error.variable).toBe(MIGRATOR);
+    expect(error.rule).toBe('user is an application role, not a bootstrap login');
+  });
+
+  it.each(['postgres', 'ci_bootstrap_superuser'])('the migrator URL accepts the bootstrap login %s: its name is not fixed', (user) => {
+    expect(assertTestDatabaseTargets(fullBaselineEnv({ [MIGRATOR]: baselineUrl(user) }))).toBe('baseline');
+  });
+
+  it.each([
+    ['an application URL', 'TEST_APP_TENANT_DATABASE_URL', 'zzz_unexpected_login'],
+    ['the migrator URL', MIGRATOR, 'app_event_processor'],
+  ])('the refusal of %s names the variable and the rule, never the user, password or URL', (_label, name, user) => {
+    const password = 'S3cr3t-Passw0rd-XYZ';
+    const error = refusal(fullBaselineEnv({ [name]: `postgresql://${user}:${password}@127.0.0.1:55450/saas_inventory_verify` }));
+    expect(error.variable).toBe(name);
+    for (const text of [error.message, error.rule, error.variable]) {
+      for (const secret of [user, password, 'postgresql://', '127.0.0.1', '55450', 'saas_inventory_verify']) expect(text).not.toContain(secret);
+    }
+  });
+
+  it.each([
+    ['an application URL', 'TEST_APP_TENANT_DATABASE_URL', 'postgres'],
+    ['the migrator URL', MIGRATOR, 'app_tenant'],
+  ])('createConnectionUrlVerifier is not created when %s names a wrong role', (_label, name, user) => {
+    const env = fullBaselineEnv({ [name]: baselineUrl(user) });
+    expect(() => createConnectionUrlVerifier(env, env)).toThrow(TargetGuardError);
+  });
+});
+
 describe('errors never carry secrets', () => {
   it('names the variable and the rule, never the URL, user, password, host or port', () => {
     const secretish = 'S3cr3t-Passw0rd-XYZ';
