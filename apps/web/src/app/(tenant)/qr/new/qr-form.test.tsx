@@ -179,6 +179,9 @@ describe('QrForm', () => {
     renderForm({ variantIdsWithActiveQr: new Set(['v1']) });
     fireEvent.change(screen.getByLabelText('Producto'), { target: { value: 'p1' } });
     await screen.findByRole('option', { name: /FRIDGE-A/ });
+    // v2 is the only available variant, so the form auto-selects it from an effect that runs after
+    // the options render. Wait for it, or it can overwrite the forced v1 below.
+    await waitFor(() => expect(screen.getByLabelText('Variante')).toHaveValue('v2'));
 
     expect(screen.getByRole('option', { name: /FRIDGE-A \(ya tiene qr activo\)/i })).toBeDisabled();
     expect(screen.getByRole('option', { name: 'FRIDGE-B' })).toBeEnabled();
