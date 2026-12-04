@@ -3,8 +3,8 @@ import type { AttributeDefinition, AttributeOption, MeasurementUnit } from '../t
 
 /**
  * Server-side reads for attribute definitions / options / measurement units
- * (`GET /api/v1/attribute-definitions*`, permission `products.view`; `GET /api/v1/measurement-units`,
- * no permission). Lists are **plain arrays, not paginated** — the governance table is bounded
+ * (`GET /api/v1/attribute-definitions*` and `GET /api/v1/measurement-units`, permission
+ * `products.view`). Lists are **plain arrays, not paginated** — the governance table is bounded
  * (ADR-0026). Client-side mutations go through `apiFetch` in the form components.
  *
  * There is **no `GET /attribute-definitions/:id` detail endpoint** — {@link getAttributeDefinition}

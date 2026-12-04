@@ -52,7 +52,7 @@
 | 28 | [`GAP-PLATFORM-AGGREGATE`](../reporting/data-gaps.md#gap-platform-aggregate) | future | Super-Admin dashboard |
 | 29 | [`GAP-ATTR-DEF-DETAIL`](#gap-attr-def-detail) | F17-additive (low) | Attribute detail/edit |
 | 30 | [`GAP-ATTR-DISPLAY-ORDER`](#gap-attr-display-order) | F17-additive (low) | Attributes list ordering |
-| 31 | [`GAP-MEASUREMENT-UNITS-PERMISSION`](#gap-measurement-units-permission) | decision (low) | Attribute form unit selector |
+| 31 | [`GAP-MEASUREMENT-UNITS-PERMISSION`](#gap-measurement-units-permission) | ~~decision (low)~~ **RESOLVED (2026-12-03)** — gated on `products.view` | Attribute form unit selector |
 | 32 | [`GAP-QR-PRINT`](#gap-qr-print) | decision / additive — **OPEN** (F17-14) | QR list (print / bitmap) |
 | 33 | [`GAP-SA-PLATFORM-401`](#gap-sa-platform-401) | F17-additive — **OPEN** (F17-13) | Super-Admin mutations |
 
@@ -711,6 +711,14 @@ member can list the platform measurement-unit reference data. Low sensitivity (p
 data, no tenant content), same class of finding as `GAP-APPROVALS-PERMISSION`. **decision (low):**
 gate it on `products.view` for consistency, or leave it (it is harmless reference data).
 Observed in F17-03; **no code change made** (F17-03 does not touch the backend).
+
+**RESOLVED (2026-12-03) — the text above describes the state until then.** The owner asked for the gate:
+`GET /api/v1/measurement-units` now declares `@RequirePermissions('products.view')`, like the other reads of
+that controller; an authenticated member without it gets `403`. The web callers found in `apps/` already need
+`products.view` for what they load alongside, or tolerate the failure (the unit suffix is cosmetic). The route had gone
+unnoticed because `route-authorization-static.spec.ts` did not detect it on a CRLF checkout (it failed on the
+Linux CI run of `8a0f191`); the spec now normalizes line endings. Checked with the `apps/api` unit suite, lint and
+type check only: **no HTTP or integration test of the `403` was run**.
 
 ---
 
