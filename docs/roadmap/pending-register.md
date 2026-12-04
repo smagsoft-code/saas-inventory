@@ -433,6 +433,7 @@ improvement or limitation.
     *[Update 2026-12-04, later: for D-3 and the S1 / S2 identity assertions of D-4 see "Second PostgreSQL 16.15 CI log read" below. D-2, the baseline target guard part of D-4 and F19 are unchanged.]*
     *[Update 2026-12-04, after `2662f76`: for the baseline target guard part of D-4 see "Baseline target guard hardened" below. D-2 and F19 are unchanged.]*
     *[Update 2026-12-04, D-2: for a static review of D-2 see "D-2 — static review" below. D-2 is not declared closed; F19 is unchanged.]*
+    *[Update 2026-12-04, negative control: of "a negative control", listed above and in later bullets as open, one now exists for five suites and four tables — see "Negative control against deliberately weakened policies" below, with its limits.]*
 - **Catalog ownership check — suite and one preserved run, 2026-12-02** `[V]` (run in the local project environment; output kept **outside the repository**, not reproducible from it; **no status changes**).
   - **Suite:** `apps/api/test/database/rls-ownership-catalog.integration.test.ts`, committed in `88b90de` (`c92e395` before the history rewrite; `test(api): verify tenant table ownership from the catalog`). It reads the catalog in READ ONLY transactions, through the login named by
     `TEST_MIGRATOR_DATABASE_URL` (session identity asserted, no `SET ROLE`; that login is not assumed to be `app_migrator`).
@@ -544,6 +545,38 @@ improvement or limitation.
   - **Limits of the complementary coverage:** only the direction A towards B; one assigned column per table; no negative control; the statements about triggers and rules come from the migrations, not from the live catalog.
   - **Suggested condition to revisit (proposed by the assistant, not part of the owner's decision):** a trigger or rule that fires on UPDATE is added to one of the six tables, or `rls-own-row-direct` stops covering them.
   - **Status:** **H-3 is `ACCEPTED_RISK`; D-2 is not declared closed; `GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete; FASE 20 stays not eligible (blocked).**
+- **Negative control against deliberately weakened policies — one unmutated and one mutated run, 2026-12-04** `[V]` (run by the assistant in the work session, authorised by the owner; output kept **outside the repository**, not reproducible from it; **no status changes**).
+  - **Method:** `git archive` of commit `9aeec1193a8925e670af57471b4260299b844c04` into a new temporary directory (`.env.example`, its only `.env*` file, removed), `pnpm install --offline --frozen-lockfile`, then embedded `pg-verify verify` on a disposable **PostgreSQL 18.4**, port `55490` (it listened on `127.0.0.1` and `::1`),
+    with `PG_VERIFY_TEST_FILTER` = `rls-insert-check rls-own-row-direct rls-sweep multi-tenancy-rls rls-ownership-catalog --no-file-parallelism --reporter=verbose`. The mutation was applied **only in the exported copy**, in `apps/api/test/database/global-setup.ts` after `resetAndMigrate()`; **no file of the repository was changed**.
+    The steps of `verify` before the integration suites ran on the unmutated schema built by the wrapper. After the runs the port was not listening and the data directory had been removed.
+  - **Mutations** (`X` = `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`; read back from `pg_policies` during the mutated run):
+
+    | Table | Weakened policy |
+    |---|---|
+    | `product_images` | `WITH CHECK (true)` |
+    | `cart_items` | `USING (true)` |
+    | `customers` | `USING (true)` |
+    | `category_attributes` | `USING` and `WITH CHECK`: `X OR coalesce(current_setting('app.tenant_id', true), '') = ''` |
+
+  - **Results:** unmutated, 5/5 files and **664/664** tests passed, `COMPLETED`, 69 `[PASS]`, 0 `[FAIL]`, exit 0. Mutated, **23 tests failed and 641 passed** (4 files failed, 1 passed), `COMPLETED`, 68 `[PASS]`, 1 `[FAIL]` (`[STEP 11] test:integration`), exit 1.
+    The 23 failed cases are those of a prediction written after the unmutated run and **before** the mutated one; no other case failed.
+
+    | Suite | Failed / total | What failed |
+    |---|---:|---|
+    | `rls-insert-check` | 3 / 189 | `product_images`: foreign `tenant_id` and no context; `category_attributes`: no context |
+    | `rls-sweep` | 5 / 249 | `cart_items`: SELECT with no context and per tenant, foreign UPDATE, foreign DELETE; `category_attributes`: SELECT with no context |
+    | `rls-own-row-direct` | 12 / 181 | `cart_items`: own-row UPDATE, UPDATE and DELETE with no context; `customers`: own-row and no-context UPDATE; `category_attributes`: UPDATE and DELETE with no context |
+    | `multi-tenancy-rls` | 3 / 36 | `customers`: plain SELECT, SELECT by primary key, foreign UPDATE |
+    | `rls-ownership-catalog` | 0 / 9 | — |
+
+  - **Reasons of the failures:** 3 `INSERT`s that had to be refused were accepted; 6 UPDATE / DELETE with no context affected 6 rows instead of 0; 6 cases saw rows that had to be invisible or deleted a foreign row; **8 UPDATE cases failed on the row-level-security error of `WITH CHECK`**, which still stopped the write where only `USING` had been opened.
+  - **Specificity:** opening only `USING` (`cart_items`, `customers`) failed no `rls-insert-check` case; opening only `WITH CHECK` (`product_images`) failed no case of `rls-sweep` or `rls-own-row-direct`.
+  - **Evidence:** `%USERPROFILE%\Documents\saas-inventory-evidence\rls-negative-control-20261204T193504Z\` (commit, install log, both run logs and exit codes, prediction, original and diff of the mutated setup, failed cases, mutated policies). Its `SHA256SUMS.txt` (11 entries, verified; SHA-256 `1146fe5ea752e2cfa53b33765bee23d370f343c0df9beee474784866b4a26a83`) is our own manifest. The raw logs are not to be shared.
+  - **What it supersedes:** the statements, in this entry and in the documents that point to it, that no negative control had been run, **for these five suites and only within the limits below**; the older text is kept as history.
+  - **Limits:** 4 of the 45 tables and three kinds of defect; one run of each variant; PostgreSQL 18.4 and the schema rebuilt by Drizzle (not 16.15, F19 or the wrapper schema); `rls-update-check` and `rls-select-delete-check` did not run, so no UPDATE `WITH CHECK` independent of the `prevent_tenant_id_change` trigger was exercised.
+    For H-3: of its six tables only `product_images` and `category_attributes` were mutated, neither with `USING` opened under a tenant context; the own-row UPDATE cases that detected an open `USING` (`cart_items`, `customers`) did so through the `WITH CHECK` error, so the read-back of B's rows was not exercised as the detector.
+  - **Open observation (not decided):** in the baseline profile, the suites read here and `pg-verify` count policies but were not found to assert their expression; that assertion lives in the two F19-only suites.
+  - **Status:** **D-2 is not declared closed; H-3 stays `ACCEPTED_RISK`; the sufficiency of the RLS evidence is not decided; `GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete; FASE 20 stays not eligible (blocked).**
 
 ### AUDIT-RETENTION-AND-TENANT-VISIBILITY *(new, 2026-10-27 — PROPOSAL drafted, awaiting approval; nothing implemented)*
 
