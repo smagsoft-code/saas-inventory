@@ -153,12 +153,12 @@ and get it agreed before implementing.
 
 ## Current project status
 
-> **Verified status — 2026-12-03, after the publications** `[V]` (read from Git and from the documents below; **a snapshot, not a source: `git` is the source for the repository state**). Branch `develop`, HEAD `cdc365d4381c80d1bb977d90ae7af35cf7306366` at the time
-> of reading (before any commit that records this snapshot), equal to the **local** ref `origin/develop`; a `git ls-remote` of that day (2026-12-04T03:29:28Z) advertised only `HEAD` and `refs/heads/develop` at that commit (a snapshot of that moment). The owner published
+> **Verified status — 2026-12-03, after the publications** `[V]` (read from Git and from the documents below; **a snapshot, not a source: `git` is the source for the repository state**). Branch `develop`, HEAD `53e9ac72ed80007d2ee7fac9243e1ffd45b7214f` at the time
+> of reading (before any commit that records this snapshot), equal to the **local** ref `origin/develop`; a `git ls-remote` of that day (2026-12-04T03:57:42Z) advertised only `HEAD` and `refs/heads/develop` at that commit (a snapshot of that moment). The owner published
 > `develop` `[C]`, without force; the work sessions pushed nothing, and nothing is pushed automatically — §7.8. Before publishing, the then unpublished local commits had been rewritten to remove protected strings: **hashes cited before that rewrite are old ones**; resolve them
 > with the [old-to-new map](docs/security/history-rewrite-map-2026-12-03.md). `develop-pre-rewrite` and the other old refs keep the old history and **must not be published** (never `git push --all` or `--mirror`).
-> **CI:** the runs of `8a0f191`, `58f32e8` and `db76444` failed; the run of `cdc365d` (`47258675141`) was **green in its six jobs** — one run, not a stability proof. `cdc365d` corrects the identified cause of the `pg-verify` stall; `MIG-CI-PGVERIFY-HANG` stays **open**
-> and its temporary `[debug]` output is still in place. The local `pre-push` guard `PRIVACY-GUARD` (its CI job has now run) is **not closed** and stays blocking for closing FASE 19.
+> **CI:** the runs of `8a0f191`, `58f32e8` and `db76444` failed; the runs of `cdc365d` (`47258675141`) and `53e9ac7` (`47262440601`) were **green in their six jobs** — two runs over the same code, not a long-term stability proof. `cdc365d` corrects the identified cause of the
+> `pg-verify` stall; the owner **closed** `MIG-CI-PGVERIFY-HANG` with written limits and kept its `[debug]` output. The local `pre-push` guard `PRIVACY-GUARD` (its CI job has now run) is **not closed** and stays blocking for closing FASE 19.
 > Real embedded runs of `verify` against a disposable PostgreSQL are also recorded (**2026-11-30 `FAIL`**, **2026-12-01 `PASS`**, **2026-12-03 `PASS`**); `PGV-HARDEN-A` and `PG-VERIFY-FULL-RUN` **keep their status**. Figures, evidence, limits and open items: only in the
 > register. Whether the update that records this snapshot is committed: see `git status` / `git log`.
 

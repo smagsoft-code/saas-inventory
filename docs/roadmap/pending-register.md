@@ -28,6 +28,8 @@ the local ref `origin/develop` (no `fetch`). The synchronization that the 2026-1
 
 *Note (2026-12-03, after the publications) — repository state `[V]` (read with `git`; a snapshot, `git` is the source):* branch `develop`, HEAD `cdc365d4381c80d1bb977d90ae7af35cf7306366` (before any commit that records this note), equal to the local ref `origin/develop`; `git ls-remote origin` of 2026-12-04T03:29:28Z (2026-12-03 local) advertised only `HEAD` and `refs/heads/develop`, both at that commit. It supersedes, as a description of the present, the note above ("Nothing was pushed", 96 commits ahead): publications and CI runs are in `PUBLICATIONS-CI-20261203` (section D). No status changes with this note.
 
+*Note (2026-12-03, after the fifth publication) — repository state `[V]` (read with `git`; a snapshot, `git` is the source):* branch `develop`, HEAD `53e9ac72ed80007d2ee7fac9243e1ffd45b7214f` (before any commit that records this note), equal to the local ref `origin/develop` and to the `refs/heads/develop` advertised by `git ls-remote origin` at 2026-12-04T03:57:42Z. The owner closed `MIG-CI-PGVERIFY-HANG` that day (its entry, section D). FASE 19 remains in progress and not complete.
+
 This register separates *implemented* work from *validated* work. An item is never closed here
 without evidence a reader can re-run. It is the starting point for the FASE 19 audit; it does not
 replace per-phase reports.
@@ -1834,7 +1836,7 @@ IMG-H3…H6 stay open until the owner identifies their origin and scope. They ar
 
 Dates are local (-05:00) unless they end in `Z`. This is the single record of these publications and runs; other entries link here.
 
-- **Publications.** Four pushes of `develop` to `origin`, made by the owner `[C]` (the work sessions pushed nothing). The reflog of `origin/develop` records each as "update by push" `[V]`: `913ae6a` → `8a0f191` (19:03:18), → `58f32e8` (19:31:34), → `db76444` (21:09:27), → `cdc365d` (22:22:19).
+- **Publications.** Four pushes of `develop` to `origin`, made by the owner `[C]` (the work sessions pushed nothing). The reflog of `origin/develop` records each as "update by push" `[V]`: `913ae6a` → `8a0f191` (19:03:18), → `58f32e8` (19:31:34), → `db76444` (21:09:27), → `cdc365d` (22:22:19). *[A fifth publication followed: see below.]*
   After each of them a `git ls-remote origin`, run under the owner's authorization, showed `refs/heads/develop` at the pushed commit `[V]`. Two earlier checks of `8a0f191` (23:59:45Z and 00:00:53Z) still showed `913ae6a`, before the time of the push in the reflog.
 - **Hook on the real remote `[C]`:** the push outputs of `8a0f191` and `58f32e8`, pasted by the owner and preserved, show "privacy-guard: no protected content found; the push may continue". No output of the other two pushes is preserved.
 - **Checks before the first push `[V]`** (HEAD `8a0f1914f85bd889c4bd8b4376bf238295e3d683`): `git ls-remote origin` advertised only `913ae6a`; 97 commits and no merge in `913ae6a..8a0f191`; `privacy-guard` audit of that range: `CLEAN` (917 objects, 19,933,742 bytes); secret scan in `range` mode: 365 files, 0 confirmed, 4 suspect (literals in test files, presumably synthetic `[INF]`), 1 allowed.
@@ -1848,8 +1850,12 @@ Dates are local (-05:00) unless they end in `Z`. This is the single record of th
   | `58f32e8` | `47236944946` | failure | only `pg-verify`: `db:seed` printed its last line and was killed at the 15-minute step limit |
   | `db76444` | `47249384418` | failure | only `pg-verify`: the same, now with the `[debug]` lines (see `MIG-CI-PGVERIFY-HANG`) |
   | `cdc365d` | `47258675141` | **success** | none: `ci`, `migration-harness`, `pg-verify`, `privacy-guard`, `secret-scan` and `qa-readonly-isolation` all `success` `[V]` (diagnostics steps skipped, no artifacts; annotations: only the Node 20 deprecation warning) |
+  | `53e9ac7` | `47262440601` | **success** | none: the same six jobs, all `success` `[V]` (diagnostics steps skipped, no artifacts; annotations: only the Node 20 deprecation warning). **Job logs not read** |
 
   `privacy-guard`, `secret-scan` and `qa-readonly-isolation` were `success` in all four. The route-specification failure of `8a0f191` was corrected in `5745ab5` (published with `58f32e8`, whose `ci` and `migration-harness` jobs were `success`): see [f17-gaps.md](../architecture/frontend/f17-gaps.md).
+- **Fifth publication and its run (added 2026-12-03).** The owner pushed `cdc365d` → `53e9ac72ed80007d2ee7fac9243e1ffd45b7214f` `[C]`; the reflog of `origin/develop` records "update by push" at 22:52:56 `[V]`. Two `git ls-remote origin` checks before it (03:49:49Z and 03:52:30Z) still showed `cdc365d`; the one at 03:57:42Z showed `53e9ac7` `[V]`.
+  Run `47262440601` (created 03:52:58Z, updated 03:57:24Z, attempt 1): `success`; `pg-verify` job 174 s, its main step 138 s. `git diff --name-only cdc365d 53e9ac7` lists only five `.md` files, so it is a second run over the same code. Its job logs were not downloaded: test totals and `[debug]` lines of this run are `[NV]`.
+  Evidence (SHA-256 of each `SHA256SUMS.txt`): `ci-53e9ac7-20261204T034948Z\`: `da05c4b65c0ee74f3b1729aa8f5ac034cd2ad2844e1ad512281a457d7b7cdb42`; `ci-53e9ac7-20261204T035229Z\`: `91aa603b5bf3b680386c00b3b69f290113f734ffcd7e7dc20179d5b4365e7a53` (both: not yet published); `ci-53e9ac7-20261204T035741Z\`: `192ca49f26c605bff8319f05cdf842cebea50bcb67e7f09f60cf789e5b6c476d`.
 - **Evidence**, under `%USERPROFILE%\Documents\saas-inventory-evidence\`, SHA-256 of each `SHA256SUMS.txt` (manifests re-read on 2026-12-03 with no mismatch):
   - `bundle-8a0f191-20261203T235807Z\`: `ddd486ef1528caf35e6ffed9d94cc8051327cfd224ac49182b459b57ee230584`; `prepush-checks-8a0f191-20261203T235807Z\`: `53dbb149e49921a9dc6cd82caad22c57d2fcfb8af46a1e465087ff995f85e0fe`;
   - `post-push-8a0f191-20261203T235945Z\`: `271c23e5e6e1a74ca08a5a9dda6a29739b8fdd02367d6577c23c1e64bff69c41`; `post-push-8a0f191-20261204T000053Z\`: `4c9b00d5dc0a527cd0894e670021f732ae2f6050c8d596685d2c5715e6eb8045`;
@@ -1858,14 +1864,14 @@ Dates are local (-05:00) unless they end in `Z`. This is the single record of th
   Not to be shared: the `05-push-output-pasted-by-owner.txt` of `ci-8a0f191-…` and of `ci-58f32e8-…` match a protected pattern (index #1); the bundle holds protected strings.
 - **Limits `[V]`/`[NV]`:** one run per commit; `ls-remote` results are snapshots; the evidence is on the internal disk only, with no second copy recorded. These runs do not change the status of `CI-TYPES-NODE`, `CI-WEB-INTERMITTENT-TESTS`, `MIG-PG16-HARNESS`, `PG-VERIFY-FULL-RUN`, `PRIVACY-GUARD` or FASE 19.
 
-### MIG-CI-PGVERIFY-HANG *(open — cause and correction recorded on 2026-12-03; status not changed)*
+### MIG-CI-PGVERIFY-HANG *(closed 2026-12-03 by owner decision — limits below)*
 
 - **Description:** the `pg-verify` job stalled in step 10 (`db:reset-demo`), after the script printed `Demo tenant reset complete`, so `[PASS] "db:reset-demo" exited 0` never appeared. It happened in the runs of `1eec094` and `5d3ca26` (both ended `cancelled`, after about 46 minutes and 1 h 18 min). The runs of `8d55547` and `9a53cc5` finished (about 16 minutes each).
 - **Evidence:** job/step statuses and a log excerpt pasted by the owner; the job logs themselves were not readable (HTTP 403). In local runs on Windows/Node 24 the same step always returned. **Cause not determined**: it could be a client or handle that does not close on Linux/Node 20, an intermittent condition, or something in PostgreSQL; none was shown.
 - **Done (commit `8d55547`):** a time budget per `pg-verify` step (`PG_VERIFY_STEP_TIMEOUT_MINUTES`, default 15; `PG_VERIFY_INTEGRATION_TIMEOUT_MINUTES`, default 60) — a timeout is a FAIL that aborts the run; the diagnostic steps also run on `cancelled()`; temporary `[debug]` lines in `database/scripts/reset-demo-tenant.ts` activated by `RESET_DEMO_DEBUG_ACTIVE_RESOURCES=1` (`closing`, `returned`, and `process.getActiveResourcesInfo()` if the process is still alive 15 s later).
 - **Open:** the `[debug]` output of the green runs was **not checked** (no log access), so it is unknown whether `closing` and `returned` appeared. **Do not remove the instrumentation yet** and do not declare the hang resolved: two stalls and two completions do not establish a cause or a fix.
 - **Follow-up needed:** more runs of `pg-verify`, and the `[debug]` lines from the step log (readable in the browser), before deciding whether to remove the instrumentation or fix a real defect.
-- **Status:** `open`.
+- **Status:** `open`. *[2026-10-29; superseded by the closure of 2026-12-03 below]*
 - **Update 2026-12-03 — cause, correction and evidence.** It supersedes, as a description of the present, "root cause unknown" in the former title of this entry and the "Open" and "Follow-up needed" lines above, which are kept as history. Runs and publications: `PUBLICATIONS-CI-20261203`.
   - **Recurrence `[V]`:** in the runs of `58f32e8` and `db76444` the stall was in **`db:seed`**: "Demo tenant ready" was printed and the process was killed at the 15-minute step limit; the later steps did not run. `db76444` added to `database/seeds/run.ts` the same diagnostic that `reset-demo-tenant.ts` had (`SEED_DEBUG_ACTIVE_RESOURCES`, passed by `tools/pg-verify`). Its log (Node 20.20.2) shows `closing` and `returned` about 55 µs apart and, 15 s later, the process still alive with a `TCPSocketWrap` among its active resources.
   - **Cause:** the seed script (ESM, package `database`) imported `closePostgresClient` from `apps/api/src/database/client.ts` itself, while the pool is opened by `tenant-context.ts` (CommonJS), which requires the same file. **With Node 20.20.2 and `tsx` these are two distinct instances of the module**, so the script closed one that had no client and the pool stayed open; with Node 24.19.0 they are the same instance, which is why local runs returned. `[V]` by a probe outside the repository (official Node 20.20.2, checksum compared; two runs per version; fictitious loopback URL; 0 connection attempts) on **Windows**; that this is what happened on the Linux runner is `[INF]`, consistent with the log and with the result of the correction.
@@ -1877,8 +1883,19 @@ Dates are local (-05:00) unless they end in `Z`. This is the single record of th
     Downloaded inputs: `logs_127749018885.zip` `df2d70fdc8aec434c91991a3c2994a02d78628c8a82762d73efdcebd5b8917ea`; `pg-verify-diagnostics.zip` `9d36a2ad895d25581d14985ad4ace9ab97df5d4fd8eebd8a60ff5e2b683f18bb`; `logs_127781507460.zip` `bb5e39fb0a56b961ccb45ca048a3275fd3d4903abf44956c3b5a02a4b7076a11`; `logs_127805243655.zip` `eabaa6b0dc8c8c70f87e0b56d5491e05cc284372ae7a7ea0e2a7b8107a8f24db`.
     Some files of the module-identity folder (index #2) and of the fix folder (index #1) match a protected pattern: those folders are not to be shared.
   - **Not established `[NV]`:** why the runs of `8d55547` and `9a53cc5` finished on Node 20; which change, if any, made the stall appear again; repeatability (one green run after the correction); other load paths that could duplicate that module outside the two source folders the rule covers.
-  - **Open (owner):** whether and when to close this entry, and whether to keep or remove the `[debug]` instrumentation, which is still in both scripts.
-  - **Status:** unchanged — `open`.
+  - **Open (owner):** whether and when to close this entry, and whether to keep or remove the `[debug]` instrumentation, which is still in both scripts. *[Decided: see the closure below.]*
+  - **Status:** unchanged — `open`. *[At the time of this update; superseded by the closure below]*
+- **Closure — owner decision, 2026-12-03.** The owner decided to close this entry, with its limits written down and the `[debug]` output **kept** `[C]`. It rests on: the cause reproduced by the probe, the correction `cdc365d`, and two green runs after it, `47258675141` (`cdc365d`, log read) and `47262440601` (`53e9ac7`, log not read) `[V]`: `PUBLICATIONS-CI-20261203`.
+  - **Limits that the closure does not remove:**
+    1. The duplication of the module was shown on **Windows** with Node 20.20.2; that it is what happened on the Linux runner is `[INF]`.
+    2. That the October stalls of `db:reset-demo` (`1eec094`, `5d3ca26`) had the same cause is `[INF]`; their trees were not probed.
+    3. Why `8d55547` and `9a53cc5` finished on Node 20, and which change made the stall appear again, are `[NV]`.
+    4. The two green runs are over the same code (between them only `.md` files changed) and only the log of the first was read: they are not a proof of long-term stability.
+    5. The source rule covers the non-test scripts of `database/seeds` and `database/scripts` only; another path that loads `client.ts` from ESM is not covered. A change of the Node or `tsx` version changes the loading behaviour involved and has not been tried.
+    6. The CI profile does not include the F19-only suites.
+  - **Kept by decision:** the `[debug]` output of `database/seeds/run.ts` and `database/scripts/reset-demo-tenant.ts`, with the variables that `tools/pg-verify` passes, and the step time limits.
+  - **Scope:** this closes only this entry. It does not change the status of `MIG-PG16-HARNESS`, `PG-VERIFY-FULL-RUN`, `PGV-HARDEN-A`, `CI-WEB-INTERMITTENT-TESTS`, `PRIVACY-GUARD` or FASE 19.
+- **Status:** `closed-with-evidence` (2026-12-03, owner decision; limits above).
 
 ### MIG-R1-SNAPSHOT *(new — closed 2026-10-28)*
 
