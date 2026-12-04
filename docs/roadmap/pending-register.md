@@ -357,7 +357,7 @@ improvement or limitation.
 - **Reconciliation of 2026-12-02 — existing code and the preserved run of 2026-12-01** (documentation only: no test, lint, typecheck or database was run for it; nothing above is deleted; **no status changes**).
   - **`app_tenant` role assertion `[V]` (code, `git log`).** `apps/api/test/database/app-tenant-role-guard.ts`, `collectAppTenantRoleProblems` (added in `0144876`, 2026-11-13), reads the catalog and reports: the role not existing; a value other
     than expected for `rolcanlogin`, `rolsuper`, `rolbypassrls`, `rolinherit`, `rolcreaterole`, `rolcreatedb`; any direct membership (`pg_auth_members`); any effective membership (`pg_has_role … 'MEMBER'`). It has three consumers, each expecting no
-    problem: `rls-insert-check`, `rls-update-check` and `rls-select-delete-check`. *[Update 2026-12-02: since `77cceea`, `rls-own-row-direct` is a fourth consumer.]* This **supersedes** the earlier statements of this entry that the attributes are never asserted or that the executable assertion is pending (the static audit, the
+    problem: `rls-insert-check`, `rls-update-check` and `rls-select-delete-check`. *[Update 2026-12-02: since `741e50a` (`77cceea` before the history rewrite), `rls-own-row-direct` is a fourth consumer.]* This **supersedes** the earlier statements of this entry that the attributes are never asserted or that the executable assertion is pending (the static audit, the
     consolidation and the traceability bullets of 2026-11-06, and the 2026-11-25 status). **Limits:** it does **not** check that `app_tenant` owns no table, nor `rolreplication`; migration `0000` still declares no attributes. *[Update 2026-12-02: the guard is unchanged; ownership is now checked by a separate suite, rls-ownership-catalog — see "Catalog ownership check" below.]*
   - **Source of the run figures `[V]`** (read by the assistant on 2026-12-02 from the preserved output, **outside the repository**, not reproducible from it): the 2026-12-01 `verify` run recorded in `PGV-HARDEN-A`, "Real runs"
     (`C:\Users\<you>\Documents\saas-inventory-evidence\pgv-harden-a-postcommit-20261201-121028\`): HEAD `97d423b` with a clean tree (preflight), embedded **PostgreSQL 18.4**, baseline profile, one run, exit code 0; parallel phase **71/71 files,
@@ -402,11 +402,12 @@ improvement or limitation.
     **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete and FASE 20 stays not eligible; `PRIVACY-GUARD` remains an independent blocker.**
     *[Update 2026-12-02: of the items listed as still open here, direct own-row UPDATE / DELETE now has a test and one recorded run — next bullet. The formal status is unchanged.]*
     *[Update 2026-12-02: the table-ownership limitation listed here now has a test and one recorded run, within the limits of "Catalog ownership check" below.]*
+    *[Update 2026-12-04: "validation on PostgreSQL 16.15", listed above as open, now has one CI run for `rls-insert-check`, `rls-sweep`, `multi-tenancy-rls` and the later suites, within the limits of "CI run on PostgreSQL 16.15" below; F19 is unchanged.]*
 - **Direct own-row and no-context UPDATE / DELETE — suite and one preserved run, 2026-12-02** `[V]` (run by the assistant; output kept **outside the repository**, not reproducible from it; **no status changes**).
-  - **Suite:** `apps/api/test/database/rls-own-row-direct.integration.test.ts`, committed in `77cceea`. Direct `app_tenant` connection, no `SET ROLE`; `current_user` and `session_user` are asserted inside the transactions under test.
+  - **Suite:** `apps/api/test/database/rls-own-row-direct.integration.test.ts`, committed in `741e50a` (`77cceea` before the history rewrite; [map](../security/history-rewrite-map-2026-12-03.md)). Direct `app_tenant` connection, no `SET ROLE`; `current_user` and `session_user` are asserted inside the transactions under test.
   - **Run:** one `pg-verify verify` run on an embedded, disposable **PostgreSQL 18.4** (`127.0.0.1:55490`), filtered to this file. Status `COMPLETED`, exit code 0; **181/181 passed, 0 failed, 0 skipped**, each case listed in the log. Type check of the API `test` project and ESLint of
     the file: exit code 0. The server shut down normally; the data directory was removed and no listener or new `postgres` process remained.
-  - **Which content was tested:** the run was made **before** the commit, at HEAD `2214f26` with the file untracked. The SHA-256 of the tested file, `7eacb65e80b1f33033ddd96a7411cfdae5a1da54d6ff5105b3d924ba4acdb599`, equals that of the Git blob in `77cceea`
+  - **Which content was tested:** the run was made **before** the commit, at HEAD `2214f26` (old hash; its rewritten image is `030ad55`, on which the run was not made) with the file untracked. The SHA-256 of the tested file, `7eacb65e80b1f33033ddd96a7411cfdae5a1da54d6ff5105b3d924ba4acdb599`, equals that of the Git blob in `741e50a` (the same blob as in `77cceea`)
     (compare against the blob: a Windows checkout may rewrite line endings).
   - **138 dynamic UPDATE / DELETE cases:** own-row UPDATE 34 tables; UPDATE with no tenant context 34 with `app.tenant_id` NULL and 34 with `''`; own-row DELETE 12 tables; DELETE with no tenant context 12 with NULL and 12 with `''`.
   - **42 guards / preconditions — not dynamic isolation evidence:** session identity (1); structural catalog checks of the `app_tenant` attributes and memberships (1), of the exact 34 UPDATE / 12 DELETE privilege sets (1) and of the triggers that fire on
@@ -418,6 +419,7 @@ improvement or limitation.
   - **Limits:** one run, no repeatability; not validated on PostgreSQL 16.15 or on F19; no negative control (not run against a deliberately weakened policy); UPDATE assigns **one column per table**; the own-row DELETE locates one childless row by key, so
     the SELECT policy also applies; tables without the UPDATE / DELETE privilege are not covered (7 of the 45 have neither: `order_payments`, `inventory_transfer_receipt_items`, `inventory_transfer_receipts`, `inventory_movements`, `product_lots`,
     `event_outbox`, `audit_log`); foreign-tenant UPDATE / DELETE is not exercised by this suite; the manifest fixes the files as they were left, in a local directory that remains writable.
+    *[Update 2026-12-04: "one run" and "not validated on PostgreSQL 16.15" describe this run. The suite later passed in other runs, one of them on PostgreSQL 16.15 — see "CI run on PostgreSQL 16.15" below. The other limits stand.]*
   - **Effect on earlier pending wording:** "own-row UPDATE / DELETE through a direct connection" (the 2026-11-06 bullets, the 2026-11-25 status and the "Reconciliation of 2026-12-02") is no longer a missing test or a missing run, **within the limits above**.
     One run does not by itself satisfy the formal decision on whether the evidence suffices, which is still pending.
   - **Review observations that stay open** (labels local to this entry's 2026-12-02 review; unrelated to other `D-n` labels of this register): **D-2** — snapshots taken after a rollback do not by themselves show that a statement was blocked;
@@ -426,24 +428,55 @@ improvement or limitation.
     the ownership of the 45 tenant-owned tables; F6 H3–H6, IMG H3–H6 and the HTTP, QR and PDF surfaces; the formal sufficiency decision. **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete; FASE 20 stays not eligible (blocked);
     `PRIVACY-GUARD` remains an independent blocker.**
     *[Update 2026-12-02: "the ownership of the 45 tenant-owned tables", listed above as open, now has a test and one recorded run — next bullet. The formal status is unchanged.]*
+    *[Update 2026-12-04: of "PostgreSQL 16.15 and F19", listed above as open, PostgreSQL 16.15 now has one CI run — see "CI run on PostgreSQL 16.15" below. F19, D-2, D-3 and D-4 are unchanged.]*
 - **Catalog ownership check — suite and one preserved run, 2026-12-02** `[V]` (run in the local project environment; output kept **outside the repository**, not reproducible from it; **no status changes**).
-  - **Suite:** `apps/api/test/database/rls-ownership-catalog.integration.test.ts`, committed in `c92e395` (`test(api): verify tenant table ownership from the catalog`). It reads the catalog in READ ONLY transactions, through the login named by
+  - **Suite:** `apps/api/test/database/rls-ownership-catalog.integration.test.ts`, committed in `88b90de` (`c92e395` before the history rewrite; `test(api): verify tenant table ownership from the catalog`). It reads the catalog in READ ONLY transactions, through the login named by
     `TEST_MIGRATOR_DATABASE_URL` (session identity asserted, no `SET ROLE`; that login is not assumed to be `app_migrator`).
   - **What it asserts:** the 45 tables of `TENANT_TABLE_NAMES` exist in `public`, are tables (`relkind` `r` or `p`) and are owned by `app_migrator`; no relation of `public`, of any `relkind`, is owned by `app_tenant`.
   - **Run:** one `pg-verify verify` run on an embedded, disposable **PostgreSQL 18.4** (port `55490`; it listened on `127.0.0.1` and `::1`, accepted by the owner for this run), filtered to this file. Status `COMPLETED`, exit code 0;
     **9/9 passed, 0 failed, 0 skipped**: 4 catalog cases and 5 synthetic cases. The synthetic cases exercise the evaluation functions with made-up rows and are **not** evidence about any database. Type check of the API and ESLint of the file:
     exit code 0. The server shut down normally; the data directory was removed and no listener or new `postgres` process remained.
-  - **Which content was tested:** the run was made **before** the commit, at HEAD `39db5c7` with the file untracked. The SHA-256 of the tested file, `c2b9cb96f4ad0e193bfe2776675f217b851234dd26fd3d927269e218d5e6e354`, equals that of the Git blob in `c92e395`.
+  - **Which content was tested:** the run was made **before** the commit, at HEAD `39db5c7` (old hash; its rewritten image is `419ad0f`, on which the run was not made) with the file untracked. The SHA-256 of the tested file, `c2b9cb96f4ad0e193bfe2776675f217b851234dd26fd3d927269e218d5e6e354`, equals that of the Git blob in `88b90de` (the same blob as in `c92e395`).
   - **Evidence:** `C:\Users\<you>\Documents\saas-inventory-evidence\rls-ownership-catalog-20261202-172146\`. `SHA256SUMS.txt` (26 entries, 0 mismatches) has SHA-256 `be245cbbe4a531c1a9b2c601a4e2a68df23ef9c9ec0bca17511d4b5bc85080b8`.
   - **Limits:** only that disposable database; ownership of the schema rebuilt by the suite's global setup (Drizzle `migrate` directly), **not** of the `db:migrate` wrapper path nor of incremental migrations; one run, no repeatability; not validated on
     PostgreSQL 16.15, on F19 or on any existing database; the SQL queries have no negative control on a real database; the owner of functions, types and schemas is not checked, and for the tables outside `TENANT_TABLE_NAMES` it only shows that
     `app_tenant` does not own them. It corrects no owner and **does not replace `MIG-OWNERSHIP-AUDIT`**, which stays `to-verify`.
+    *[Update 2026-12-04: "one run" and "not validated on PostgreSQL 16.15" describe this run. The suite later passed in other runs, one of them on PostgreSQL 16.15, again on the schema rebuilt by Drizzle — see "CI run on PostgreSQL 16.15" below. The other limits stand.]*
   - **This is a catalog property, not an isolation test:** it adds no SELECT, INSERT, UPDATE or DELETE evidence.
   - **Status:** **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete; FASE 20 stays not eligible (blocked); `PRIVACY-GUARD` remains an independent blocker.**
 
 - **Both suites inside a full run, 2026-12-03** `[V]` (**no status changes**): `rls-own-row-direct` and `rls-ownership-catalog` passed within a full embedded `verify` run on `ce30671` (PostgreSQL 18.4); figures, evidence and limits are in `PG-VERIFY-FULL-RUN`,
   "Full embedded `verify` run of 2026-12-03". It supersedes the earlier "filtered to this file" scope as the only execution of each. The two runs of each suite used different commands and trees; PostgreSQL 16.15, F19, a negative control and the formal sufficiency decision are still open,
   and `rls-update-check` and `rls-select-delete-check` were not part of it. **`GAP-F19-RLS-IDOR-DEPTH` stays `open`.**
+  *[Update 2026-12-04: `ce30671` is an old hash (rewritten image `c2fe15c`). "PostgreSQL 16.15 ... still open" is superseded by the next bullet, within its limits; F19, a negative control and the formal sufficiency decision are still open.]*
+- **CI run on PostgreSQL 16.15 — reconciliation of preserved evidence, added 2026-12-04** `[V]` (output kept **outside the repository**, not reproducible from it; re-verified and read for this note; **documentation only: no test was run and no status changes**).
+  - **Run:** GitHub Actions run `47258675141`, attempt 1, push on `develop`, commit `cdc365d4381c80d1bb977d90ae7af35cf7306366`, created 2026-12-04T03:22:22Z, `success`. Job `pg-verify`, image `postgres:16.15@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c`,
+    `server_version_num: 160015` read from the running server. The same run is cited in `PUBLICATIONS-CI-20261203` and `MIG-CI-PGVERIFY-HANG`; this entry did not use it until now.
+  - **Evidence and integrity:** `%USERPROFILE%\Documents\saas-inventory-evidence\ci-cdc365d-20261204T032928Z\`. Its `SHA256SUMS.txt` has SHA-256 `b72363c9a1e0d43c0ec05e5f93c310405734f09bb974a932fb94a434ad94fe19`, equal to the value in `PUBLICATIONS-CI-20261203`; **116 entries, 116 verified, 0 mismatches**, no file missing or unlisted.
+    The log read (`extracted\logs\056__pg-verify_8_…txt.data`) has SHA-256 `778591f87dc6ce270b691004bc964faba339525125cb62b61b8a49c16d1fce3a` and is byte-identical to the corresponding member of the downloaded `logs_127805243655.zip` (`eabaa6b0dc8c8c70f87e0b56d5491e05cc284372ae7a7ea0e2a7b8107a8f24db`, kept in `pg-verify-log-cdc365d\`).
+  - **Totals:** `test:integration` 74/74 files, 1476/1476 tests; `test:integration:serial` 3/3 files, 31/31 tests; status `COMPLETED`, 0 failures recorded; 69 `[PASS]` and 0 `[FAIL]` lines.
+  - **Files of this entry, passed as whole files:**
+
+    | File | Tests |
+    |---|---:|
+    | `test/database/rls-insert-check` | 189 |
+    | `test/database/rls-own-row-direct` | 181 |
+    | `test/database/rls-sweep` | 249 |
+    | `test/database/multi-tenancy-rls` | 36 |
+    | `test/database/rls-ownership-catalog` | 9 |
+    | `test/database/migrations` | 8 |
+    | `test/events/event-processor` | 13 |
+
+    The counts of what is **not** isolation evidence are unchanged (for example 42 guards and 1 rollback check in `rls-own-row-direct`; 5 synthetic cases in `rls-ownership-catalog`).
+  - **Individually identified:** only INSERT `WITH CHECK`. 92 `[rls-insert]` lines (45 tables with a foreign `tenant_id`, 45 with no tenant context, 2 with `tenant_id NULL`), each with SQLSTATE `42501`, `routine=ExecWithCheckOptions` and a row-level-security violation naming the table of the line.
+    **`[INF]`:** any other single case passed because its whole file passed; the log shows no individual line for the cases of the other files in the table.
+  - **Content tested:** at `cdc365d` the blobs of `rls-own-row-direct` and `rls-ownership-catalog` equal those of `741e50a` and `88b90de`. At the time of this note `apps/api/test`, `database/migrations`, `tools/pg-verify` and `.github` did not differ between `cdc365d` and `986540aedcab16725e3d0b982a7af71e4c38bec5` (`git diff`).
+  - **Two schema paths, not to be merged:** in the same job the `db:migrate` wrapper applied the 53 migrations from empty (the second run and the incremental run had 0 pending, so **no incremental migration was exercised**), and the catalog checks on that database reported 45 tenant-owned tables with RLS, FORCE and at least one policy; its owner check queries `tenants` only.
+    The integration suites then drop that schema and rebuild it with Drizzle `migrate` directly (`global-setup.ts`, `helpers.ts`). **The behaviour suites and the 45-table ownership catalog did not run on the wrapper-built schema.** `[INF]` The wrapper's pre-commit invariant ([migration-integrity.md](../architecture/migration-integrity.md) §6c) implies that what it built is owned by `app_migrator`; no log line shows it for the 45 tables.
+  - **What it supersedes:** the statements, in this entry and in the documents that point to it, that these suites had not been validated on PostgreSQL 16.15.
+  - **What it does not show:** nothing on F19 (and no `f19` configuration includes `rls-own-row-direct` or `rls-ownership-catalog`); `rls-update-check` and `rls-select-delete-check` did not run (the baseline profile excludes them; the log does not mention them), so UPDATE `WITH CHECK` and the S3 SELECT/DELETE figures remain `[C]`;
+    no negative control; **D-2, D-3 and D-4 stay open**; one 16.15 log read, so no repeatability (the logs of run `47262440601` were not read); no existing or production database; it is not proof that no RLS defect exists. The primary output is outside the repository (no second copy recorded); whether this note satisfies "results kept in the repo" is **not** decided here.
+  - **Status:** **`GAP-F19-RLS-IDOR-DEPTH` stays `open`; FASE 19 is NOT complete; FASE 20 stays not eligible (blocked).**
 
 ### AUDIT-RETENTION-AND-TENANT-VISIBILITY *(new, 2026-10-27 — PROPOSAL drafted, awaiting approval; nothing implemented)*
 
