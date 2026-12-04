@@ -143,6 +143,20 @@ describe.skipIf(!integrationTestsEnabled)('RLS sweep — tenant-owned tables not
     await migrator?.end();
   });
 
+  /**
+   * `withTenantSql` on the app_tenant connection that first asks PostgreSQL, inside the same transaction that then runs the statement
+   * under test, who the session is. This is a direct login with no `SET ROLE`: the effective role (`current_user`) and the login role
+   * (`session_user`) are asserted separately, and neither is inferred from the connection URL.
+   */
+  function asAppTenant<T>(tenantId: string | undefined, fn: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
+    return withTenantSql(appTenant, tenantId, async (tx) => {
+      const [identity] = await tx.unsafe(`select current_user::text as current_user_name, session_user::text as session_user_name`);
+      expect(identity?.['current_user_name'], 'current_user (effective role) of the transaction under test').toBe('app_tenant');
+      expect(identity?.['session_user_name'], 'session_user (login role) of the transaction under test').toBe('app_tenant');
+      return fn(tx);
+    });
+  }
+
   // ---- registry ---------------------------------------------------------------------------------------------------------------------
   describe('exhaustiveness and privilege matrix', () => {
     it('every tenant-owned table is either covered elsewhere or in this sweep — exactly once', () => {
@@ -183,14 +197,14 @@ describe.skipIf(!integrationTestsEnabled)('RLS sweep — tenant-owned tables not
 
       it('[RLS] without tenant context the table shows no rows', async () => {
         expect((await snapshot(t, A.tenantId)).n).toBeGreaterThan(0); // not vacuous
-        const rows = await withTenantSql(appTenant, undefined, (tx) => tx.unsafe(`select count(*)::int as n from ${t}`));
+        const rows = await asAppTenant(undefined, (tx) => tx.unsafe(`select count(*)::int as n from ${t}`));
         expect(rows[0]?.['n']).toBe(0);
       });
 
       it('[RLS] each tenant reads all of its own rows and none of the other tenant’s', async () => {
         for (const [me, other] of [[A, B], [B, A]] as const) {
           const own = await snapshot(t, me.tenantId);
-          const seen = await withTenantSql(appTenant, me.tenantId, (tx) =>
+          const seen = await asAppTenant(me.tenantId, (tx) =>
             tx.unsafe(
               `select count(*) filter (where tenant_id = $1)::int as own,
                       count(*) filter (where tenant_id is distinct from $1)::int as foreign_rows,
@@ -209,7 +223,7 @@ describe.skipIf(!integrationTestsEnabled)('RLS sweep — tenant-owned tables not
         it('[GRANT only — not RLS evidence] UPDATE is refused with SQLSTATE 42501 (no UPDATE privilege) and the other tenant’s rows are unchanged', async () => {
           const before = await snapshot(t, B.tenantId);
           const outcome = await attempt(() =>
-            withTenantSql(appTenant, A.tenantId, (tx) => tx.unsafe(`update ${t} set ${spec.probe} = ${spec.probe} where tenant_id = $1`, [B.tenantId] as never[])),
+            asAppTenant(A.tenantId, (tx) => tx.unsafe(`update ${t} set ${spec.probe} = ${spec.probe} where tenant_id = $1`, [B.tenantId] as never[])),
           );
           expect(outcome.ok, `${t}: app_tenant must not be able to UPDATE`).toBe(false);
           expect(!outcome.ok && outcome.code).toBe('42501');
@@ -219,7 +233,7 @@ describe.skipIf(!integrationTestsEnabled)('RLS sweep — tenant-owned tables not
         it(`[RLS] UPDATE aimed at the other tenant’s rows affects 0 rows and leaves them unchanged${spec.update === 'column' ? ' (column-level privilege)' : ''}`, async () => {
           const before = await snapshot(t, B.tenantId);
           expect(before.n).toBeGreaterThan(0);
-          const result = await withTenantSql(appTenant, A.tenantId, (tx) => tx.unsafe(`update ${t} set ${spec.probe} = ${spec.probe} where tenant_id = $1`, [B.tenantId] as never[]));
+          const result = await asAppTenant(A.tenantId, (tx) => tx.unsafe(`update ${t} set ${spec.probe} = ${spec.probe} where tenant_id = $1`, [B.tenantId] as never[]));
           expect(result.count, `${t}: a cross-tenant UPDATE must match no row`).toBe(0);
           expect(await snapshot(t, B.tenantId)).toEqual(before);
         });
@@ -230,7 +244,7 @@ describe.skipIf(!integrationTestsEnabled)('RLS sweep — tenant-owned tables not
           const beforeA = await snapshot(t, A.tenantId);
           const beforeB = await snapshot(t, B.tenantId);
           const outcome = await attempt(() =>
-            withTenantSql(appTenant, A.tenantId, (tx) => tx.unsafe(`update ${t} set tenant_id = $1 where tenant_id = $2`, [B.tenantId, A.tenantId] as never[])),
+            asAppTenant(A.tenantId, (tx) => tx.unsafe(`update ${t} set tenant_id = $1 where tenant_id = $2`, [B.tenantId, A.tenantId] as never[])),
           );
           expect(outcome.ok, `${t}: moving rows to another tenant must be rejected`).toBe(false);
           // BEFORE UPDATE trigger prevent_tenant_id_change (RAISE EXCEPTION, default SQLSTATE P0001) fires before RLS WITH CHECK is evaluated.
@@ -244,14 +258,14 @@ describe.skipIf(!integrationTestsEnabled)('RLS sweep — tenant-owned tables not
         it('[RLS] DELETE aimed at the other tenant’s rows affects 0 rows and leaves them in place', async () => {
           const before = await snapshot(t, B.tenantId);
           expect(before.n).toBeGreaterThan(0);
-          const result = await withTenantSql(appTenant, A.tenantId, (tx) => tx.unsafe(`delete from ${t} where tenant_id = $1`, [B.tenantId] as never[]));
+          const result = await asAppTenant(A.tenantId, (tx) => tx.unsafe(`delete from ${t} where tenant_id = $1`, [B.tenantId] as never[]));
           expect(result.count, `${t}: a cross-tenant DELETE must match no row`).toBe(0);
           expect(await snapshot(t, B.tenantId)).toEqual(before);
         });
       } else {
         it('[GRANT only — not RLS evidence] DELETE is refused with SQLSTATE 42501 (no DELETE privilege) and the other tenant’s rows are unchanged', async () => {
           const before = await snapshot(t, B.tenantId);
-          const outcome = await attempt(() => withTenantSql(appTenant, A.tenantId, (tx) => tx.unsafe(`delete from ${t} where tenant_id = $1`, [B.tenantId] as never[])));
+          const outcome = await attempt(() => asAppTenant(A.tenantId, (tx) => tx.unsafe(`delete from ${t} where tenant_id = $1`, [B.tenantId] as never[])));
           expect(outcome.ok, `${t}: app_tenant must not be able to DELETE`).toBe(false);
           expect(!outcome.ok && outcome.code).toBe('42501');
           expect(await snapshot(t, B.tenantId)).toEqual(before);

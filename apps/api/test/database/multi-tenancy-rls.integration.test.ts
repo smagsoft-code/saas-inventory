@@ -1,4 +1,5 @@
 import { generateId } from '@saas-inventory/shared';
+import type postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as schema from '../../src/database/schema';
 import { TENANT_TABLE_NAMES } from '../../src/database/tenant-tables';
@@ -20,6 +21,20 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
   let tenantAId: string;
   let tenantBId: string;
   const appTenant = getAppTenantClient();
+
+  /**
+   * `withTenantSql` on the app_tenant connection that first asks PostgreSQL, inside the same transaction that then runs the statement
+   * under test, who the session is. This is a direct login with no `SET ROLE`: the effective role (`current_user`) and the login role
+   * (`session_user`) are asserted separately, and neither is inferred from the connection URL.
+   */
+  function asAppTenant<T>(tenantId: string | undefined, fn: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
+    return withTenantSql(appTenant, tenantId, async (tx) => {
+      const [identity] = await tx.unsafe(`select current_user::text as current_user_name, session_user::text as session_user_name`);
+      expect(identity?.['current_user_name'], 'current_user (effective role) of the transaction under test').toBe('app_tenant');
+      expect(identity?.['session_user_name'], 'session_user (login role) of the transaction under test').toBe('app_tenant');
+      return fn(tx);
+    });
+  }
 
   beforeAll(async () => {
     const { client, db } = getMigratorDb();
@@ -48,7 +63,7 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         await client.end();
       }
 
-      const rows = await withTenantSql(appTenant, undefined, async (tx) => {
+      const rows = await asAppTenant(undefined, async (tx) => {
         return tx`select * from warehouses`;
       });
       expect(rows).toHaveLength(0);
@@ -56,10 +71,15 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
 
     it('an INSERT with no tenant context set is rejected (WITH CHECK has nothing to satisfy)', async () => {
       await expect(
-        withTenantSql(appTenant, undefined, async (tx) => {
+        asAppTenant(undefined, async (tx) => {
           return tx`insert into warehouses (id, tenant_id, name, code) values (gen_random_uuid(), ${tenantAId}, 'X', 'FAILCLOSED-INSERT-WH')`;
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ code: '42501' });
+
+      const persisted = await asAppTenant(tenantAId, async (tx) => {
+        return tx`select id from warehouses where code = 'FAILCLOSED-INSERT-WH'`;
+      });
+      expect(persisted).toHaveLength(0);
     });
   });
 
@@ -70,6 +90,8 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
       insertValuesFor: (tenantId: string, rowId: string) => unknown[];
       /** Whether the migrations GRANT DELETE on this table to app_tenant (source cited at each case). A table without it is never hard-deleted by design. */
       deleteGranted: boolean;
+      /** What the cross-tenant UPDATE tries to write: a real column and a value no fixture row holds, so that an UPDATE that got through would show when the row is read back. */
+      foreignUpdate: { column: string; value: string };
     };
 
     const cases: IsolationCase[] = [
@@ -78,6 +100,7 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         insertColumns: ['id', 'tenant_id', 'name', 'code'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, 'Isolation WH', `ISO-WH-${rowId.slice(0, 8)}`],
         deleteGranted: false, // 0005_inventory.sql:118 — GRANT SELECT, INSERT, UPDATE (soft-delete table)
+        foreignUpdate: { column: 'name', value: 'Foreign update attempt' },
       },
       {
         table: 'categories',
@@ -85,12 +108,14 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         insertColumns: ['id', 'tenant_id', 'name', 'code'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, 'Isolation Cat', `ISO-CAT-${rowId.slice(0, 8)}`],
         deleteGranted: false, // 0003_catalog.sql:319 — GRANT SELECT, INSERT, UPDATE (soft-delete table)
+        foreignUpdate: { column: 'name', value: 'Foreign update attempt' },
       },
       {
         table: 'brands',
         insertColumns: ['id', 'tenant_id', 'name'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, `Isolation Brand ${rowId.slice(0, 8)}`],
         deleteGranted: false, // 0003_catalog.sql:317 — GRANT SELECT, INSERT, UPDATE (soft-delete table)
+        foreignUpdate: { column: 'name', value: 'Foreign update attempt' },
       },
       {
         table: 'customers',
@@ -99,12 +124,14 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         insertColumns: ['id', 'tenant_id', 'type', 'first_name', 'last_name'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, 'pasaporte', 'Isolation', 'Customer'],
         deleteGranted: false, // 0009_sales.sql:245 — GRANT SELECT, INSERT, UPDATE (soft-delete table, never physically removed)
+        foreignUpdate: { column: 'first_name', value: 'Foreign update attempt' },
       },
       {
         table: 'users',
         insertColumns: ['id', 'tenant_id', 'email', 'password_hash', 'full_name'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, `iso-${rowId.slice(0, 8)}@example.com`, 'x', 'Isolation User'],
         deleteGranted: false, // 0002_core_rbac_audit.sql:113 — GRANT SELECT, INSERT, UPDATE (users are soft-deleted / disabled, never removed)
+        foreignUpdate: { column: 'full_name', value: 'Foreign update attempt' },
       },
       {
         // FASE 11 — tenant_settings (migration 0022). Singleton per tenant (unique(tenant_id)), so
@@ -115,6 +142,7 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         insertColumns: ['id', 'tenant_id'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId],
         deleteGranted: false, // 0022_administration_tenant_settings.sql:37-40 — "mutable config, never deleted ... no DELETE grant, ever"
+        foreignUpdate: { column: 'timezone', value: 'America/Guayaquil' },
       },
       {
         // Company logo (migration 0048) — one row per tenant (unique(tenant_id)), like tenant_settings.
@@ -122,6 +150,7 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         insertColumns: ['id', 'tenant_id', 'storage_key', 'mime_type'],
         insertValuesFor: (tenantId, rowId) => [rowId, tenantId, `tenant-logos/${tenantId}/${rowId}.png`, 'image/png'],
         deleteGranted: true, // 0048_tenant_logos.sql:26 — GRANT SELECT, INSERT, UPDATE, DELETE: here RLS alone must stop a cross-tenant DELETE
+        foreignUpdate: { column: 'storage_key', value: 'tenant-logos/foreign-update-attempt.png' },
       },
     ];
 
@@ -157,7 +186,7 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
       });
 
       it('Tenant A sees only its own refresh token on a plain SELECT', async () => {
-        const rows = await withTenantSql(appTenant, tenantAId, async (tx) => {
+        const rows = await asAppTenant(tenantAId, async (tx) => {
           return tx<{ id: string }[]>`select id from auth_refresh_tokens`;
         });
         const ids = rows.map((r) => r.id);
@@ -166,21 +195,32 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
       });
 
       it("Tenant A cannot SELECT Tenant B's refresh token by primary key", async () => {
-        const rows = await withTenantSql(appTenant, tenantAId, async (tx) => {
+        const rows = await asAppTenant(tenantAId, async (tx) => {
           return tx`select id from auth_refresh_tokens where id = ${tokenBId}`;
         });
         expect(rows).toHaveLength(0);
       });
 
       it("Tenant A cannot revoke (UPDATE) Tenant B's refresh token", async () => {
-        const result = await withTenantSql(appTenant, tenantAId, async (tx) => {
+        const readAsOwner = () =>
+          asAppTenant(tenantBId, async (tx) => {
+            return tx.unsafe(`select to_jsonb(x) as row from auth_refresh_tokens x where id = $1`, [tokenBId]);
+          });
+        const before = await readAsOwner();
+        expect(before).toHaveLength(1);
+        expect(before[0]?.['row']).toMatchObject({ revoked_at: null });
+
+        const result = await asAppTenant(tenantAId, async (tx) => {
           return tx`update auth_refresh_tokens set revoked_at = now() where id = ${tokenBId}`;
         });
+
+        // What is persisted, read again by the owning tenant: the whole row, not just the count of the UPDATE.
+        expect(await readAsOwner()).toEqual(before);
         expect(result.count).toBe(0);
       });
 
       it('a session with no tenant context set sees zero refresh tokens', async () => {
-        const rows = await withTenantSql(appTenant, undefined, async (tx) => {
+        const rows = await asAppTenant(undefined, async (tx) => {
           return tx`select id from auth_refresh_tokens`;
         });
         expect(rows).toHaveLength(0);
@@ -215,7 +255,7 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         });
 
         it('Tenant A sees only its own row on a plain SELECT', async () => {
-          const rows = await withTenantSql(appTenant, tenantAId, async (tx) => {
+          const rows = await asAppTenant(tenantAId, async (tx) => {
             return tx.unsafe<{ id: string }[]>(`select id from ${testCase.table}`);
           });
           const ids = rows.map((r) => r.id);
@@ -224,16 +264,28 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
         });
 
         it("Tenant A cannot SELECT Tenant B's row by primary key", async () => {
-          const rows = await withTenantSql(appTenant, tenantAId, async (tx) => {
+          const rows = await asAppTenant(tenantAId, async (tx) => {
             return tx.unsafe(`select id from ${testCase.table} where id = $1`, [rowBId]);
           });
           expect(rows).toHaveLength(0);
         });
 
         it("Tenant A cannot UPDATE Tenant B's row (0 rows affected)", async () => {
-          const result = await withTenantSql(appTenant, tenantAId, async (tx) => {
-            return tx.unsafe(`update ${testCase.table} set id = id where id = $1`, [rowBId]);
+          const { column, value } = testCase.foreignUpdate;
+          const readAsOwner = () =>
+            asAppTenant(tenantBId, async (tx) => {
+              return tx.unsafe(`select to_jsonb(x) as row from ${testCase.table} x where id = $1`, [rowBId]);
+            });
+          const before = await readAsOwner();
+          expect(before).toHaveLength(1);
+          expect((before[0]?.['row'] as Record<string, unknown>)[column], 'not vacuous: the row does not already hold the attempted value').not.toBe(value);
+
+          const result = await asAppTenant(tenantAId, async (tx) => {
+            return tx.unsafe(`update ${testCase.table} set ${column} = $1 where id = $2`, [value, rowBId]);
           });
+
+          // What is persisted, read again by the owning tenant: the whole row, not just the count of the UPDATE.
+          expect(await readAsOwner()).toEqual(before);
           expect(result.count).toBe(0);
         });
 
@@ -249,12 +301,12 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
           //    for these tables is proven by the SELECT and UPDATE tests above, which ARE granted.
           // The privilege model is not changed to make this pass: these tables have no DELETE grant on purpose.
           if (testCase.deleteGranted) {
-            const result = await withTenantSql(appTenant, tenantAId, async (tx) => {
+            const result = await asAppTenant(tenantAId, async (tx) => {
               return tx.unsafe(`delete from ${testCase.table} where id = $1`, [rowBId]);
             });
             expect(result.count, 'RLS must make a cross-tenant DELETE affect 0 rows').toBe(0);
           } else {
-            const failure: unknown = await withTenantSql(appTenant, tenantAId, async (tx) => {
+            const failure: unknown = await asAppTenant(tenantAId, async (tx) => {
               return tx.unsafe(`delete from ${testCase.table} where id = $1`, [rowBId]);
             }).then(
               () => undefined,
@@ -266,7 +318,7 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
 
           // Prove the row is genuinely still there — not actually deleted — by reading it back
           // as its own tenant.
-          const stillThere = await withTenantSql(appTenant, tenantBId, async (tx) => {
+          const stillThere = await asAppTenant(tenantBId, async (tx) => {
             return tx.unsafe(`select id from ${testCase.table} where id = $1`, [rowBId]);
           });
           expect(stillThere).toHaveLength(1);
@@ -278,11 +330,16 @@ describe.skipIf(!integrationTestsEnabled)('multi-tenancy and RLS', () => {
   describe('INSERT cannot introduce a tenant_id belonging to another tenant', () => {
     it("a session scoped to Tenant A is rejected when it tries to INSERT a row with Tenant B's tenant_id", async () => {
       await expect(
-        withTenantSql(appTenant, tenantAId, async (tx) => {
+        asAppTenant(tenantAId, async (tx) => {
           return tx`insert into warehouses (id, tenant_id, name, code)
                      values (gen_random_uuid(), ${tenantBId}, 'Smuggled', 'SMUGGLED-WH')`;
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ code: '42501' });
+
+      const persisted = await asAppTenant(tenantBId, async (tx) => {
+        return tx`select id from warehouses where code = 'SMUGGLED-WH'`;
+      });
+      expect(persisted).toHaveLength(0);
     });
   });
 
