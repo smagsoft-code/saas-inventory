@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { getDb } from './client';
+import { closePostgresClient, getDb } from './client';
 
 /**
  * The mandatory tenant-context pattern from database.md#setting-tenant-context-set-local-transactions-and-connection-pooling.
@@ -15,6 +15,17 @@ import { getDb } from './client';
  */
 
 export type TenantTransaction = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
+
+/**
+ * Closes the client that `withTenantTransaction()` uses, so that a script can let its process exit.
+ *
+ * Scripts of the ESM `database` package must close it through HERE, never by importing `closePostgresClient` from `./client` themselves:
+ * under Node 20 with tsx their own import of `./client` is a SECOND instance of that CommonJS module, so closing it left this module's pool
+ * open and the process never exited (MIG-CI-PGVERIFY-HANG).
+ */
+export async function closeTenantClient(): Promise<void> {
+  await closePostgresClient();
+}
 
 export async function withTenantTransaction<T>(
   tenantId: string,

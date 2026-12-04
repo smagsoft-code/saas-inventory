@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -7,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { seedMock, closeMock } = vi.hoisted(() => ({ seedMock: vi.fn(), closeMock: vi.fn() }));
 vi.mock('./demo-tenant', () => ({ seedDemoTenant: seedMock }));
-vi.mock('../../apps/api/src/database/client', () => ({ closePostgresClient: closeMock }));
+vi.mock('../../apps/api/src/database/tenant-context', () => ({ closeTenantClient: closeMock }));
 
 const VARIABLE = 'SEED_DEBUG_ACTIVE_RESOURCES';
 let saved: string | undefined;
@@ -49,7 +51,7 @@ describe('db:seed entrypoint', () => {
     process.env[VARIABLE] = '1';
     closeMock.mockImplementation(async () => void lines.push('close'));
     await runEntrypoint();
-    expect(lines).toEqual(['[debug] seed: closing the app_tenant client', 'close', '[debug] seed: closePostgresClient() returned']);
+    expect(lines).toEqual(['[debug] seed: closing the app_tenant client', 'close', '[debug] seed: closeTenantClient() returned']);
   });
 
   it('with a close that never returns: no "returned" line, and the active resources are reported 15 s later', async () => {
@@ -72,5 +74,27 @@ describe('db:seed entrypoint', () => {
     } finally {
       process.exitCode = previous;
     }
+  });
+});
+
+/**
+ * Under Node 20 with tsx a script of this package that imports apps/api's `client.ts` itself gets a second instance of it, so closing
+ * that one leaves the pool of `tenant-context.ts` open and the process never exits. The unit runner cannot reproduce that loading
+ * behaviour, so the rule is checked on the sources.
+ */
+describe('no script of the database package imports the app_tenant client module directly', () => {
+  const sources = ['./', '../scripts/'].flatMap((directory) => {
+    const base = new URL(directory, import.meta.url);
+    return readdirSync(fileURLToPath(base))
+      .filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+      .map((name) => ({ name, source: readFileSync(fileURLToPath(new URL(name, base)), 'utf8') }));
+  });
+
+  it('finds the two scripts that close that client', () => {
+    expect(sources.map((file) => file.name)).toEqual(expect.arrayContaining(['run.ts', 'reset-demo-tenant.ts']));
+  });
+
+  it.each(sources)('$name', ({ source }) => {
+    expect(source).not.toContain("apps/api/src/database/client'");
   });
 });

@@ -35,9 +35,9 @@ import { eq } from 'drizzle-orm';
 import { getBootstrapDatabaseUrl } from '@saas-inventory/config';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
-import { closePostgresClient } from '../../apps/api/src/database/client';
 import { assertDestructiveResetAllowed } from '../../apps/api/src/database/f19-reset-veto';
 import { TENANT_TABLES_CHILDREN_FIRST } from '../../apps/api/src/database/tenant-tables';
+import { closeTenantClient } from '../../apps/api/src/database/tenant-context';
 // Direct file import, not the schema barrel (schema/index.ts) — see the header comment in
 // seeds/demo-tenant.ts for why: apps/api (CommonJS) re-exported via `export *` chains is
 // invisible to an ESM `import * as schema` consumer across the package boundary.
@@ -98,6 +98,8 @@ export async function resetDemoTenant(): Promise<void> {
 // apps/api's client.ts singleton (app_tenant) — postgres.js keeps it open indefinitely unless
 // explicitly closed, so without this the process never exits on its own once the script finishes
 // (PROMPT 03-A). deleteAllTenantRows() above manages its own separate, self-closing connection.
+// The close goes through tenant-context.ts so that it reaches the same instance of client.ts the seed
+// used (see closeTenantClient()).
 resetDemoTenant()
   .catch((error: unknown) => {
     console.error('Demo tenant reset failed:', error);
@@ -106,11 +108,11 @@ resetDemoTenant()
   .finally(() => {
     // Diagnostic (D-8E.14, set by tools/pg-verify only): the process was seen to stay alive in CI after printing its last line.
     // The timer is unref'd, so it fires only if something else is still keeping the process alive; the first line proves whether
-    // closePostgresClient() was reached and the second whether it returned.
+    // closeTenantClient() was reached and the second whether it returned.
     if (process.env['RESET_DEMO_DEBUG_ACTIVE_RESOURCES'] === '1') {
       console.error('[debug] reset-demo: closing the app_tenant client');
       setTimeout(() => console.error('[debug] reset-demo: still alive 15 s later; active resources:', process.getActiveResourcesInfo()), 15_000).unref();
-      return closePostgresClient().then(() => console.error('[debug] reset-demo: closePostgresClient() returned'));
+      return closeTenantClient().then(() => console.error('[debug] reset-demo: closeTenantClient() returned'));
     }
-    return closePostgresClient();
+    return closeTenantClient();
   });

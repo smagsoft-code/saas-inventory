@@ -8,19 +8,19 @@ import { TENANT_TABLES_CHILDREN_FIRST } from '../../apps/api/src/database/tenant
  * before any DELETE, and a refusal must leave through the script's own `.catch` (exit code 1) and `.finally` (the app_tenant client is closed).
  *
  * The script runs `resetDemoTenant()` when it is imported, so each test imports a fresh copy and waits for its `.finally`
- * (`closePostgresClient`). No database, no connection: `postgres`, `drizzle-orm/postgres-js`, the app_tenant client module and
+ * (`closeTenantClient`). No database, no connection: `postgres`, `drizzle-orm/postgres-js`, the tenant-context module and
  * `seedDemoTenant` are replaced by doubles that record their calls. Every value below is a placeholder.
  */
 
-const { postgresMock, drizzleMock, closePostgresClientMock, seedDemoTenantMock } = vi.hoisted(() => ({
+const { postgresMock, drizzleMock, closeTenantClientMock, seedDemoTenantMock } = vi.hoisted(() => ({
   postgresMock: vi.fn(),
   drizzleMock: vi.fn(),
-  closePostgresClientMock: vi.fn(),
+  closeTenantClientMock: vi.fn(),
   seedDemoTenantMock: vi.fn(),
 }));
 vi.mock('postgres', () => ({ default: postgresMock }));
 vi.mock('drizzle-orm/postgres-js', () => ({ drizzle: drizzleMock }));
-vi.mock('../../apps/api/src/database/client', () => ({ closePostgresClient: closePostgresClientMock }));
+vi.mock('../../apps/api/src/database/tenant-context', () => ({ closeTenantClient: closeTenantClientMock }));
 vi.mock('../seeds/demo-tenant', () => ({ seedDemoTenant: seedDemoTenantMock }));
 
 const url = (port: string, user = 'postgres', db = 'saas_inventory_verify'): string => `postgresql://${user}:placeholder-pw@127.0.0.1:${port}/${db}`;
@@ -74,8 +74,8 @@ beforeEach(() => {
   postgresMock.mockImplementation(() => client);
   drizzleMock.mockReset();
   drizzleMock.mockImplementation(() => db);
-  closePostgresClientMock.mockReset();
-  closePostgresClientMock.mockResolvedValue(undefined);
+  closeTenantClientMock.mockReset();
+  closeTenantClientMock.mockResolvedValue(undefined);
   seedDemoTenantMock.mockReset();
   seedDemoTenantMock.mockResolvedValue(undefined);
   vi.resetModules();
@@ -101,7 +101,7 @@ const ALLOWED = { MIGRATOR_BOOTSTRAP_DATABASE_URL: url('55450'), DATABASE_URL: u
 async function runScript(): Promise<void> {
   await import('./reset-demo-tenant');
   await vi.waitFor(() => {
-    expect(closePostgresClientMock).toHaveBeenCalled();
+    expect(closeTenantClientMock).toHaveBeenCalled();
   });
 }
 
@@ -126,7 +126,7 @@ async function expectRefused(variable: string): Promise<void> {
   expect(reportedError()?.name).toBe('TargetGuardError');
   expect(reportedError()?.variable).toBe(variable);
   expectNothingTouched();
-  expect(closePostgresClientMock).toHaveBeenCalledTimes(1);
+  expect(closeTenantClientMock).toHaveBeenCalledTimes(1);
 }
 
 describe('the neutral veto module is importable from the database package', () => {
@@ -188,7 +188,7 @@ describe('reset-demo — the F19 reset veto runs before any connection and befor
     expect(tx.delete).toHaveBeenCalledTimes(TENANT_TABLES_CHILDREN_FIRST.length);
     expect(seedDemoTenantMock).toHaveBeenCalledTimes(1);
     expect(client.end).toHaveBeenCalledTimes(2);
-    expect(closePostgresClientMock).toHaveBeenCalledTimes(1);
+    expect(closeTenantClientMock).toHaveBeenCalledTimes(1);
   });
 
   it('accepts an allowed destination when the demo tenant does not exist yet: no DELETE, only the seed', async () => {
@@ -199,7 +199,7 @@ describe('reset-demo — the F19 reset veto runs before any connection and befor
     expect(postgresMock).toHaveBeenCalledTimes(1);
     expect(tx.delete).not.toHaveBeenCalled();
     expect(seedDemoTenantMock).toHaveBeenCalledTimes(1);
-    expect(closePostgresClientMock).toHaveBeenCalledTimes(1);
+    expect(closeTenantClientMock).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the configuration error for an allowed environment without a bootstrap URL, through the same .catch and .finally', async () => {
@@ -211,7 +211,7 @@ describe('reset-demo — the F19 reset veto runs before any connection and befor
     expect(postgresMock).not.toHaveBeenCalled();
     expect(tx.delete).not.toHaveBeenCalled();
     expect(seedDemoTenantMock).not.toHaveBeenCalled();
-    expect(closePostgresClientMock).toHaveBeenCalledTimes(1);
+    expect(closeTenantClientMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -233,11 +233,11 @@ describe('reset-demo — static wiring', () => {
     for (const later of ['resolveDemoTenantId()', 'deleteAllTenantRows(', 'seedDemoTenant()']) expect(body.indexOf(later), later).toBeGreaterThan(veto);
   });
 
-  it('runs the function from a module-level call with its own .catch and .finally(closePostgresClient)', () => {
+  it('runs the function from a module-level call with its own .catch and .finally(closeTenantClient)', () => {
     const tail = source.slice(source.lastIndexOf('resetDemoTenant()'));
     expect(tail).toMatch(/^resetDemoTenant\(\)\s*\.catch\(/);
     expect(tail).toContain('process.exitCode = 1;');
     expect(tail).toContain('.finally(');
-    expect(tail).toContain('closePostgresClient()');
+    expect(tail).toContain('closeTenantClient()');
   });
 });
