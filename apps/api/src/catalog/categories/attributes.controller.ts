@@ -87,6 +87,7 @@ export class AttributesController {
   }
 
   @Get('measurement-units')
+  @RequirePermissions('products.view')
   @ApiOkResponse({ type: MeasurementUnitResponseDto, isArray: true })
   async listUnits(@CurrentTenant() tenantId: string): Promise<MeasurementUnitResponseDto[]> {
     return this.attributesService.listUnits(tenantId);

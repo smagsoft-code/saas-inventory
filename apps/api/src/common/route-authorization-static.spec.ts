@@ -30,7 +30,9 @@ function routesWithoutAuthorization(): { total: number; open: string[] } {
   const open: string[] = [];
   let total = 0;
   for (const file of controllers(SRC_ROOT)) {
-    const src = readFileSync(file, 'utf8');
+    // The method boundary below is searched with LF. With a CRLF checkout (Windows, core.autocrlf) it was never found,
+    // so a route inherited the decorators of every method above it and an unguarded one passed unnoticed.
+    const src = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
     const cut = src.indexOf('export class');
     const head = src.slice(Math.max(0, src.lastIndexOf('@Controller', cut) - 300), cut);
     const classPerm = /@RequirePermissions|@RequireAnyPermission/.test(head);
