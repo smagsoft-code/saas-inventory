@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../../lib/api/errors';
 import { apiFetch } from '../../../../lib/api/client';
@@ -28,11 +28,12 @@ function renderForm(
     initialProductId?: string;
     initialVariantId?: string;
     initialPending?: PendingQrVariant[];
+    categories?: { id: string; name: string }[];
   } = {},
 ) {
   return render(
     <QrForm
-      categories={categories}
+      categories={overrides.categories ?? categories}
       initialPending={overrides.initialPending ?? pending}
       warehouses={warehouses}
       locations={locations}
@@ -234,5 +235,127 @@ describe('QrForm', () => {
     fireEvent.change(screen.getByLabelText('Producto'), { target: { value: 'p1' } });
     await screen.findByRole('option', { name: 'FRIDGE-A' });
     expect(screen.getByLabelText('Variante')).toHaveValue('');
+  });
+
+  // Superseded responses. Every request is resolved by hand, so the arrival order is exact.
+  describe('responses that arrive after the selection changed', () => {
+    const twoProducts = [
+      { productId: 'p1', productName: 'Fridge', variantId: 'v1', sku: 'FRIDGE-A', categoryName: 'Línea blanca' },
+      { productId: 'p9', productName: 'Cocina', variantId: 'v9', sku: 'COC-1', categoryName: null },
+      { productId: 'p9', productName: 'Cocina', variantId: 'v10', sku: 'COC-2', categoryName: null },
+    ];
+    const fridgeRows = [{ id: 'v1', sku: 'FRIDGE-A', maxPrice: 100 }];
+    const cocinaRows = [
+      { id: 'v9', sku: 'COC-1', maxPrice: 300 },
+      { id: 'v10', sku: 'COC-2', maxPrice: 400 },
+    ];
+
+    function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => Promise<void> } {
+      let release!: (value: unknown) => void;
+      const promise = new Promise<unknown>((resolve) => {
+        release = resolve;
+      });
+      return {
+        promise,
+        resolve: async (value) => {
+          await act(async () => {
+            release(value);
+            await promise;
+          });
+        },
+      };
+    }
+
+    function selectProduct(productId: string): void {
+      fireEvent.change(screen.getByLabelText('Producto'), { target: { value: productId } });
+    }
+
+    it('keeps only the second product when the first response arrives first', async () => {
+      const first = deferred();
+      const second = deferred();
+      mockedFetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      renderForm({ initialPending: twoProducts.slice(0, 2) });
+      selectProduct('p1');
+      selectProduct('p9');
+
+      await first.resolve(fridgeRows);
+      expect(screen.queryByRole('option', { name: /FRIDGE-A/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Generar' })).toBeDisabled();
+
+      await second.resolve([cocinaRows[0]]);
+      expect(screen.queryByRole('option', { name: /FRIDGE-A/ })).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Variante')).toHaveValue('v9');
+    });
+
+    it('keeps only the second product when the first response arrives last', async () => {
+      const first = deferred();
+      const second = deferred();
+      mockedFetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      renderForm({ initialPending: twoProducts });
+      selectProduct('p1');
+      selectProduct('p9');
+
+      await second.resolve(cocinaRows);
+      await first.resolve(fridgeRows);
+
+      expect(screen.queryByRole('option', { name: /FRIDGE-A/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'COC-1' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Generar' })).toBeDisabled();
+    });
+
+    it('ignores the variants of a product dropped by a category change', async () => {
+      const variantsRequest = deferred();
+      mockedFetch
+        .mockReturnValueOnce(variantsRequest.promise)
+        .mockResolvedValueOnce({ data: [twoProducts[0]], meta: { total: 1 } });
+      renderForm({ initialPending: twoProducts });
+      selectProduct('p1');
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Categoría'), { target: { value: 'c1' } });
+      });
+
+      expect(screen.queryByText('Cargando variantes…')).not.toBeInTheDocument();
+      await variantsRequest.resolve(fridgeRows);
+
+      expect(screen.queryByRole('option', { name: /FRIDGE-A/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Generar' })).toBeDisabled();
+    });
+
+    it('lists the products of the last category chosen when the earlier response arrives last', async () => {
+      const first = deferred();
+      const second = deferred();
+      mockedFetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      renderForm({ categories: [...categories, { id: 'c2', name: 'Cocinas' }] });
+      fireEvent.change(screen.getByLabelText('Categoría'), { target: { value: 'c1' } });
+      fireEvent.change(screen.getByLabelText('Categoría'), { target: { value: 'c2' } });
+
+      await second.resolve({ data: [twoProducts[1]], meta: { total: 1 } });
+      await first.resolve({ data: [twoProducts[0]], meta: { total: 1 } });
+
+      expect(screen.getByRole('option', { name: 'Cocina' })).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: 'Fridge' })).not.toBeInTheDocument();
+    });
+
+    it('prints the price of the submitted variant even if the selection changes while sending', async () => {
+      const create = deferred();
+      mockedFetch
+        .mockResolvedValueOnce([
+          { id: 'v1', sku: 'FRIDGE-A', maxPrice: 100 },
+          { id: 'v2', sku: 'FRIDGE-B', maxPrice: 200 },
+        ])
+        .mockReturnValueOnce(create.promise);
+      renderForm();
+      selectProduct('p1');
+      await screen.findByRole('option', { name: 'FRIDGE-A' });
+      fireEvent.change(screen.getByLabelText('Variante'), { target: { value: 'v1' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Generar' }));
+      fireEvent.change(screen.getByLabelText('Variante'), { target: { value: 'v2' } });
+
+      await create.resolve({ id: 'q1', code: 'abc123', targetType: 'product_variant', targetId: 'v1' });
+
+      expect(screen.getByRole('dialog', { name: /código qr — fridge — fridge-a/i })).toBeInTheDocument();
+      expect(screen.getByText('Precio máximo: 100.00')).toBeInTheDocument();
+      expect(screen.queryByText('Precio máximo: 200.00')).not.toBeInTheDocument();
+    });
   });
 });

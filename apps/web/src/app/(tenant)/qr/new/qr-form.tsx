@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../../../lib/api/client';
 import { httpErrorMessage, isApiError } from '../../../../lib/api/errors';
 import type { CreateQrCodeInput, PendingQrVariant, QrCode, QrTargetType } from '../../../../lib/types/qr';
@@ -91,7 +91,12 @@ export function QrForm({
   const [expiresAt, setExpiresAt] = useState('');
   const [created, setCreated] = useState<QrCode | null>(null);
   const [createdLabel, setCreatedLabel] = useState<string | null>(null);
+  const [createdMaxPrice, setCreatedMaxPrice] = useState<number | undefined>(undefined);
   const [pendingVariantId, setPendingVariantId] = useState(initialVariantId ?? null);
+  // Sequence numbers of the latest list request: a response with an older one is dropped, so it can
+  // never overwrite what belongs to the current selection.
+  const pendingRequest = useRef(0);
+  const variantRequest = useRef(0);
 
   const locationsInWarehouse = useMemo(
     () => locations.filter((l) => l.warehouseId === warehouseId),
@@ -124,22 +129,33 @@ export function QrForm({
   }
 
   async function loadPending(nextCategoryId: string): Promise<void> {
+    const request = ++pendingRequest.current;
     setPendingLoading(true);
     setError(null);
     try {
       const query: Record<string, string | number> = { page: 1, pageSize: PENDING_PAGE_SIZE };
       if (nextCategoryId) query['categoryId'] = nextCategoryId;
       const result = await apiFetch<{ data: PendingQrVariant[]; meta?: { total: number } }>(PENDING_PATH, { query });
+      if (request !== pendingRequest.current) return;
       setPending(result.data);
       setPendingTotal(result.meta?.total ?? result.data.length);
     } catch (err) {
+      if (request !== pendingRequest.current) return;
       setError(httpErrorMessage(err));
     } finally {
-      setPendingLoading(false);
+      if (request === pendingRequest.current) setPendingLoading(false);
     }
   }
 
+  /** Supersedes any variant request still in flight (and its loading hint) and returns the number
+   * for the next one. */
+  function discardVariantRequest(): number {
+    setVariantsLoading(false);
+    return ++variantRequest.current;
+  }
+
   function onCategoryChange(nextId: string): void {
+    discardVariantRequest();
     setCategoryId(nextId);
     setProductId('');
     setVariants([]);
@@ -149,6 +165,7 @@ export function QrForm({
   }
 
   async function onProductChange(nextId: string): Promise<void> {
+    const request = discardVariantRequest();
     setProductId(nextId);
     setProductVariantId('');
     setVariants([]);
@@ -160,11 +177,13 @@ export function QrForm({
       const rows = await apiFetch<{ id: string; sku: string; maxPrice: number }[]>(
         `/api/v1/products/${nextId}/variants`,
       );
+      if (request !== variantRequest.current) return;
       setVariants(rows.map((r) => ({ id: r.id, sku: r.sku, maxPrice: r.maxPrice })));
     } catch (err) {
+      if (request !== variantRequest.current) return;
       setError(httpErrorMessage(err));
     } finally {
-      setVariantsLoading(false);
+      if (request === variantRequest.current) setVariantsLoading(false);
     }
   }
 
@@ -193,6 +212,7 @@ export function QrForm({
   }, [variants, pendingVariantId]);
 
   function resetForAnother(): void {
+    discardVariantRequest();
     setCreated(null);
     setCreatedLabel(null);
     setTargetType('product_variant');
@@ -207,6 +227,7 @@ export function QrForm({
   }
 
   function onTargetTypeChange(next: QrTargetType): void {
+    discardVariantRequest();
     setTargetType(next);
     setError(null);
     setFieldError({});
@@ -257,8 +278,11 @@ export function QrForm({
       const createdQr = await apiFetch<QrCode>(QR_PATH, { method: 'POST', body });
       if (targetType === 'product_variant') {
         const productName = productOptions.find((p) => p.id === productId)?.name;
-        const sku = variants.find((v) => v.id === productVariantId)?.sku;
+        const submitted = variants.find((v) => v.id === productVariantId);
+        const sku = submitted?.sku;
         setCreatedLabel(sku ? `${productName ?? 'Producto'} — ${sku}` : (productName ?? 'Variante'));
+        // Captured with the label: the selects stay usable while the request is in flight.
+        setCreatedMaxPrice(submitted?.maxPrice);
         // It has a QR now: drop it from the "still without QR" list the pickers read.
         setPending((cur) => cur.filter((p) => p.variantId !== productVariantId));
       } else {
@@ -280,7 +304,6 @@ export function QrForm({
   }
 
   if (created) {
-    const variant = variants.find((v) => v.id === productVariantId);
     const qrValue = `${publicUrl.replace(/\/$/, '')}/q/${created.code}`;
     return (
       <div className="flex max-w-md flex-col gap-4">
@@ -288,7 +311,7 @@ export function QrForm({
         <QrThumbnailModal
           value={qrValue}
           label={createdLabel ?? 'Código QR'}
-          {...(created.targetType === 'product_variant' && variant ? { maxPrice: variant.maxPrice } : {})}
+          {...(created.targetType === 'product_variant' && createdMaxPrice !== undefined ? { maxPrice: createdMaxPrice } : {})}
           defaultOpen
         />
         <div className="flex gap-2">
