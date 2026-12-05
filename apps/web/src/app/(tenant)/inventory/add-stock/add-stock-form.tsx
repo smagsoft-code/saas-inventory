@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../../../lib/api/client';
 import { httpErrorMessage, isApiError } from '../../../../lib/api/errors';
 import type { InventoryMovement } from '../../../../lib/types/inventory';
@@ -85,10 +85,17 @@ export function AddStockForm({
   const selectedWarehouse = warehouses.find((w) => w.id === warehouseId);
   const selectedLocation = locations.find((l) => l.id === locationId);
 
+  // Sequence number of the latest product change: a variant response with an older one is dropped,
+  // so stock is never entered against a variant of a product that is no longer selected.
+  const variantRequest = useRef(0);
+
   async function onProductChange(next: { id: string; name: string } | null, preferredVariantId?: string): Promise<void> {
+    const request = ++variantRequest.current;
     setSelectedProduct(next);
     setProductVariantId('');
     setVariants([]);
+    setVariantsLoading(false);
+    setError(null);
     if (!next) {
       return;
     }
@@ -98,6 +105,7 @@ export function AddStockForm({
       const rows = await apiFetch<{ id: string; sku: string }[]>(
         `/api/v1/products/${nextProductId}/variants`,
       );
+      if (request !== variantRequest.current) return;
       const options = rows.map((r) => ({ id: r.id, sku: r.sku }));
       setVariants(options);
       // The variant the search hit named wins; otherwise a product with a single variant comes preselected.
@@ -107,9 +115,10 @@ export function AddStockForm({
         setProductVariantId(options[0]!.id);
       }
     } catch (err) {
+      if (request !== variantRequest.current) return;
       setError(httpErrorMessage(err));
     } finally {
-      setVariantsLoading(false);
+      if (request === variantRequest.current) setVariantsLoading(false);
     }
   }
 

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { apiFetch } from '../../../../lib/api/client';
 import { ProductSearchSelect } from '../../../../components/product-search-select';
 import { httpErrorMessage, isApiError } from '../../../../lib/api/errors';
@@ -120,10 +120,17 @@ export function AdjustmentForm({
     [productVariantId, locationId, quantity, costRequired, unitCost, reason, occurredAt],
   );
 
+  // Sequence number of the latest product change: a variant response with an older one is dropped,
+  // so stock is never adjusted on a variant of a product that is no longer selected.
+  const variantRequest = useRef(0);
+
   async function onProductChange(next: { id: string; name: string } | null, preferredVariantId?: string): Promise<void> {
+    const request = ++variantRequest.current;
     setSelectedProduct(next);
     setProductVariantId('');
     setVariants([]);
+    setVariantsLoading(false);
+    setError(null);
     setResult(null);
     if (!next) {
       return;
@@ -133,15 +140,17 @@ export function AdjustmentForm({
       const rows = await apiFetch<{ id: string; sku: string }[]>(
         `/api/v1/products/${next.id}/variants`,
       );
+      if (request !== variantRequest.current) return;
       setVariants(rows.map((r) => ({ id: r.id, sku: r.sku })));
       // The variant the search hit named is selected for the user.
       if (preferredVariantId && rows.some((r) => r.id === preferredVariantId)) {
         setProductVariantId(preferredVariantId);
       }
     } catch (err) {
+      if (request !== variantRequest.current) return;
       setError(httpErrorMessage(err));
     } finally {
-      setVariantsLoading(false);
+      if (request === variantRequest.current) setVariantsLoading(false);
     }
   }
 

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../../lib/api/errors';
 import { apiFetch } from '../../../../lib/api/client';
@@ -244,5 +244,135 @@ describe('AddStockForm', () => {
     expect(screen.getByLabelText('Buscar producto')).toHaveValue('');
     expect(screen.getByLabelText('Cantidad a ingresar')).toHaveValue(null);
     expect(screen.getByLabelText('Costo unitario')).toHaveValue(null);
+  });
+
+  // Superseded responses. Every variant request is settled by hand, so the arrival order is exact.
+  describe('variant responses that arrive after the product changed', () => {
+    const alfaRows = [{ id: 'a1', sku: 'ALFA-1' }];
+    const betaRows = [{ id: 'b1', sku: 'BETA-1' }];
+
+    function deferred() {
+      let ok!: (value: unknown) => void;
+      let fail!: (reason: unknown) => void;
+      const promise = new Promise<unknown>((resolve, reject) => {
+        ok = resolve;
+        fail = reject;
+      });
+      const settle = async (run: () => void): Promise<void> => {
+        await act(async () => {
+          run();
+          await promise.catch(() => undefined);
+        });
+      };
+      return {
+        promise,
+        resolve: (value: unknown) => settle(() => ok(value)),
+        reject: (reason: unknown) => settle(() => fail(reason)),
+      };
+    }
+
+    function holdVariants() {
+      const alfa = deferred();
+      const beta = deferred();
+      mockedFetch.mockImplementation(((path: string) => {
+        if (path === '/api/v1/reports/product-catalog') {
+          return Promise.resolve({
+            data: [
+              { productId: 'pa', productName: 'Alfa', variantId: 'a1', sku: 'ALFA-1' },
+              { productId: 'pb', productName: 'Beta', variantId: 'b1', sku: 'BETA-1' },
+            ],
+          });
+        }
+        if (path === '/api/v1/products/pa/variants') return alfa.promise;
+        if (path === '/api/v1/products/pb/variants') return beta.promise;
+        return Promise.resolve([]);
+      }) as never);
+      return { alfa, beta };
+    }
+
+    async function choose(name: string): Promise<void> {
+      fireEvent.change(screen.getByLabelText('Buscar producto'), { target: { value: 'a' } });
+      fireEvent.click(await screen.findByRole('option', { name: new RegExp(name) }));
+    }
+
+    function clearProduct(): void {
+      fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }));
+    }
+
+    const variantSelect = () => screen.getByLabelText('Variante');
+
+    it('does not accept the variant of a product removed before its response arrived', async () => {
+      const { alfa } = holdVariants();
+      render(<AddStockForm warehouses={WAREHOUSES} locations={LOCATIONS} />);
+      await choose('Alfa');
+      clearProduct();
+      await alfa.resolve(alfaRows);
+      fireEvent.change(screen.getByLabelText('Sucursal'), { target: { value: 'w1' } });
+      fireEvent.change(screen.getByLabelText('Almacén'), { target: { value: 'l1' } });
+      fireEvent.change(screen.getByLabelText('Cantidad a ingresar'), { target: { value: '20' } });
+      fireEvent.change(screen.getByLabelText('Costo unitario'), { target: { value: '5' } });
+      fireEvent.change(screen.getByLabelText('Motivo del ingreso'), { target: { value: 'compra' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Revisar ingreso' }));
+      expect(screen.queryByText('Revisar ingreso de stock')).not.toBeInTheDocument();
+      expect(screen.getByText('Elige una variante.')).toBeInTheDocument();
+      expect(variantSelect()).toHaveValue('');
+      expect(screen.queryByRole('option', { name: 'ALFA-1' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Cargando variantes…')).not.toBeInTheDocument();
+    });
+
+    it('ignores the first product when its response arrives first', async () => {
+      const { alfa, beta } = holdVariants();
+      render(<AddStockForm warehouses={WAREHOUSES} locations={LOCATIONS} />);
+      await choose('Alfa');
+      clearProduct();
+      await choose('Beta');
+
+      await alfa.resolve(alfaRows);
+      expect(screen.queryByRole('option', { name: 'ALFA-1' })).not.toBeInTheDocument();
+      expect(screen.getByText('Cargando variantes…')).toBeInTheDocument();
+
+      await beta.resolve(betaRows);
+      expect(variantSelect()).toHaveValue('b1');
+    });
+
+    it('keeps the second product when the first response arrives last', async () => {
+      const { alfa, beta } = holdVariants();
+      render(<AddStockForm warehouses={WAREHOUSES} locations={LOCATIONS} />);
+      await choose('Alfa');
+      clearProduct();
+      await choose('Beta');
+
+      await beta.resolve(betaRows);
+      await alfa.resolve(alfaRows);
+
+      expect(screen.queryByRole('option', { name: 'ALFA-1' })).not.toBeInTheDocument();
+      expect(variantSelect()).toHaveValue('b1');
+    });
+
+    it('does not report the failure of a superseded request', async () => {
+      const { alfa } = holdVariants();
+      render(<AddStockForm warehouses={WAREHOUSES} locations={LOCATIONS} />);
+      await choose('Alfa');
+      clearProduct();
+      await choose('Beta');
+
+      await alfa.reject(new ApiError(409, 'CONFLICT', 'fallo de Alfa', undefined));
+
+      expect(screen.queryByText(/fallo de Alfa/i)).not.toBeInTheDocument();
+      expect(screen.getByText('Cargando variantes…')).toBeInTheDocument();
+    });
+
+    it('drops the previous load error when the product changes', async () => {
+      const { alfa } = holdVariants();
+      render(<AddStockForm warehouses={WAREHOUSES} locations={LOCATIONS} />);
+      await choose('Alfa');
+      await alfa.reject(new ApiError(409, 'CONFLICT', 'fallo de Alfa', undefined));
+      expect(screen.getByText(/fallo de Alfa/i)).toBeInTheDocument();
+
+      clearProduct();
+
+      expect(screen.queryByText(/fallo de Alfa/i)).not.toBeInTheDocument();
+    });
   });
 });
