@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes } from 'react';
 import { apiFetch } from '../../../../lib/api/client';
 import { httpErrorMessage, isApiError } from '../../../../lib/api/errors';
 import { cn } from '../../../../lib/cn';
@@ -153,7 +153,7 @@ export function TransferForm({
 
   function onSourceWarehouseChange(nextWarehouseId: string): void {
     setSourceWarehouseId(nextWarehouseId);
-    setSourceLocationId('');
+    onSourceLocationChange('');
   }
   function onDestinationWarehouseChange(nextWarehouseId: string): void {
     setDestinationWarehouseId(nextWarehouseId);
@@ -185,6 +185,7 @@ export function TransferForm({
    * has at least one editable, "+"-reachable line. Two or more: the targeted row is removed and the
    * rest are left alone. */
   function removeLine(key: number): void {
+    invalidateStockLookup(key);
     setLines((cur) => {
       if (cur.length > 1) {
         return cur.filter((line) => line.key !== key);
@@ -194,22 +195,58 @@ export function TransferForm({
     setFieldError({});
   }
 
+  /** Latest stock lookup per line (F-6c): only the answer of the lookup that is still the latest for
+   * its line may touch that line. A slower answer for a previous origin, or for a variant the line
+   * no longer holds, is dropped instead of showing another almacén's stock as available. */
+  const stockRequestSeq = useRef(0);
+  const stockRequestByLine = useRef(new Map<number, number>());
+
+  function invalidateStockLookup(key: number): void {
+    stockRequestByLine.current.set(key, ++stockRequestSeq.current);
+  }
+
   async function loadStockFor(
     key: number,
     productVariantId: string,
     locationId: string,
   ): Promise<void> {
+    const request = ++stockRequestSeq.current;
+    stockRequestByLine.current.set(key, request);
     updateLine(key, { stockLoading: true });
     try {
       const available = await fetchStockAvailable(productVariantId, locationId);
+      if (stockRequestByLine.current.get(key) !== request) return;
       updateLine(key, { stockAvailable: available, stockLoading: false });
     } catch {
+      if (stockRequestByLine.current.get(key) !== request) return;
       updateLine(key, { stockAvailable: undefined, stockLoading: false });
     }
   }
 
+  /** The origin is changing: whatever stock the lines hold belongs to the previous almacén. Forget it
+   * (and any lookup still in flight) in the same render, so it is never shown, capped against or
+   * validated for the new origin; the effect below then looks it up again for the new one. */
+  function forgetStockOfPreviousOrigin(nextLocationId: string): void {
+    lines.forEach((line) => invalidateStockLookup(line.key));
+    setLines((cur) =>
+      cur.map((line) => ({
+        ...line,
+        stockAvailable: undefined,
+        stockLoading: nextLocationId !== '' && line.productVariantId !== '',
+      })),
+    );
+  }
+
+  function onSourceLocationChange(nextLocationId: string): void {
+    if (nextLocationId !== sourceLocationId) {
+      forgetStockOfPreviousOrigin(nextLocationId);
+    }
+    setSourceLocationId(nextLocationId);
+  }
+
   /** A search hit is one variant with stock at the origin: the line takes it (and its stock) whole. */
   function onPickVariant(key: number, hit: VariantHit): void {
+    invalidateStockLookup(key);
     updateLine(key, {
       productLabel: hit.productName,
       sku: hit.sku,
@@ -425,7 +462,7 @@ export function TransferForm({
             <Select
               value={sourceLocationId}
               disabled={!sourceWarehouseId}
-              onChange={(e) => setSourceLocationId(e.target.value)}
+              onChange={(e) => onSourceLocationChange(e.target.value)}
             >
               <option value="">
                 {sourceWarehouseId ? 'Elegir un almacén…' : 'Elige primero una sucursal'}

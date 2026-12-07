@@ -41,7 +41,13 @@ const UNRESTRICTED: LocationScope = { unrestricted: true, locationIds: [] };
  * several order-varying calls (product search, stock disponible, the final create). `hits` is what the
  * product search finds per origin location (filtered by name or code like the real endpoint). */
 function mockApi(
-  opts: { stock?: number; hits?: Record<string, Hit[]>; create?: unknown | Error } = {},
+  opts: {
+    stock?: number;
+    hits?: Record<string, Hit[]>;
+    create?: unknown | Error;
+    /** Overrides the `balances` answer, to settle each request by hand (order of arrival). */
+    balances?: (query: Record<string, unknown>) => Promise<unknown>;
+  } = {},
 ): void {
   const hits = opts.hits ?? { 'loc-1': [BLENDER] };
   mockedFetch.mockImplementation(
@@ -54,6 +60,7 @@ function mockApi(
         );
       }
       if (path === '/api/v1/inventory/balances') {
+        if (opts.balances) return opts.balances(init?.query ?? {});
         return { data: [{ quantityAvailable: opts.stock ?? 1000 }] };
       }
       if (path === '/api/v1/inventory/transfers' && init?.method === 'POST') {
@@ -331,5 +338,134 @@ describe('TransferForm', () => {
     // clearing the almacén opens that side again on its own
     fireEvent.change(screen.getByLabelText(/sucursal de origen/i), { target: { value: 'wh-2' } });
     expect(origin).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+/** F-6c: "Stock disponible" is always the stock of the CURRENT origin almacén. */
+describe('TransferForm — stock follows the origin almacén (F-6c)', () => {
+  interface Pending {
+    locationId: string;
+    variantId: string;
+    resolve: (quantityAvailable: number | null) => void;
+    reject: () => void;
+  }
+  let pending: Pending[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    pending = [];
+    mockApi({
+      hits: {
+        'loc-1': [{ ...BLENDER, quantityAvailable: 11 }],
+        'loc-2': [
+          {
+            ...BLENDER,
+            variantId: 'var-10',
+            sku: 'SKU-10',
+            productName: 'Toaster',
+            quantityAvailable: 8,
+          },
+        ],
+      },
+      balances: (query) =>
+        new Promise((resolve, reject) => {
+          pending.push({
+            locationId: String(query['locationId']),
+            variantId: String(query['productVariantId']),
+            resolve: (q) => resolve({ data: q === null ? [] : [{ quantityAvailable: q }] }),
+            reject: () => reject(new Error('boom')),
+          });
+        }),
+    });
+  });
+  afterEach(() => cleanup());
+
+  async function pickBlenderAtCentral(): Promise<void> {
+    await chooseOrigin(); // wh-1 / loc-1
+    await searchAndPick('blen', 'Blender');
+  }
+  function chooseOtherOrigin(warehouseId: string, locationId: string): void {
+    fireEvent.change(screen.getByLabelText(/sucursal de origen/i), {
+      target: { value: warehouseId },
+    });
+    fireEvent.change(screen.getByLabelText(/almacén de origen/i), {
+      target: { value: locationId },
+    });
+  }
+  const stockCell = (): HTMLElement =>
+    screen.getByText('Stock disponible').parentElement as HTMLElement;
+
+  it('shows the stock of the origin it was picked at', async () => {
+    renderForm();
+    await pickBlenderAtCentral();
+    expect(stockCell()).toHaveTextContent('11');
+  });
+
+  it('drops the previous origin stock at once and shows "Consultando…" while the new origin loads', async () => {
+    renderForm();
+    await pickBlenderAtCentral();
+    chooseOtherOrigin('wh-2', 'loc-2');
+    expect(stockCell()).not.toHaveTextContent('11');
+    expect(stockCell()).toHaveTextContent('Consultando…');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]).toMatchObject({ locationId: 'loc-2', variantId: 'var-9' });
+    pending[0]!.resolve(4);
+    await waitFor(() => expect(stockCell()).toHaveTextContent('4'));
+    expect(stockCell()).not.toHaveTextContent('11');
+  });
+
+  it('ignores a slower answer of a previous origin that arrives after the current one', async () => {
+    renderForm();
+    await pickBlenderAtCentral();
+    chooseOtherOrigin('wh-2', 'loc-2'); // lookup #1 (loc-2)
+    await waitFor(() => expect(pending).toHaveLength(1));
+    chooseOtherOrigin('wh-1', 'loc-1'); // lookup #2 (loc-1)
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    pending[1]!.resolve(5); // current origin first…
+    await waitFor(() => expect(stockCell()).toHaveTextContent('5'));
+    pending[0]!.resolve(99); // …then the stale one from the other almacén
+    await new Promise((r) => setTimeout(r, 20));
+    expect(stockCell()).toHaveTextContent('5');
+    expect(stockCell()).not.toHaveTextContent('99');
+  });
+
+  it('a late answer for the old origin cannot overwrite a variant picked at the new origin', async () => {
+    renderForm();
+    await pickBlenderAtCentral();
+    chooseOtherOrigin('wh-2', 'loc-2');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await searchAndPick('toas', 'Toaster'); // hit of loc-2: 8 available
+    expect(stockCell()).toHaveTextContent('8');
+    pending[0]!.resolve(555); // answer for var-9 — no longer this line's variant
+    await new Promise((r) => setTimeout(r, 20));
+    expect(stockCell()).toHaveTextContent('8');
+    expect(stockCell()).not.toHaveTextContent('555');
+  });
+
+  it('clearing the origin forgets its stock, and the quantity is no longer capped by it', async () => {
+    renderForm();
+    await pickBlenderAtCentral();
+    fireEvent.change(screen.getByLabelText(/sucursal de origen/i), { target: { value: 'wh-2' } });
+    expect(stockCell()).toHaveTextContent('—');
+    fireEvent.change(screen.getByLabelText(/almacén de origen/i), { target: { value: 'loc-2' } });
+    expect(stockCell()).not.toHaveTextContent('11');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    pending[0]!.reject();
+    await waitFor(() => expect(stockCell()).not.toHaveTextContent('Consultando…'));
+    expect(stockCell()).toHaveTextContent('—'); // error state: unknown, never the old almacén's figure
+    expect(screen.getByLabelText(/cantidad/i)).not.toHaveAttribute('max');
+  });
+
+  it('shows 0 when the new origin has no balance row for the variant (empty state)', async () => {
+    renderForm();
+    await pickBlenderAtCentral();
+    chooseOtherOrigin('wh-2', 'loc-2');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    pending[0]!.resolve(null);
+    await waitFor(() => expect(stockCell()).toHaveTextContent('0'));
+    expect(screen.getByLabelText(/cantidad/i)).toHaveAttribute('max', '0');
   });
 });
