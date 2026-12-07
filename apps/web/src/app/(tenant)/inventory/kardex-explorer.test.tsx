@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../../lib/api/errors';
 import { apiFetch } from '../../../lib/api/client';
@@ -438,5 +438,229 @@ describe('KardexExplorer', () => {
     fireEvent.change(screen.getByLabelText('Almacén'), { target: { value: 'loc-2' } });
     await waitFor(() => expect(mockedGetKardex).toHaveBeenLastCalledWith({ productVariantId: 'v1', locationId: 'loc-2' }));
     await waitFor(() => expect(screen.queryByTestId('all-locations-totals')).not.toBeInTheDocument());
+  }, 10000);
+});
+
+// --- responses that arrive after the selection already changed ------------------------------------
+// Each request is held by a promise settled by hand, so the order of arrival is exact and the tests
+// do not depend on timing.
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function settle<T>(request: Deferred<T>, value: T): Promise<void> {
+  await act(async () => {
+    request.resolve(value);
+  });
+}
+
+async function fail<T>(request: Deferred<T>): Promise<void> {
+  await act(async () => {
+    request.reject(new ApiError(500, 'INTERNAL', 'boom', 'corr-late'));
+  });
+}
+
+const TWO_LOCATIONS: LocationOption[] = [
+  { id: 'loc-1', name: 'Almacén Principal', warehouseId: 'w-1', warehouseName: 'Sucursal Centro' },
+  { id: 'loc-2', name: 'Almacén Norte', warehouseId: 'w-2', warehouseName: 'Sucursal Norte' },
+];
+const SILLA_HIT = { productId: 'p1', productName: 'Silla de Comedor', variantId: 'v1', sku: 'SILLA-1' };
+const MESA_HIT = { productId: 'p2', productName: 'Mesa de Centro', variantId: 'v3', sku: 'MESA-1' };
+
+function page<T>(data: T[]): { data: T[]; meta: { total: number; totalPages: number } } {
+  return { data, meta: { total: data.length, totalPages: 1 } };
+}
+
+function kardexFor(locationId: string, label: string, stockUnits = 10): KardexResponse {
+  const first = KARDEX_RESPONSE.rows[0]!;
+  return {
+    ...KARDEX_RESPONSE,
+    locationId,
+    rows: [{ ...first, label }],
+    closing: { ...KARDEX_RESPONSE.closing, stockUnits },
+  };
+}
+
+interface Routes {
+  catalog?: (q: string) => unknown;
+  variants?: (productId: string) => unknown;
+  balances?: (variantId: string) => unknown;
+}
+
+/** Routes `apiFetch` by URL. Defaults: the search finds the sillas (or the mesa when `q` names it),
+ * each product has its single variant, and every variant has stock in `loc-1` only. */
+function route(routes: Routes = {}): never {
+  return ((path: string, options?: { query?: Record<string, unknown> }) => {
+    if (path === '/api/v1/reports/product-catalog') {
+      const q = String(options?.query?.q ?? '');
+      return Promise.resolve((routes.catalog ?? ((text: string) => page([text.includes('Mesa') ? MESA_HIT : SILLA_HIT])))(q));
+    }
+    const variantsOf = /^\/api\/v1\/products\/([^/]+)\/variants$/.exec(path);
+    if (variantsOf) {
+      const fallback = (productId: string) => (productId === 'p2' ? [{ id: 'v3', sku: 'MESA-1' }] : [{ id: 'v1', sku: 'SILLA-1' }]);
+      return Promise.resolve((routes.variants ?? fallback)(variantsOf[1]!));
+    }
+    if (path === '/api/v1/inventory/balances') {
+      return Promise.resolve((routes.balances ?? (() => ({ data: [{ locationId: 'loc-1' }] })))(String(options?.query?.productVariantId)));
+    }
+    throw new Error(`unexpected request ${path}`);
+  }) as never;
+}
+
+/** `getKardex` held open, one deferred per call, in call order. */
+function holdKardex(): Deferred<KardexResponse>[] {
+  const held: Deferred<KardexResponse>[] = [];
+  mockedGetKardex.mockImplementation((() => {
+    const request = deferred<KardexResponse>();
+    held.push(request);
+    return request.promise;
+  }) as never);
+  return held;
+}
+
+describe('KardexExplorer — responses that arrive after the selection changed', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedFetch.mockReset();
+    mockedGetKardex.mockReset();
+  });
+  afterEach(() => cleanup());
+
+  async function openTwoLocationKardex(): Promise<Deferred<KardexResponse>[]> {
+    mockedFetch.mockImplementation(route({ balances: () => ({ data: [{ locationId: 'loc-1' }, { locationId: 'loc-2' }] }) }));
+    const held = holdKardex();
+    renderExplorer(TWO_LOCATIONS);
+    await selectProductFromSearch('Silla de Comedor');
+    const almacen = await screen.findByLabelText('Almacén');
+    fireEvent.change(almacen, { target: { value: 'loc-1' } });
+    fireEvent.change(almacen, { target: { value: 'loc-2' } });
+    await waitFor(() => expect(held).toHaveLength(2));
+    return held;
+  }
+
+  it('does not show an older almacén\'s kardex when its response arrives last, nor while the newer one is still loading', async () => {
+    const held = await openTwoLocationKardex();
+
+    await settle(held[0]!, kardexFor('loc-1', 'Ingreso L1'));
+    // The newer request (loc-2) is still pending: the older data must not be shown under it.
+    expect(screen.queryByText('Ingreso L1')).not.toBeInTheDocument();
+    expect(screen.getByText('Cargando kardex…')).toBeInTheDocument();
+
+    await settle(held[1]!, kardexFor('loc-2', 'Ingreso L2'));
+    expect(screen.getByText('Ingreso L2')).toBeInTheDocument();
+    expect(screen.queryByText('Ingreso L1')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Exportar a Excel' })).toHaveAttribute('href', expect.stringContaining('locationId=loc-2'));
+  }, 10000);
+
+  it('keeps the newer almacén\'s kardex when the older response arrives after it', async () => {
+    const held = await openTwoLocationKardex();
+
+    await settle(held[1]!, kardexFor('loc-2', 'Ingreso L2'));
+    await settle(held[0]!, kardexFor('loc-1', 'Ingreso L1'));
+
+    expect(screen.getByText('Ingreso L2')).toBeInTheDocument();
+    expect(screen.queryByText('Ingreso L1')).not.toBeInTheDocument();
+  }, 10000);
+
+  it('ignores the failure of an older kardex request once a newer one is in flight or done', async () => {
+    const held = await openTwoLocationKardex();
+
+    await settle(held[1]!, kardexFor('loc-2', 'Ingreso L2'));
+    await fail(held[0]!);
+
+    expect(screen.getByText('Ingreso L2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+  }, 10000);
+
+  it('does not paint the previous product\'s kardex under the product selected after "Quitar selección"', async () => {
+    mockedFetch.mockImplementation(route());
+    const held = holdKardex();
+    renderExplorer();
+    await selectProductFromSearch('Silla de Comedor');
+    await waitFor(() => expect(held).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /quitar selección/i }));
+    await selectProductFromSearch('Mesa de Centro');
+    await waitFor(() => expect(held).toHaveLength(2));
+
+    await settle(held[0]!, kardexFor('loc-1', 'Ingreso silla', 77));
+    expect(screen.queryByText('77')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ingreso silla')).not.toBeInTheDocument();
+
+    await settle(held[1]!, kardexFor('loc-1', 'Ingreso mesa', 5));
+    expect(await screen.findByText('Ingreso mesa')).toBeInTheDocument();
+  }, 10000);
+
+  it('keeps the product chosen last when the variants of the earlier product arrive after it', async () => {
+    const sillaVariants = deferred<{ id: string; sku: string }[]>();
+    mockedFetch.mockImplementation(route({ variants: (productId) => (productId === 'p1' ? sillaVariants.promise : [{ id: 'v3', sku: 'MESA-1' }]) }));
+    mockedGetKardex.mockResolvedValue(KARDEX_RESPONSE);
+    renderExplorer();
+    await selectProductFromSearch('Silla de Comedor'); // its variants are still pending
+    await selectProductFromSearch('Mesa de Centro');
+    await waitFor(() => expect(mockedGetKardex).toHaveBeenCalledWith({ productVariantId: 'v3', locationId: 'loc-1' }));
+
+    await settle(sillaVariants, [{ id: 'v1', sku: 'SILLA-1' }]);
+
+    expect(screen.getByRole('heading', { name: 'Mesa de Centro' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Silla de Comedor' })).not.toBeInTheDocument();
+    expect(mockedGetKardex).not.toHaveBeenCalledWith(expect.objectContaining({ productVariantId: 'v1' }));
+    const askedForSilla = mockedFetch.mock.calls.some(([path, options]) => path === '/api/v1/inventory/balances' && (options as { query?: { productVariantId?: string } } | undefined)?.query?.productVariantId === 'v1');
+    expect(askedForSilla).toBe(false);
+  }, 10000);
+
+  it('keeps the almacenes of the variant chosen last when the earlier variant\'s balances arrive after it', async () => {
+    const v1Balances = deferred<{ data: { locationId: string }[] }>();
+    mockedFetch.mockImplementation(
+      route({
+        variants: () => [
+          { id: 'v1', sku: 'SILLA-1' },
+          { id: 'v2', sku: 'SILLA-2' },
+        ],
+        balances: (variantId) => (variantId === 'v1' ? v1Balances.promise : { data: [{ locationId: 'loc-2' }] }),
+      }),
+    );
+    mockedGetKardex.mockResolvedValue(KARDEX_RESPONSE);
+    renderExplorer(TWO_LOCATIONS);
+    await selectProductFromSearch('Silla de Comedor'); // v1's balances are still pending
+    fireEvent.change(await screen.findByLabelText('Variante'), { target: { value: 'v2' } });
+    await waitFor(() => expect(mockedGetKardex).toHaveBeenCalledWith({ productVariantId: 'v2', locationId: 'loc-2' }));
+
+    await settle(v1Balances, { data: [{ locationId: 'loc-1' }, { locationId: 'loc-2' }] });
+
+    expect(screen.getByLabelText('Variante')).toHaveValue('v2');
+    // v2 has stock in a single almacén: v1's two-almacén answer must not turn it into a picker.
+    expect(screen.queryByLabelText('Almacén')).not.toBeInTheDocument();
+    expect(mockedGetKardex).toHaveBeenLastCalledWith({ productVariantId: 'v2', locationId: 'loc-2' });
+  }, 10000);
+
+  it('shows the results of the search typed last when the answer to the earlier search arrives after it', async () => {
+    const sillaSearch = deferred<ReturnType<typeof page>>();
+    const mesaSearch = deferred<ReturnType<typeof page>>();
+    mockedFetch.mockImplementation(route({ catalog: (q) => (q === 'Sil' ? sillaSearch.promise : mesaSearch.promise) }));
+    renderExplorer();
+
+    fireEvent.change(screen.getByLabelText('Buscar producto'), { target: { value: 'Sil' } });
+    await waitFor(() => expect(mockedFetch).toHaveBeenCalledWith('/api/v1/reports/product-catalog', { query: { page: 1, pageSize: 10, q: 'Sil' } }), { timeout: 2000 });
+    fireEvent.change(screen.getByLabelText('Buscar producto'), { target: { value: 'Mesa' } });
+    await waitFor(() => expect(mockedFetch).toHaveBeenCalledWith('/api/v1/reports/product-catalog', { query: { page: 1, pageSize: 10, q: 'Mesa' } }), { timeout: 2000 });
+
+    await settle(mesaSearch, page([MESA_HIT]));
+    await settle(sillaSearch, page([SILLA_HIT]));
+
+    expect(screen.getByRole('button', { name: /Mesa de Centro/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Silla de Comedor/ })).not.toBeInTheDocument();
   }, 10000);
 });

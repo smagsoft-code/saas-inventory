@@ -80,6 +80,12 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
   const [pickerLoading, setPickerLoading] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  // One counter per kind of request: only the latest response of each kind may update the screen. A
+  // slower, older answer (another page/search, product, variant, almacén or date range) is dropped.
+  const pickerRequest = useRef(0);
+  const variantsRequest = useRef(0);
+  const locationsRequest = useRef(0);
+  const kardexRequest = useRef(0);
 
   // --- "Ver todos" trial: a flat, tenant-wide movement feed instead of one product's Kardex ------
   const [allMovementsMode, setAllMovementsMode] = useState(false);
@@ -107,16 +113,22 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
   const locationsById = useMemo(() => new Map(locations.map((l) => [l.id, l])), [locations]);
 
   function fetchPickerPage(page: number): void {
+    const request = ++pickerRequest.current;
     setPickerLoading(true);
     apiFetch<{ data: PickerHit[]; meta: { total: number; totalPages: number } }>('/api/v1/reports/product-catalog', {
       query: { page, pageSize: PICKER_PAGE_SIZE, ...(query.trim() ? { q: query.trim() } : {}) },
     })
       .then((res) => {
+        if (request !== pickerRequest.current) return;
         setPickerResults(res);
         setPickerPage(page);
       })
-      .catch(() => setPickerResults({ data: [], meta: { total: 0, totalPages: 1 } }))
-      .finally(() => setPickerLoading(false));
+      .catch(() => {
+        if (request === pickerRequest.current) setPickerResults({ data: [], meta: { total: 0, totalPages: 1 } });
+      })
+      .finally(() => {
+        if (request === pickerRequest.current) setPickerLoading(false);
+      });
   }
 
   function openPicker(): void {
@@ -154,6 +166,11 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
   }, [pickerOpen]);
 
   function resetSelection(): void {
+    // Whatever is still in flight belonged to the selection being dropped.
+    variantsRequest.current += 1;
+    locationsRequest.current += 1;
+    setVariantsLoading(false);
+    setLocationsLoading(false);
     setSelectedProduct(null);
     setVariants([]);
     setSelectedVariantId('');
@@ -167,6 +184,7 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
    * row clicked in "Ver todos" carries its own location), that wins over the usual
    * only-one-option auto-select. */
   function selectVariant(variantId: string, preferredLocationId?: string): void {
+    const request = ++locationsRequest.current;
     setSelectedVariantId(variantId);
     setVariantLocations([]);
     setSelectedLocationId('');
@@ -175,6 +193,7 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
     setLocationsLoading(true);
     apiFetch<{ data: { locationId: string }[] }>('/api/v1/inventory/balances', { query: { productVariantId: variantId, pageSize: 100 } })
       .then((res) => {
+        if (request !== locationsRequest.current) return;
         const withStock = res.data.map((row) => locationsById.get(row.locationId) ?? { id: row.locationId, name: row.locationId, warehouseId: '', warehouseName: '' });
         // No balance row yet for this variant anywhere — fall back to every tenant location so the
         // user can still open an (empty) Kardex, rather than a dead end.
@@ -186,8 +205,12 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
           setSelectedLocationId(options[0].id);
         }
       })
-      .catch(() => setVariantLocations(locations))
-      .finally(() => setLocationsLoading(false));
+      .catch(() => {
+        if (request === locationsRequest.current) setVariantLocations(locations);
+      })
+      .finally(() => {
+        if (request === locationsRequest.current) setLocationsLoading(false);
+      });
   }
 
   /** A search hit already names its variant: select that product AND that variant in one go (even when
@@ -198,14 +221,20 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
     setSelectedProduct({ id: hit.productId, name: hit.productName });
     setPickerOpen(false);
     setQuery('');
+    const request = ++variantsRequest.current;
     setVariantsLoading(true);
     apiFetch<VariantOption[]>(`/api/v1/products/${hit.productId}/variants`)
       .then((rows) => {
+        if (request !== variantsRequest.current) return;
         setVariants(rows);
         selectVariant(hit.variantId);
       })
-      .catch(() => setVariants([]))
-      .finally(() => setVariantsLoading(false));
+      .catch(() => {
+        if (request === variantsRequest.current) setVariants([]);
+      })
+      .finally(() => {
+        if (request === variantsRequest.current) setVariantsLoading(false);
+      });
   }
 
   /** A row clicked in "Ver todos" already carries its own product/variant/location — this jumps
@@ -217,24 +246,35 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
     setSelectedProduct({ id: selection.productId, name: selection.productName });
     setPickerOpen(false);
     setQuery('');
+    const request = ++variantsRequest.current;
     setVariantsLoading(true);
     apiFetch<VariantOption[]>(`/api/v1/products/${selection.productId}/variants`)
       .then((rows) => {
+        if (request !== variantsRequest.current) return;
         setVariants(rows);
         selectVariant(selection.productVariantId, selection.locationId);
       })
-      .catch(() => setVariants([]))
-      .finally(() => setVariantsLoading(false));
+      .catch(() => {
+        if (request === variantsRequest.current) setVariants([]);
+      })
+      .finally(() => {
+        if (request === variantsRequest.current) setVariantsLoading(false);
+      });
   }
 
   function fetchKardex(): void {
+    // Every call supersedes the previous one, including the ones that return without fetching: a late
+    // answer for an old variant/almacén/range must not land under the new selection.
+    const request = ++kardexRequest.current;
     if (!selectedVariantId || !selectedLocationId || dateError) {
+      setKardexLoading(false);
       return;
     }
     if (selectedLocationId === ALL_LOCATIONS) {
       // The ledger is per location; the all-locations view loads its own per-location totals.
       setKardexData(null);
       setKardexError(null);
+      setKardexLoading(false);
       return;
     }
     setKardexLoading(true);
@@ -242,9 +282,15 @@ export function KardexExplorer({ locations }: { locations: LocationOption[] }): 
     const from = dateFrom ? `${dateFrom}T00:00:00.000Z` : undefined;
     const to = dateTo ? nextDayStartUtc(dateTo) : undefined;
     getKardex({ productVariantId: selectedVariantId, locationId: selectedLocationId, ...(from ? { from } : {}), ...(to ? { to } : {}) })
-      .then(setKardexData)
-      .catch(setKardexError)
-      .finally(() => setKardexLoading(false));
+      .then((data) => {
+        if (request === kardexRequest.current) setKardexData(data);
+      })
+      .catch((error: unknown) => {
+        if (request === kardexRequest.current) setKardexError(error);
+      })
+      .finally(() => {
+        if (request === kardexRequest.current) setKardexLoading(false);
+      });
   }
 
   useEffect(() => {
