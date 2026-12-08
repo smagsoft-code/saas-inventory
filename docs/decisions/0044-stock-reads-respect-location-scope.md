@@ -1,0 +1,311 @@
+# ADR-0044: Stock Reads Respect the User's Authorized Location Scope; Inventory Truth Is Tenant-Wide, Visibility Is Not
+
+## Estado
+
+**Accepted — policy approved; implementation pending.**
+
+**La política está aprobada, pero el código todavía no la implementa.** Hoy las lecturas de existencias
+siguen siendo tenant-wide para cualquier titular de `inventory.view`. Este ADR es **documental**: no describe
+código escrito para estas decisiones, no autoriza código, DDL, migraciones ni despliegue, y nada de lo que
+contiene se ha ejecutado ni verificado en ejecución.
+
+Este ADR:
+
+- **Aclara** [ADR-0040](0040-seller-scope-for-order-derived-operations.md) (su afirmación «stock is tenant-wide inventory
+  truth»), sin editarlo. ADR-0040 conserva su texto.
+- **Completa** la semántica de *lectura* que [ADR-0024](0024-location-scoped-authorization.md) no definió (ADR-0024 definió el
+  guardián para acciones). El comportamiento por defecto sin asignaciones es el de
+  [ADR-0035](0035-location-scope-deny-by-default.md) (cero filas = denegar, con la excepción del Administrador fundador).
+  Ninguno de los dos se edita.
+
+### Convenciones de estado usadas en este documento
+
+| Etiqueta | Significado |
+| --- | --- |
+| `APROBADO` | Decisión expresa del propietario. No se reabre aquí. |
+| `PENDIENTE` | Cuestión abierta. **No** es una decisión; ningún valor sugerido en este documento la resuelve. |
+| `ACCEPTED_RISK` | Riesgo conocido, aceptado expresamente por el propietario. No significa resuelto ni mitigado. |
+| `IMPLEMENTADO` / `VERIFICADO` | **Ninguna** decisión de este ADR tiene hoy ese estado. |
+| Observación técnica del REVIEW | Lectura estática del código o la documentación durante el REVIEW. **No** es evidencia ejecutada ni decisión. |
+
+**Nomenclatura.** `P1`–`P5` son las decisiones de política. `D1` y `D2` son las **entregas** de implementación,
+identificadas como `WSR-H6-D1` y `WSR-H6-D2`; **no** guardan relación con las decisiones D1–D5 de
+[ADR-0043](0043-global-identity-and-tenant-memberships.md). `P-A`–`P-E` son las cuestiones pendientes de la sección
+[Decisiones pendientes](#decisiones-pendientes-p-ap-e). El hallazgo de origen es `WSR-H6`
+(`docs/roadmap/pending-register.md`).
+
+## Contexto
+
+Las rutas de lectura de existencias exigen únicamente el permiso `inventory.view`. Según la lectura estática del
+REVIEW, ninguna de ellas llama a `LocationAuthorizationService.resolveReadScope` ni a `canAccess`: un usuario cuyo
+alcance de ubicación está restringido puede leer saldos, movimientos, kardex, transferencias y agregados de
+ubicaciones que no tiene asignadas. Es una exposición **intra-tenant**; el aislamiento entre tenants (RLS y
+`tenantId` del contexto autenticado) es un control distinto y no se examina aquí.
+
+Según la lectura estática del REVIEW anterior (no una auditoría exhaustiva), las lecturas de órdenes, devoluciones,
+pagos y reportes de ventas ya estrechan su resultado por las ubicaciones asignadas. El inventario es la excepción: ADR-0024 definió el guardián solo para acciones (escrituras), y ADR-0040
+describe el stock como verdad tenant-wide del inventario. Esa frase es correcta para la **verdad** del inventario
+(la cantidad física existe con independencia de quién la ve) pero no establece qué debe **ver** cada usuario.
+
+`GAP-INV-LOCATION-SCOPE` (`docs/architecture/frontend/f17-gaps.md`) dejaba la decisión abierta («should reads be
+assignment-scoped?»). El propietario la ha decidido en los términos siguientes.
+
+## Decisión
+
+### P1 a P5 — política `APROBADO`
+
+- **P1.** Las lecturas de existencias con `inventory.view` respetan el alcance de ubicación del usuario. Tener
+  `inventory.view` no concede visibilidad tenant-wide a un usuario restringido.
+- **P2.** Los agregados se calculan **después** de aplicar el alcance autorizado, dentro de cada subconsulta por
+  variante (si no, `outOfStockCount` y `missingCostCount` filtrarían información). `outOfStockCount` pasa a
+  significar «sin existencias dentro del alcance». Un agregado de almacén parcialmente autorizado refleja solo la
+  parte visible; el contrato debe decirlo.
+- **P3.** La primera entrega (`WSR-H6-D1`) adelanta los canales laterales que permitirían reconstruir datos de
+  ubicaciones no autorizadas (exportaciones, resúmenes, filtros de catálogo, `stockByLocation`, etiquetas de
+  movimientos, `warehouseId`, transferencias y sus respuestas de escritura).
+- **P4.** Semántica de **cero asignaciones** (usuario restringido sin ninguna ubicación asignada):
+  - Listas sin ubicación explícita: **200**, lista vacía y totales en cero.
+  - Ubicación explícita no autorizada: **403** uniforme (la misma respuesta para ubicación inexistente, de otro
+    tenant o no asignada).
+  - Balance por id fuera del alcance: **404**.
+  - `products-in-stock`, que exige ubicación: **403**.
+  - **Excepción del catálogo:** `GET /reports/product-catalog` conserva los productos permitidos por
+    `products.view` con `availableQuantity = 0`. El catálogo no se vacía.
+- **P5.** ADR-0040 permanece intacto. ADR-0044 aclara que *la verdad del inventario es tenant-wide; la visibilidad
+  no lo es*. Los ejes son distintos: ADR-0040 trata el alcance del vendedor sobre operaciones derivadas de órdenes;
+  este ADR trata el alcance de ubicación sobre las lecturas de existencias. Para lectores restringidos por ubicación,
+  P1 y E2 establecen aquí qué filas y etiquetas de existencias son visibles. Esto no altera las reglas de alcance del
+  vendedor de ADR-0040 §5. Si se considera que esta política modifica la visibilidad de filas descrita en ADR-0040 §5,
+  deberá decidirse por separado si corresponde anotar ese ADR en una unidad documental posterior.
+
+### Alcance global y convención `locationIds: []` — `APROBADO`
+
+- Solo el **Administrador fundador** obtiene alcance global: `roles.name = 'Administrador' AND is_system_default = true`,
+  que la implementación deberá comprobar en cada petición, como hace hoy `LocationAuthorizationService` según la
+  lectura estática del REVIEW (no verificado en ejecución); es la excepción de ADR-0035.
+  Un rol personalizado llamado «Administrador» **sigue restringido**.
+- `locationIds: []` significa «nada es visible», **nunca** «sin filtro». Se comprueba la **presencia** del parámetro,
+  no su longitud. El array vacío se traduce a un predicado SQL falso.
+- En SQL crudo la condición se aplica **dentro de las subconsultas pertinentes**, no solo en el `WHERE` exterior.
+- No se depende del comportamiento no verificado de `inArray(col, [])`.
+
+### Entrega `WSR-H6-D1` — once superficies más la extensión 7b — `APROBADO`
+
+| # | Superficie |
+| --- | --- |
+| 1 | `GET /inventory/balances` y `GET /inventory/balances/:id` |
+| 2 | `GET /inventory/products-in-stock` y `/variants` |
+| 3 | `GET /inventory/movements` |
+| 4 | `GET /reports/kardex` y su exportación, incluido `stockByLocation` |
+| 5 | `GET /reports/inventory-summary` |
+| 6 | `GET /reports/movements-summary` |
+| 7 | `GET /inventory/transfers` y `GET /inventory/transfers/:id` |
+| 8 | `GET /reports/product-catalog` |
+| 9 | `GET /inventory/transfers/export` |
+| 10 | `GET /reports/product-catalog/export` |
+| 11 | `GET /reports/transfers-summary` |
+| **7b** | Respuestas de escritura de transferencias (`create`, `approve`, `prepare`, `dispatch`, `receive`, `cancel`) y replay idempotente de `receive` |
+
+Los permisos de **operación** no cambian por esta decisión: la autorización para leer y la autorización para
+operar siguen siendo conceptos separados.
+
+### Visibilidad de transferencias (V-B) — `APROBADO`
+
+- Acceso a **un** extremo (origen o destino): la transferencia es visible desde ese extremo, con la contraparte
+  enmascarada.
+- Acceso a **ambos** extremos: documento completo.
+- Acceso a **ninguno**: detalle 404 y ausencia en las listas.
+- La política se aplica a DTO, listas, detalle, exportaciones y respuestas de escritura. Ningún campo alternativo
+  debe revelar indirectamente la contraparte.
+- **Lector de solo destino:** `notes = null`, `requestedBy = null`, `dispatchedBy = null`, `approvedBy = null`;
+  `quantityRequested` se conserva. Solo cuentan los campos de actor que existen en el contrato actual
+  (`requestedBy`, `approvedBy`, `dispatchedBy`); no hay `receivedBy` ni `cancelledBy`.
+- Los campos de estado y cantidades que el receptor necesita para gestionar la recepción siguen disponibles sin
+  revelar datos de la contraparte.
+- Los filtros, la paginación y los conteos no deben permitir inferir transferencias o extremos no visibles.
+
+### Etiquetas de movimientos y kardex (E2) — `APROBADO`
+
+- Cuando el **origen no es visible**: `code = null` y `referenceLabel = "Transferencia"`. Cuando es visible se
+  conservan el código y la referencia completa.
+- La visibilidad depende del `sourceLocationId` de la **transferencia referenciada**, no de la ubicación de la fila
+  del ledger.
+- El alcance se resuelve **una vez por petición**; no se llama a `canAccess` por fila y se evita el N+1.
+- En el kardex se conservan los sufijos `(salida)` y `(entrada)` sobre la etiqueta enmascarada, sin revelar el
+  código ni la ubicación contraparte.
+- Se aplica a movimientos, kardex, DTO de transferencias, exportaciones, respuestas de escritura y cualquier
+  presentación derivada.
+
+*Observación técnica del REVIEW (no es decisión):* hoy el kardex ya compone «Transferencia (salida)» /
+«Transferencia (entrada)» cuando no resuelve el código, y el sufijo se deriva del tipo de movimiento. En movimientos
+el campo se omite cuando no hay código, de modo que `referenceLabel = "Transferencia"` supone un cambio de contrato.
+Un consumidor no podrá distinguir «enmascarado» de «no resuelto» salvo que el contrato lo prevea.
+
+### Respuestas de escritura de transferencias (extensión 7b) — `APROBADO`
+
+- Las respuestas de `create`, `approve`, `prepare`, `dispatch`, `receive` y `cancel` se construyen aplicando el
+  alcance **actual** del lector (V-B y E2 de forma uniforme).
+- No devuelven el documento completo por el mero hecho de ser una escritura y no dependen de que el llamante sea el
+  creador.
+- Los permisos de operación no cambian. **`create` no gana ninguna regla de autorización sobre el destino**; añadirla
+  sería un cambio de permisos y requeriría su propio ADR.
+- *Consecuencia funcional:* un usuario con acceso solo al origen puede elegir un destino al crear (el flujo actual lo
+  permite) pero **no lo verá** en la respuesta ni en las lecturas posteriores, porque queda enmascarado.
+- No se emite ningún 409 que revele estado interno antes de la autorización pertinente. Para `approve` y `cancel`,
+  cuya operación hoy no exige directamente acceso de ubicación (`approve` puede heredar la comprobación de acceso al
+  origen cuando deriva en `prepare` mediante `doPrepare`), el residual que esto deja se trata en **P-D** y no se
+  resuelve aquí.
+- Si el llamante no ve ninguno de los extremos, la respuesta es **mínima**, sin datos de la contraparte ni estado
+  interno.
+- La decisión no cambia automáticamente quién puede ejecutar `approve` ni `cancel` (véase P-D).
+
+### Idempotencia de `receive` (opción A) — `APROBADO`
+
+- Se almacena un **resultado canónico mínimo** (por ejemplo `transferId` y `receiptId`) más la información necesaria
+  para validar la repetición.
+- El **id de la transferencia entra en el hash** de idempotencia.
+- Se comprueba el **acceso al destino antes** de devolver un replay.
+- La respuesta se **reconstruye con el alcance actual del lector**. Nunca se reproduce un cuerpo completo
+  almacenado con la visibilidad del primer usuario, y enmascarar al guardar no sustituye a reconstruir.
+- Una clave usada por otro usuario no puede servir para recuperar la respuesta de una transferencia no autorizada.
+- El resultado original y el replay deben ser coherentes.
+
+*Evaluación técnica del REVIEW (no es evidencia de implementación):* según la lectura estática de
+`idempotency_keys` (`requestHash` texto, `responseBody` jsonb sin forma fija, `responseStatus` entero, sin CHECK
+sobre el cuerpo), el diseño parece caber en las columnas actuales **sin migración**; bastaría un cambio de aplicación
+en `TransfersService.receive`. Según la migración 0011, `app_tenant` recibe SELECT, INSERT y DELETE, pero no UPDATE;
+no se han revisado aquí todas las migraciones posteriores para confirmar el estado efectivo actual. Otros
+servicios (`bulk-receipts`, `orders.create`, `sales_return.*`) comparten la tabla y, según una observación heredada
+del REVIEW que no se ha releído en esta pasada, dependen de que su cuerpo almacenado sea la respuesta completa; no
+deben verse afectados. Si la implementación acabase necesitando una
+migración, deberá declararse y tramitarse como trabajo aparte, nunca como parte de un APPLY documental.
+
+**El tratamiento de las filas heredadas durante el TTL de 48 horas está `PENDIENTE` (P-C).** Este ADR no lo decide.
+
+### `warehouseId` en `inventory-summary` — `APROBADO`
+
+- Se intersecta con el alcance autorizado y la respuesta es siempre 200 con ceros cuando no hay intersección.
+- Almacén sin ubicaciones autorizadas: totales en cero y `buckets: []`.
+- Almacén parcialmente autorizado: suman solo las ubicaciones autorizadas; los totales reflejan únicamente la parte
+  visible.
+- Almacén inexistente o de otro tenant: respuesta indistinguible (200 con ceros).
+- `locationId` explícito no autorizado: 403 uniforme.
+- Administrador fundador: alcance global.
+- No se introduce ninguna consulta de membresía del almacén que convierta el filtro en un oráculo de existencia.
+
+### `transfers-summary` con `groupBy=destination` — `APROBADO`
+
+- Se agregan las transferencias visibles según V-B.
+- Los destinos fuera de alcance se colapsan en **un único bucket** `Destino no visible`, sin nombres ni ids de los
+  destinos ocultos.
+- `totals` coincide con la suma de los buckets.
+- Filtros, paginación y conteos no pueden actuar como oráculo.
+
+## Riesgo aceptado: metadatos estructurales (`ACCEPTED_RISK`)
+
+El propietario acepta expresamente que, en esta fase:
+
+- `GET /locations` y `GET /warehouses` **quedan sin alcance**: un usuario restringido puede enumerar nombres, códigos
+  y estructura de ubicaciones y almacenes que no tiene asignados. Es metadato estructural fuera de P1.
+- El campo `address` de los almacenes se limitará a usuarios con `warehouses.manage` (requisito de la política,
+  **pendiente de implementar**; no se ha verificado el comportamiento actual).
+- Esta aceptación **no concede** visibilidad de cantidades, movimientos, transferencias ni existencias.
+- `GET /qr-codes/resolve/:code` y la plantilla de importación **permanecen en D2**. Este ADR **no** afirma que sean
+  seguros ni que hayan sido auditados.
+
+`ACCEPTED_RISK` no significa resuelto ni mitigado por completo.
+
+## Entrega `WSR-H6-D2` — abierta, no exhaustiva
+
+D2 recoge lo que D1 no cubre. **Sigue abierta** y la lista siguiente no es exhaustiva. Mientras D2 siga abierta,
+`WSR-H6` no se cierra.
+
+- `GET /cart` y `availableAtLocation` tras revocar asignaciones.
+- Mensajes 409 que revelan stock físico tenant-wide.
+- `GET /qr-codes/resolve/:code`.
+- Plantilla y endpoints de importación.
+- Servicios y repositorios no auditados: customers, users, roles, categories, attributes, product-images,
+  platform-tenants y tenant-settings.
+- Consultas de sales, returns y approvals no revisadas una a una.
+- RLS de las tablas de inventario, no inspeccionada.
+- Otros canales laterales identificados, por ejemplo los ids de ubicación contenidos en el estado posterior del
+  registro de auditoría de transferencias (observación del REVIEW, sin evaluar).
+
+## Decisiones pendientes (P-A–P-E)
+
+Ninguna de estas cuestiones es una decisión del propietario. Los valores que el REVIEW sugirió (por ejemplo `null`
+para los ids de ubicación o 404 para el extremo equivocado) son **propuestas no aprobadas**. No bloquean la
+redacción de este ADR, pero sí su implementación.
+
+| Id | Cuestión | Estado |
+| --- | --- | --- |
+| **P-A** | Valor de enmascaramiento de `sourceLocationId` y `destinationLocationId` y contenido de `items[]` para lectores de un solo extremo. | `PENDIENTE` |
+| **P-B** | Respuesta 404 o 403 cuando el lector ve el extremo equivocado en `prepare`, `dispatch` y `receive`. | `PENDIENTE` |
+| **P-C** | Tratamiento de las filas heredadas de `transfer.receive` durante el TTL de 48 horas. Dos riesgos **inferidos por lectura estática, no reproducidos mediante pruebas y no confirmados en ejecución**: (i) un reintento legítimo podría recibir un 409 por usar un hash distinto del almacenado; (ii) si no se distinguiera el formato, podría reproducirse un cuerpo antiguo completo. No son decisiones aprobadas ni comportamientos confirmados. El REVIEW evaluó varias opciones; **ninguna está aprobada**. Observaciones de lectura estática: el repositorio de claves no compara `expiresAt` al buscar; no se localizó ningún proceso de purga de claves expiradas (búsqueda por patrones en `*.ts`, `*.sql`, `*.sh`, `*.yml`, `*.json` y `*.mjs` del repositorio, incluidos `apps/api`, `tools` y `database`, con exclusión de dependencias y artefactos generados; los patrones de planificación se buscaron solo en `apps/api/src` y `tools`; la búsqueda **no descarta** mecanismos externos al repositorio, como infraestructura o servicios externos); y la ruta de transferencias no toma ningún bloqueo de la clave en `receive`, a diferencia de `bulk-receipts`. Ambos puntos deben evaluarse al diseñar la implementación. | `PENDIENTE` |
+| **P-D** | Aceptación del residual de `approve` y `cancel`, que son permiso-only: quien los tenga y no vea ningún extremo podría inferir existencia o estado por 200, 404 o 409, y `cancel` en `preparing` libera reservas de un origen que el llamante no ve. No puede cerrarse sin cambiar permisos. | `PENDIENTE` |
+| **P-E** | `GET /cart` (`availableAtLocation`) y los demás canales de D2. | `PENDIENTE` |
+
+## Alternativas descartadas
+
+- **Mantener las lecturas tenant-wide** y tratarlo como «por diseño»: descartada; la política aprobada es la
+  contraria.
+- **Visibilidad de transferencias V-A y V-C** (opciones del análisis previo): descartadas en favor de V-B.
+- **Variantes de enmascaramiento de código distintas de E2:** descartadas en favor de E2.
+- **Enmascarar la respuesta al guardarla en la idempotencia** y reproducirla: descartada; se reconstruye con el
+  alcance actual.
+- **Dejar los canales laterales para una entrega posterior:** descartada; entran en D1 (opción A).
+
+## Consecuencias
+
+*Cambios de contrato previstos (no implementados):*
+
+- Campos del DTO de transferencias que pasan a poder ser nulos (`code`, `requestedBy`, `notes`, `approvedBy`,
+  `dispatchedBy` y, según P-A, los ids de ubicación): afecta a OpenAPI, a los tipos y a las pantallas de `apps/web`
+  (por ejemplo la ficha de detalle de transferencias, que hoy resuelve `requestedBy` sin condición).
+- `referenceLabel` de movimientos pasa de omitido a presente cuando el origen no es visible.
+- `outOfStockCount` y los totales de almacén cambian de significado (dentro del alcance).
+- Consecuencia técnica propuesta (no decisión): las rutas de escritura tendrían que comprobar la autorización antes
+  que el estado para no filtrarlo.
+- La web decide hoy «Recibir» por permiso y estado, no por ubicación; la respuesta a un lector que ve el extremo
+  equivocado está `PENDIENTE` (P-B: 404 o 403). Si el contrato debe exponer capacidades por llamante es una decisión
+  de implementación.
+
+*Pruebas existentes a revisar al implementar (no se modifican ahora):*
+`apps/api/test/inventory/inventory-stock.integration.test.ts` (una Bodega sin asignar obtiene 200 en balances),
+`apps/api/test/security/isolation-inventory-catalog-transfer-cancel.integration.test.ts` (`ISO-LED-19`, fija el
+comportamiento tenant-wide) y `ISO-LED-13`–`ISO-LED-18`, y
+`apps/api/test/security/isolation-ledger-operational-references.integration.test.ts` (afirma que el código del
+ledger coincide con el de `GET /inventory/transfers`).
+
+*Evidencia futura exigida (propuesta, **NO VERIFICADO**):*
+
+- Pruebas unitarias del cálculo de alcance (`[]` → predicado falso; Administrador fundador frente a rol homónimo;
+  mapa de visibilidad V-B/E2 resuelto una vez por petición).
+- Pruebas HTTP de aislamiento por ubicación para las once superficies y la extensión 7b (cero asignaciones, 403
+  uniforme, 404 por id, agregados dentro de subconsultas, `stockByLocation`, exportaciones, `warehouseId`,
+  `transfers-summary`, replay de `receive`).
+- Las pruebas de integración y de RLS requieren una instancia de PostgreSQL **desechable** y no protegida,
+  autorizada expresamente para esa ejecución.
+- Las cifras, ejecuciones y su procedencia se registran únicamente en `docs/roadmap/pending-register.md`; este ADR
+  no las duplica.
+
+*Estado:* la política está aprobada y la implementación está pendiente. Ningún comportamiento descrito aquí está
+`IMPLEMENTADO` ni `VERIFICADO`. Las observaciones técnicas del REVIEW son lecturas estáticas, no ejecuciones.
+
+## Relación con ADR anteriores
+
+- [ADR-0024](0024-location-scoped-authorization.md): define el mecanismo y el guardián de acciones; este ADR añade
+  la semántica de lectura de existencias. No se edita.
+- [ADR-0035](0035-location-scope-deny-by-default.md): fija cero filas = denegar y la excepción del Administrador
+  fundador, que este ADR reutiliza para las lecturas. No se edita.
+- [ADR-0040](0040-seller-scope-for-order-derived-operations.md): su frase «stock is tenant-wide inventory truth»
+  describe la verdad del inventario, no la visibilidad. No se edita.
+- [ADR-0043](0043-global-identity-and-tenant-memberships.md): usa D1–D5 con otro significado; las entregas de este
+  ADR se identifican siempre como `WSR-H6-D1` y `WSR-H6-D2`.
+
+## Fuera de alcance
+
+- Cualquier cambio de código, esquema, migraciones, tests o contratos.
+- Cambiar los permisos de operación de las transferencias.
+- Las unidades documentales posteriores (registro, arquitectura, frontend, matriz de seguridad), que requieren
+  autorización independiente.
