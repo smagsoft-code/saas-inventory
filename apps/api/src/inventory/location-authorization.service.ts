@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { roles, userLocationAssignments, userRoles } from '../database/schema';
 import type { TenantTransaction } from '../database/tenant-context';
+import { ALL_LOCATIONS_SCOPE, locationsScope, type StockScope } from './stock-scope';
 
 /**
  * ADR-0024 / database.md#location-scoped-authorization's guard, deliberately deferred by FASE 7
@@ -63,6 +64,30 @@ export class LocationAuthorizationService {
       return { locationId: requestedLocationId };
     }
     return { locationIds: scope.locationIds };
+  }
+
+  /**
+   * WSR-H6 / ADR-0044: the explicit, discriminated form of `resolveReadScope` for stock reads. Same
+   * rule and the same source of truth (`getOperatingScope`), different shape: it never answers `{}`.
+   * Call it once per request, inside the service's transaction, and pass the result down.
+   *  - unrestricted (founding Administrador) → `all`, or `locations [requested]` if one was asked for;
+   *  - restricted + requested location outside the assignments → 403 (same as `resolveReadScope`);
+   *  - restricted + requested inside → `locations [requested]`;
+   *  - restricted, nothing requested → `locations <assigned>`, which may be `[]` (nothing visible).
+   * A failing lookup propagates its error; there is no catch that could degrade to `all`.
+   */
+  async resolveStockScope(tx: TenantTransaction, tenantId: string, userId: string, requestedLocationId?: string): Promise<StockScope> {
+    const scope = await this.getOperatingScope(tx, tenantId, userId);
+    if (scope.unrestricted) {
+      return requestedLocationId ? locationsScope([requestedLocationId]) : ALL_LOCATIONS_SCOPE;
+    }
+    if (requestedLocationId) {
+      if (!scope.locationIds.includes(requestedLocationId)) {
+        throw new ForbiddenException('You are not authorized to view data of this location.');
+      }
+      return locationsScope([requestedLocationId]);
+    }
+    return locationsScope(scope.locationIds);
   }
 
   /** Whether a single record's location is visible to the caller — used by `GET /:id` reads, which

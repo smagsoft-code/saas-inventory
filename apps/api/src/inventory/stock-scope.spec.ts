@@ -1,0 +1,143 @@
+import { ForbiddenException } from '@nestjs/common';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { describe, expect, it } from 'vitest';
+import { inventoryBalances } from '../database/schema';
+import { LocationAuthorizationService } from './location-authorization.service';
+import { ALL_LOCATIONS_SCOPE, locationsScope, scopeToSql, StockScopeUnresolvedError, type StockScope } from './stock-scope';
+
+// Pure unit tests with mocks: they say nothing about real PostgreSQL behaviour (that stays with the
+// integration suites, which this unit does not touch).
+const dialect = new PgDialect();
+const render = (query: SQL) => dialect.sqlToQuery(query);
+const column = inventoryBalances.locationId;
+
+function restrictedSql(scope: StockScope): SQL {
+  const predicate = scopeToSql(column, scope);
+  if (predicate.kind !== 'restricted') throw new Error('expected a restricted predicate');
+  return predicate.sql;
+}
+
+describe('scopeToSql', () => {
+  it('all: contributes no location predicate', () => {
+    expect(scopeToSql(column, ALL_LOCATIONS_SCOPE)).toEqual({ kind: 'unrestricted' });
+  });
+
+  it('locations with ids: []: SQL false, never "no filter"', () => {
+    const predicate = scopeToSql(column, locationsScope([]));
+    expect(predicate.kind).toBe('restricted');
+    const { sql, params } = render(restrictedSql(locationsScope([])));
+    expect(sql).toBe('false');
+    expect(params).toEqual([]);
+  });
+
+  it('locations with ids: a parameterised IN, ids never inlined', () => {
+    const { sql, params } = render(restrictedSql(locationsScope(['loc-a', "loc-b'; drop table x;--"])));
+    expect(sql).toMatch(/"location_id" in \(\$1, \$2\)/i);
+    expect(sql).not.toContain('loc-a');
+    expect(sql).not.toContain('drop table');
+    expect(params).toEqual(['loc-a', "loc-b'; drop table x;--"]);
+  });
+
+  it('presence of ids is told apart from its length: [] is restricted, a missing list is rejected', () => {
+    expect(scopeToSql(column, locationsScope([])).kind).toBe('restricted');
+    const noIds = { kind: 'locations' } as unknown as StockScope;
+    expect(() => scopeToSql(column, noIds)).toThrow(StockScopeUnresolvedError);
+  });
+
+  it('an unresolved or malformed scope is rejected, never treated as all', () => {
+    for (const bad of [undefined, null, {}, { kind: 'unresolved' }, { kind: 'locations', ids: 'a' }, 'all']) {
+      expect(() => scopeToSql(column, bad as unknown as StockScope)).toThrow(StockScopeUnresolvedError);
+    }
+  });
+
+  it('a built scope is frozen so ids cannot be widened after resolution', () => {
+    const ids = ['a'];
+    const scope = locationsScope(ids);
+    ids.push('b');
+    expect(scope.kind === 'locations' && scope.ids).toEqual(['a']);
+    expect(Object.isFrozen(scope)).toBe(true);
+  });
+});
+
+/** Fake tx for `getOperatingScope`: the founder lookup is the `select().from().innerJoin().where()`
+ * chain, the assignments lookup is `select().from().where()`. Every `where` argument is captured so the
+ * real predicate can be inspected. */
+function fakeTx(options: { founderRows?: unknown[]; assignmentRows?: unknown[]; fail?: Error }) {
+  const founderWheres: SQL[] = [];
+  const tx = {
+    select: () => ({
+      from: () => ({
+        innerJoin: () => ({
+          where: async (condition: SQL) => {
+            founderWheres.push(condition);
+            if (options.fail) throw options.fail;
+            return options.founderRows ?? [];
+          },
+        }),
+        where: async () => {
+          if (options.fail) throw options.fail;
+          return options.assignmentRows ?? [];
+        },
+      }),
+    }),
+  };
+  return { tx: tx as never, founderWheres };
+}
+
+describe('LocationAuthorizationService.resolveStockScope', () => {
+  const service = new LocationAuthorizationService();
+
+  it('founding Administrador keeps the global scope', async () => {
+    const { tx } = fakeTx({ founderRows: [{ roleId: 'r1' }] });
+    expect(await service.resolveStockScope(tx, 't', 'u')).toEqual({ kind: 'all' });
+  });
+
+  it('founding Administrador asking for one location is narrowed to it', async () => {
+    const { tx } = fakeTx({ founderRows: [{ roleId: 'r1' }] });
+    expect(await service.resolveStockScope(tx, 't', 'u', 'loc-1')).toEqual({ kind: 'locations', ids: ['loc-1'] });
+  });
+
+  it('the founder lookup requires name = Administrador AND is_system_default = true', async () => {
+    const { tx, founderWheres } = fakeTx({ founderRows: [] });
+    await service.resolveStockScope(tx, 't', 'u');
+    const { sql, params } = render(founderWheres[0]!);
+    expect(sql).toContain('"roles"."name" = $');
+    expect(sql).toContain('"roles"."is_system_default" = $');
+    expect(params).toContain('Administrador');
+    expect(params).toContain(true);
+  });
+
+  it('a custom role named "Administrador" (not a system default) stays restricted', async () => {
+    // The DB-side predicate (asserted above) excludes it, so the lookup finds no founder row.
+    const { tx } = fakeTx({ founderRows: [], assignmentRows: [{ locationId: 'a' }] });
+    expect(await service.resolveStockScope(tx, 't', 'u')).toEqual({ kind: 'locations', ids: ['a'] });
+  });
+
+  it('restricted caller without assignments: explicit locations [], not all', async () => {
+    const { tx } = fakeTx({});
+    const scope = await service.resolveStockScope(tx, 't', 'u');
+    expect(scope).toEqual({ kind: 'locations', ids: [] });
+    expect(scopeToSql(column, scope).kind).toBe('restricted');
+  });
+
+  it('restricted caller: requested location outside the assignments is 403, inside is narrowed to it', async () => {
+    const { tx } = fakeTx({ assignmentRows: [{ locationId: 'a' }] });
+    await expect(service.resolveStockScope(tx, 't', 'u', 'zzz')).rejects.toThrow(ForbiddenException);
+    expect(await service.resolveStockScope(tx, 't', 'u', 'a')).toEqual({ kind: 'locations', ids: ['a'] });
+  });
+
+  it('a lookup failure rejects; it never degrades to the global scope', async () => {
+    const { tx } = fakeTx({ fail: new Error('db down') });
+    await expect(service.resolveStockScope(tx, 't', 'u')).rejects.toThrow('db down');
+  });
+});
+
+describe('resolveReadScope compatibility', () => {
+  it('keeps its own contract (`{}` for unrestricted) unchanged by resolveStockScope', async () => {
+    const { tx } = fakeTx({ founderRows: [{ roleId: 'r1' }] });
+    const service = new LocationAuthorizationService();
+    expect(await service.resolveReadScope(tx, 't', 'u')).toEqual({});
+    expect(await service.resolveStockScope(tx, 't', 'u')).toEqual({ kind: 'all' });
+  });
+});
