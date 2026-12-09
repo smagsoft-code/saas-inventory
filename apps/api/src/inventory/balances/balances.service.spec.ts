@@ -1,5 +1,6 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ALL_LOCATIONS_SCOPE, locationsScope } from '../stock-scope';
 import { BalancesService } from './balances.service';
 
 vi.mock('../../database/tenant-context', () => ({
@@ -7,6 +8,7 @@ vi.mock('../../database/tenant-context', () => ({
 }));
 
 const TENANT_ID = 'tenant-1';
+const READER_ID = 'user-1';
 const BALANCE_ID = 'balance-1';
 
 const EXISTING_BALANCE = {
@@ -23,10 +25,15 @@ const EXISTING_BALANCE = {
   updatedAt: new Date('2026-01-01T00:00:00Z'),
 };
 
+// Mock-based unit tests: they check how the service resolves and propagates the scope. They are NOT
+// evidence of how PostgreSQL executes the predicate (see inventory-balances.repository.spec.ts for the
+// SQL that is built, and note that no integration/RLS run backs this unit).
 function buildService() {
   const balancesRepository = { findById: vi.fn(), listByTenant: vi.fn() };
-  const service = new BalancesService(balancesRepository as never);
-  return { service, balancesRepository };
+  const locationAuthorizationService = { resolveStockScope: vi.fn(), canAccess: vi.fn(), resolveReadScope: vi.fn() };
+  locationAuthorizationService.resolveStockScope.mockResolvedValue(ALL_LOCATIONS_SCOPE);
+  const service = new BalancesService(balancesRepository as never, locationAuthorizationService as never);
+  return { service, balancesRepository, locationAuthorizationService };
 }
 
 describe('BalancesService', () => {
@@ -36,16 +43,53 @@ describe('BalancesService', () => {
     it('throws NotFoundException rather than leaking whether a foreign-tenant balance exists', async () => {
       const { service, balancesRepository } = buildService();
       balancesRepository.findById.mockResolvedValue(undefined);
-      await expect(service.getById(TENANT_ID, 'other-tenants-balance')).rejects.toThrow(NotFoundException);
+      await expect(service.getById(TENANT_ID, READER_ID, 'other-tenants-balance')).rejects.toThrow(NotFoundException);
     });
 
     it('converts numeric string columns to numbers in the response', async () => {
       const { service, balancesRepository } = buildService();
       balancesRepository.findById.mockResolvedValue(EXISTING_BALANCE);
-      const result = await service.getById(TENANT_ID, BALANCE_ID);
+      const result = await service.getById(TENANT_ID, READER_ID, BALANCE_ID);
       expect(result).toEqual(
         expect.objectContaining({ quantityPhysical: 10, quantityReserved: 2, quantityCommitted: 1, quantityAvailable: 7, version: 3 }),
       );
+    });
+
+    it('resolves the scope once and hands it to the lookup, so the predicate runs inside the query (WSR-H6)', async () => {
+      const { service, balancesRepository, locationAuthorizationService } = buildService();
+      const scope = locationsScope(['location-1']);
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(scope);
+      balancesRepository.findById.mockResolvedValue(EXISTING_BALANCE);
+
+      await service.getById(TENANT_ID, READER_ID, BALANCE_ID);
+
+      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledTimes(1);
+      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER_ID);
+      expect(balancesRepository.findById).toHaveBeenCalledTimes(1);
+      expect(balancesRepository.findById).toHaveBeenCalledWith(expect.anything(), TENANT_ID, BALANCE_ID, scope);
+    });
+
+    it('answers the same 404 for a balance out of the reader scope as for a missing one, without a second lookup', async () => {
+      const { service, balancesRepository, locationAuthorizationService } = buildService();
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(locationsScope([]));
+      // The repository applies the scope inside the query, so an out-of-scope row simply is not returned.
+      balancesRepository.findById.mockResolvedValue(undefined);
+
+      const outOfScope = await service.getById(TENANT_ID, READER_ID, BALANCE_ID).catch((e: unknown) => e);
+      const missing = await service.getById(TENANT_ID, READER_ID, 'missing').catch((e: unknown) => e);
+
+      expect(outOfScope).toBeInstanceOf(NotFoundException);
+      expect((outOfScope as NotFoundException).message).toBe((missing as NotFoundException).message);
+      expect(balancesRepository.findById).toHaveBeenCalledTimes(2);
+      expect(locationAuthorizationService.canAccess).not.toHaveBeenCalled();
+    });
+
+    it('never degrades to a tenant-wide read when the scope cannot be resolved', async () => {
+      const { service, balancesRepository, locationAuthorizationService } = buildService();
+      locationAuthorizationService.resolveStockScope.mockRejectedValue(new Error('lookup failed'));
+
+      await expect(service.getById(TENANT_ID, READER_ID, BALANCE_ID)).rejects.toThrow('lookup failed');
+      expect(balancesRepository.findById).not.toHaveBeenCalled();
     });
   });
 
@@ -54,7 +98,7 @@ describe('BalancesService', () => {
       const { service, balancesRepository } = buildService();
       balancesRepository.listByTenant.mockResolvedValue({ rows: [EXISTING_BALANCE], total: 1 });
 
-      const result = await service.list(TENANT_ID, { page: 1, pageSize: 20, productVariantId: 'variant-1' });
+      const result = await service.list(TENANT_ID, READER_ID, { page: 1, pageSize: 20, productVariantId: 'variant-1' });
 
       expect(balancesRepository.listByTenant).toHaveBeenCalledWith(
         expect.anything(),
@@ -63,6 +107,62 @@ describe('BalancesService', () => {
       );
       expect(result.data).toHaveLength(1);
       expect(result.meta.total).toBe(1);
+    });
+
+    it('resolves the scope once per request and passes it to the repository (founding Administrador: all)', async () => {
+      const { service, balancesRepository, locationAuthorizationService } = buildService();
+      balancesRepository.listByTenant.mockResolvedValue({ rows: [], total: 0 });
+
+      await service.list(TENANT_ID, READER_ID, { page: 1, pageSize: 20 });
+
+      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledTimes(1);
+      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER_ID, undefined);
+      expect(balancesRepository.listByTenant).toHaveBeenCalledTimes(1);
+      expect(balancesRepository.listByTenant).toHaveBeenCalledWith(expect.anything(), TENANT_ID, expect.objectContaining({ scope: ALL_LOCATIONS_SCOPE }));
+      expect(locationAuthorizationService.canAccess).not.toHaveBeenCalled();
+    });
+
+    it('a restricted reader with assignments is queried with exactly its assigned locations', async () => {
+      const { service, balancesRepository, locationAuthorizationService } = buildService();
+      const scope = locationsScope(['location-1', 'location-2']);
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(scope);
+      balancesRepository.listByTenant.mockResolvedValue({ rows: [EXISTING_BALANCE], total: 1 });
+
+      await service.list(TENANT_ID, READER_ID, { page: 1, pageSize: 20 });
+
+      expect(balancesRepository.listByTenant).toHaveBeenCalledWith(expect.anything(), TENANT_ID, expect.objectContaining({ scope }));
+    });
+
+    it('a reader with no assignments gets an empty page whose meta counts only visible rows (total 0, totalPages 1)', async () => {
+      const { service, balancesRepository, locationAuthorizationService } = buildService();
+      const scope = locationsScope([]);
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(scope);
+      balancesRepository.listByTenant.mockResolvedValue({ rows: [], total: 0 });
+
+      const result = await service.list(TENANT_ID, READER_ID, { page: 1, pageSize: 20 });
+
+      expect(balancesRepository.listByTenant).toHaveBeenCalledWith(expect.anything(), TENANT_ID, expect.objectContaining({ scope }));
+      expect(result.data).toEqual([]);
+      expect(result.meta).toEqual({ page: 1, pageSize: 20, total: 0, totalPages: 1 });
+    });
+
+    it('forwards an explicit locationId to the resolver, and a 403 there stops the read (no empty page to hide it)', async () => {
+      const { service, balancesRepository, locationAuthorizationService } = buildService();
+      locationAuthorizationService.resolveStockScope.mockRejectedValue(new ForbiddenException('not yours'));
+
+      await expect(service.list(TENANT_ID, READER_ID, { page: 1, pageSize: 20, locationId: 'location-9' })).rejects.toThrow(ForbiddenException);
+
+      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER_ID, 'location-9');
+      expect(balancesRepository.listByTenant).not.toHaveBeenCalled();
+    });
+
+    it('takes total and totalPages from the scoped repository count, not from the rows of the page', async () => {
+      const { service, balancesRepository } = buildService();
+      balancesRepository.listByTenant.mockResolvedValue({ rows: [EXISTING_BALANCE], total: 41 });
+
+      const result = await service.list(TENANT_ID, READER_ID, { page: 1, pageSize: 20 });
+
+      expect(result.meta).toEqual({ page: 1, pageSize: 20, total: 41, totalPages: 3 });
     });
   });
 });

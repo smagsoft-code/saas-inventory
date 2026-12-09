@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { PaginatedResult } from '@saas-inventory/types';
 import { withTenantTransaction } from '../../database/tenant-context';
 import type { InventoryBalanceRow } from '../repositories/inventory-balances.repository';
+import { LocationAuthorizationService } from '../location-authorization.service';
 import { InventoryBalancesRepository } from '../repositories/inventory-balances.repository';
 import type { BalanceResponseDto } from './dto/balance-response.dto';
 import type { ListBalancesQueryDto } from './dto/list-balances-query.dto';
@@ -27,11 +28,18 @@ function toResponse(balance: InventoryBalanceRow): BalanceResponseDto {
  */
 @Injectable()
 export class BalancesService {
-  constructor(private readonly balancesRepository: InventoryBalancesRepository) {}
+  constructor(
+    private readonly balancesRepository: InventoryBalancesRepository,
+    private readonly locationAuthorizationService: LocationAuthorizationService,
+  ) {}
 
-  async list(tenantId: string, query: ListBalancesQueryDto): Promise<PaginatedResult<BalanceResponseDto>> {
+  async list(tenantId: string, readerId: string, query: ListBalancesQueryDto): Promise<PaginatedResult<BalanceResponseDto>> {
     return withTenantTransaction(tenantId, async (tx) => {
+      // WSR-H6 / ADR-0044: resolved ONCE per request. An explicit `locationId` outside a restricted
+      // caller's assignments is a 403; zero assignments yields an empty page, never a tenant-wide one.
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, readerId, query.locationId);
       const { rows, total } = await this.balancesRepository.listByTenant(tx, tenantId, {
+        scope,
         page: query.page,
         pageSize: query.pageSize,
         productVariantId: query.productVariantId,
@@ -49,9 +57,12 @@ export class BalancesService {
     });
   }
 
-  async getById(tenantId: string, balanceId: string): Promise<BalanceResponseDto> {
+  async getById(tenantId: string, readerId: string, balanceId: string): Promise<BalanceResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
-      const balance = await this.balancesRepository.findById(tx, tenantId, balanceId);
+      // WSR-H6 / ADR-0044: the scope predicate runs inside the lookup, so a balance of a location the
+      // caller cannot see answers the same 404 as one that does not exist (or belongs to another tenant).
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, readerId);
+      const balance = await this.balancesRepository.findById(tx, tenantId, balanceId, scope);
       if (!balance) {
         throw new NotFoundException('Balance not found.');
       }

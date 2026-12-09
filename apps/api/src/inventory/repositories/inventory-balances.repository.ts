@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, count, eq, sql } from 'drizzle-orm';
 import { inventoryBalances } from '../../database/schema';
 import type { TenantTransaction } from '../../database/tenant-context';
+import { scopeToSql, type StockScope } from '../stock-scope';
 
 export interface InventoryBalanceRow {
   id: string;
@@ -25,8 +26,21 @@ export interface InventoryBalanceRow {
  */
 @Injectable()
 export class InventoryBalancesRepository {
-  async findById(tx: TenantTransaction, tenantId: string, id: string): Promise<InventoryBalanceRow | undefined> {
-    const [row] = await tx.select().from(inventoryBalances).where(and(eq(inventoryBalances.tenantId, tenantId), eq(inventoryBalances.id, id)));
+  /**
+   * WSR-H6 / ADR-0044: a read by id. `scope` is resolved once per request by the service and applied
+   * INSIDE this query, so a balance outside the caller's locations is indistinguishable from one that
+   * does not exist (the caller answers 404 for both). It is required so a caller cannot forget it.
+   */
+  async findById(tx: TenantTransaction, tenantId: string, id: string, scope: StockScope): Promise<InventoryBalanceRow | undefined> {
+    const conditions = [eq(inventoryBalances.tenantId, tenantId), eq(inventoryBalances.id, id)];
+    const scopePredicate = scopeToSql(inventoryBalances.locationId, scope);
+    if (scopePredicate.kind === 'restricted') {
+      conditions.push(scopePredicate.sql);
+    }
+    const [row] = await tx
+      .select()
+      .from(inventoryBalances)
+      .where(and(...conditions));
     return row;
   }
 
@@ -52,9 +66,21 @@ export class InventoryBalancesRepository {
   async listByTenant(
     tx: TenantTransaction,
     tenantId: string,
-    params: { page: number; pageSize: number; productVariantId?: string | undefined; locationId?: string | undefined },
+    params: {
+      /** WSR-H6 / ADR-0044: required, resolved once per request. Shared by the count and the page query
+       * through `where`, so `total`, `totalPages` and the rows only reflect visible balances. */
+      scope: StockScope;
+      page: number;
+      pageSize: number;
+      productVariantId?: string | undefined;
+      locationId?: string | undefined;
+    },
   ): Promise<{ rows: InventoryBalanceRow[]; total: number }> {
     const conditions = [eq(inventoryBalances.tenantId, tenantId)];
+    const scopePredicate = scopeToSql(inventoryBalances.locationId, params.scope);
+    if (scopePredicate.kind === 'restricted') {
+      conditions.push(scopePredicate.sql);
+    }
     if (params.productVariantId) {
       conditions.push(eq(inventoryBalances.productVariantId, params.productVariantId));
     }
