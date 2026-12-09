@@ -1,7 +1,9 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { generateId } from '@saas-inventory/shared';
 import { AUTH_CONFIG, type AuthConfig } from '../../common/config/auth-config';
+import { assertPlatformAdminActive } from '../../common/guards/assert-platform-admin-active';
 import { PlatformAuditLogService } from '../../common/audit/platform-audit-log.service';
+import { PlatformAdminsRepository } from '../../auth/repositories/platform-admins.repository';
 import { TenantsPlatformRepository } from '../../auth/repositories/tenants-platform.repository';
 import { PlatformSupportSessionsRepository, type SupportSessionMode, type SupportSessionRow } from '../../auth/repositories/platform-support-sessions.repository';
 
@@ -26,6 +28,7 @@ export class PlatformSupportSessionsService {
     private readonly sessionsRepository: PlatformSupportSessionsRepository,
     private readonly tenantsPlatformRepository: TenantsPlatformRepository,
     private readonly platformAuditLogService: PlatformAuditLogService,
+    private readonly platformAdminsRepository: PlatformAdminsRepository,
     @Inject(AUTH_CONFIG) private readonly authConfig: AuthConfig,
   ) {}
 
@@ -35,6 +38,12 @@ export class PlatformSupportSessionsService {
     reason: string,
     meta: PlatformAuditMeta,
   ): Promise<SupportSessionRow> {
+    // WSR-H6 U1c (ADR-0036 addendum): the live admin-status check is the FIRST thing `start` does — before the tenant
+    // lookup and before any mutation (ending the previous session, creating the new one, writing audit rows), so an
+    // inactive admin with a still-valid platform JWT cannot leave a session row or audit trail behind. `meta.actorId`
+    // is a `platform_admins.id` here, never a `users.id`. `current`/`end` are deliberately NOT gated (owner decision D3).
+    await assertPlatformAdminActive(this.platformAdminsRepository, meta.actorId);
+
     const tenant = await this.tenantsPlatformRepository.findById(tenantId);
     if (!tenant) {
       throw new NotFoundException('Tenant not found.');
