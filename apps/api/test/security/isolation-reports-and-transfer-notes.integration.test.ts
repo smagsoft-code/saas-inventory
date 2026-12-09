@@ -20,8 +20,9 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
  * Two tenants (A with three sellers' worth of data, B with its own), real guards, real RLS. The questions:
  *  - the seller-scoped reports (`sales-summary`, `payments`): can a seller without `sales.orders.view_all` widen the scope with
  *    `placedByUserId`, `sellerName`, `customerId`, … and read another seller's totals / customers?
- *  - the inventory aggregates (`movements-summary`, `transfers-summary`): tenant-wide BY DESIGN (stock truth, ADR-0024) — pinned,
- *    and checked to carry no order reference, no free text and no other tenant's rows;
+ *  - the inventory aggregates: `movements-summary` is narrowed to the reader's assigned locations (WSR-H6, ADR-0044; the founding
+ *    Administrador stays tenant-wide, no assignment means no bucket); `transfers-summary` is still tenant-wide (pinned, not yet
+ *    scoped). Both are checked to carry no order reference, no free text and no other tenant's rows;
  *  - `imports-summary`: an `import.execute` surface — who is refused, and that no tenant sees another's job counters;
  *  - transfer notes: create-time `notes` are read from the transfers list / detail (warehouse text, pinned) but never reach the
  *    export or the ledger; receive-time `notes` are persisted and returned by NO route.
@@ -235,10 +236,34 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports and transfer notes
     expectNoLeak(bRes.body, [s1Marker, s2Marker, A.tenantId], 'B payments with A seller id');
   });
 
-  it('ISO-LED-15 movements-summary and transfers-summary are tenant-wide inventory aggregates (pinned): no order reference, no free text, nothing of the other tenant', async () => {
+  it('ISO-LED-15 movements-summary follows the reader\'s locations and transfers-summary is tenant-wide (pinned): exact buckets, no order reference, no free text, nothing of the other tenant', async () => {
     const mq = `/api/v1/reports/movements-summary?${RANGE}&groupBy=type`;
-    for (const [name, who] of [['s1', s1], ['s2', s2], ['Supervisor', supervisor], ['Bodega', bodega], ['admin', A.admin]] as Array<[string, Session]>) {
+    const bucket = (key: string, movementCount: number, totalQuantity: number) => ({ key, movementCount, totalQuantity });
+    const buckets = (res: LightMyRequestResponse) =>
+      json<{ buckets: Array<{ key: string }> }>(res).buckets.slice().sort((x, y) => x.key.localeCompare(y.key));
+    // Derived from the fixture: A receives 500 at locA, sells 4 + 2 + 3 there, imports 7 there, and sends two transfers of 5
+    // from locA to locB of which one is received. B receives 500, sells 1 and dispatches one transfer of 5, all at its locA.
+    const atLocA = [
+      bucket('INITIAL_STOCK', 1, 7),
+      bucket('RECEIPT', 1, 500),
+      bucket('RESERVATION', 5, 19),
+      bucket('RESERVATION_RELEASE', 5, -19),
+      bucket('SALE', 3, -9),
+      bucket('TRANSFER_OUT', 2, -10),
+    ];
+    const atLocB = [bucket('TRANSFER_IN', 1, 5)];
+    const wholeA = [...atLocA, ...atLocB].sort((x, y) => x.key.localeCompare(y.key));
+    const wholeB = [bucket('RECEIPT', 1, 500), bucket('RESERVATION', 2, 6), bucket('RESERVATION_RELEASE', 2, -6), bucket('SALE', 1, -1), bucket('TRANSFER_OUT', 1, -5)];
+
+    const locBRole = 'Lector solo locB';
+    await c.createRole(A.admin, locBRole, ['inventory.view']);
+    const onlyLocB = await c.createAndLoginAs(A.admin, `${stamp()}-solo-locb@example.com`, locBRole);
+    await c.setUserLocations(A.admin, onlyLocB.user.id, [A.locB]);
+
+    // s1 and s2 hold both locations; Supervisor and Bodega hold none, so for them "nothing" is the exact expectation.
+    for (const [name, who, expected] of [['s1', s1, wholeA], ['s2', s2, wholeA], ['solo locB', onlyLocB, atLocB], ['Supervisor', supervisor, []], ['Bodega', bodega, []], ['admin', A.admin, wholeA]] as Array<[string, Session, Array<{ key: string }>]>) {
       const m = ok(await get(who, mq));
+      expect(buckets(m), `${name}: movements-summary buckets`).toEqual(expected);
       const t = ok(await get(who, '/api/v1/reports/transfers-summary?groupBy=variant'));
       for (const body of [m.body, t.body]) {
         for (const o of s2Orders) expect(body.includes(o.orderNumber) || body.includes(o.id), `${name}: order reference in an inventory aggregate`).toBe(false);
@@ -251,7 +276,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports and transfer notes
     const bT = json<{ totals: { openTransferCount: number } }>(ok(await get(B.admin, '/api/v1/reports/transfers-summary?groupBy=status')));
     expect(aT.totals.openTransferCount, 'A: one open transfer').toBe(1);
     expect(bT.totals.openTransferCount, 'B: its own open transfer only').toBe(1);
-    // foreign ids as filters from B: nothing of A
+    // positive control for B, then foreign ids as filters from B: nothing of A
+    expect(buckets(ok(await get(B.admin, mq))), 'B: its own movements only').toEqual(wholeB);
     for (const filter of [`&locationId=${A.locA}`, `&productVariantId=${A.variantId}`]) {
       const res = await get(B.admin, `${mq}${filter}`);
       expect([200, 400, 404], `${filter} -> ${res.body.slice(0, 160)}`).toContain(res.statusCode);
