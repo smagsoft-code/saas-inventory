@@ -1,5 +1,6 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStockReadTrace } from '../../common/context/stock-read-trace';
 import { platformSupportReader, tenantUserReader } from '../../common/context/stock-reader';
 import { ALL_LOCATIONS_SCOPE, locationsScope } from '../stock-scope';
 import { BalancesService } from './balances.service';
@@ -67,7 +68,7 @@ describe('BalancesService', () => {
       await service.getById(TENANT_ID, READER, BALANCE_ID);
 
       expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledTimes(1);
-      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER);
+      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER, undefined, undefined);
       expect(balancesRepository.findById).toHaveBeenCalledTimes(1);
       expect(balancesRepository.findById).toHaveBeenCalledWith(expect.anything(), TENANT_ID, BALANCE_ID, scope);
     });
@@ -119,7 +120,7 @@ describe('BalancesService', () => {
       await service.list(TENANT_ID, READER, { page: 1, pageSize: 20 });
 
       expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledTimes(1);
-      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER, undefined);
+      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER, undefined, undefined);
       expect(balancesRepository.listByTenant).toHaveBeenCalledTimes(1);
       expect(balancesRepository.listByTenant).toHaveBeenCalledWith(expect.anything(), TENANT_ID, expect.objectContaining({ scope: ALL_LOCATIONS_SCOPE }));
       expect(locationAuthorizationService.canAccess).not.toHaveBeenCalled();
@@ -155,7 +156,7 @@ describe('BalancesService', () => {
 
       await expect(service.list(TENANT_ID, READER, { page: 1, pageSize: 20, locationId: 'location-9' })).rejects.toThrow(ForbiddenException);
 
-      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER, 'location-9');
+      expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), TENANT_ID, READER, 'location-9', undefined);
       expect(balancesRepository.listByTenant).not.toHaveBeenCalled();
     });
 
@@ -189,7 +190,24 @@ describe('BalancesService', () => {
       expect(calls[1]![0]).toBe(balancesRepository.findById.mock.calls[0]![0]);
     });
 
-    it('a support reader whose scope is empty yields an empty page, and a 404 by id (current accepted window, not all)', async () => {
+    it('U-R2: hands the request trace (same object) to the resolver in list and getById; it is optional', async () => {
+      const { service, balancesRepository, locationAuthorizationService } = buildService();
+      balancesRepository.listByTenant.mockResolvedValue({ rows: [], total: 0 });
+      balancesRepository.findById.mockResolvedValue(EXISTING_BALANCE);
+      const trace = createStockReadTrace();
+
+      await service.list(TENANT_ID, SUPPORT_READER, { page: 1, pageSize: 20, locationId: 'location-1' }, trace);
+      await service.getById(TENANT_ID, SUPPORT_READER, BALANCE_ID, trace);
+      await service.getById(TENANT_ID, SUPPORT_READER, BALANCE_ID);
+
+      const calls = locationAuthorizationService.resolveStockScope.mock.calls;
+      expect(calls[0]![4]).toBe(trace);
+      expect(calls[1]![3]).toBeUndefined();
+      expect(calls[1]![4]).toBe(trace);
+      expect(calls[2]![4]).toBeUndefined();
+    });
+
+    it('a support reader whose scope is empty yields an empty page, and a 404 by id (a resolver answer, not all)', async () => {
       const { service, balancesRepository, locationAuthorizationService } = buildService();
       locationAuthorizationService.resolveStockScope.mockResolvedValue(locationsScope([]));
       balancesRepository.listByTenant.mockResolvedValue({ rows: [], total: 0 });

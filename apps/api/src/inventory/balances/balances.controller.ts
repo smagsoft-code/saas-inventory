@@ -1,8 +1,10 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { PaginatedResult } from '@saas-inventory/types';
+import type { StockReadTrace } from '../../common/context/stock-read-trace';
 import type { StockReader } from '../../common/context/stock-reader';
 import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
+import { CurrentStockReadTrace } from '../../common/decorators/current-stock-read-trace.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { BalancesService } from './balances.service';
@@ -28,8 +30,9 @@ export class BalancesController {
     @CurrentTenant() tenantId: string,
     @CurrentStockReader() reader: StockReader,
     @Query() query: ListBalancesQueryDto,
+    @CurrentStockReadTrace() trace: StockReadTrace,
   ): Promise<PaginatedResult<BalanceResponseDto>> {
-    return this.balancesService.list(tenantId, reader, query);
+    return this.balancesService.list(tenantId, reader, query, trace);
   }
 
   @Get(':id')
@@ -39,7 +42,8 @@ export class BalancesController {
     @CurrentTenant() tenantId: string,
     @CurrentStockReader() reader: StockReader,
     @Param('id', ParseUUIDPipe) id: string,
+    @CurrentStockReadTrace() trace: StockReadTrace,
   ): Promise<BalanceResponseDto> {
-    return this.balancesService.getById(tenantId, reader, id);
+    return this.balancesService.getById(tenantId, reader, id, trace);
   }
 }

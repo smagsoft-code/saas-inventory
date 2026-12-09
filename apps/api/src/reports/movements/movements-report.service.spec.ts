@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import { createStockReadTrace } from '../../common/context/stock-read-trace';
 import { platformSupportReader, tenantUserReader } from '../../common/context/stock-reader';
 import { MovementsReportService } from './movements-report.service';
 import type { MovementsSummaryQueryDto } from './dto/movements-summary-query.dto';
@@ -148,7 +149,7 @@ describe('MovementsReportService — WSR-H6 location scope', () => {
     await service.getMovementsSummary('t1', READER, query({ groupBy: 'type', locationId: 'loc-1' }));
 
     expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledTimes(1);
-    expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), 't1', READER, 'loc-1');
+    expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledWith(expect.anything(), 't1', READER, 'loc-1', undefined);
     expect(movementsReportRepository.summaryByType).toHaveBeenCalledWith(expect.anything(), 't1', expect.objectContaining({ scope }));
   });
 
@@ -161,6 +162,19 @@ describe('MovementsReportService — WSR-H6 location scope', () => {
     expect(call[1]).toBe('t1');
     expect(call[2]).toBe(SUPPORT_READER);
     expect(call[0]).toBe(movementsReportRepository.summaryByType.mock.calls[0]![0]);
+  });
+
+  it('U-R2: hands the request trace (same object) to the resolver; it is optional', async () => {
+    const { service, locationAuthorizationService } = buildService();
+    const trace = createStockReadTrace();
+
+    await service.getMovementsSummary('t1', SUPPORT_READER, query({ groupBy: 'type', locationId: 'loc-1' }), trace);
+    await service.getMovementsSummary('t1', SUPPORT_READER, query({ groupBy: 'type' }));
+
+    const calls = locationAuthorizationService.resolveStockScope.mock.calls;
+    expect(calls[0]![3]).toBe('loc-1');
+    expect(calls[0]![4]).toBe(trace);
+    expect(calls[1]![4]).toBeUndefined();
   });
 
   it('passes the same resolved scope to summaryByPeriod', async () => {

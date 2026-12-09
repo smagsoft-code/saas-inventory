@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { TenantSettingsRepository } from '../../administration/tenant-settings/tenant-settings.repository';
 import { DEFAULT_TIMEZONE } from '../../administration/tenant-settings/tenant-settings.service';
+import type { StockReadTrace } from '../../common/context/stock-read-trace';
 import type { StockReader } from '../../common/context/stock-reader';
 import { toHalfOpenRange } from '../../common/reporting/date-range';
 import { withTenantTransaction, type TenantTransaction } from '../../database/tenant-context';
@@ -45,7 +46,7 @@ export class MovementsReportService {
     return row?.timezone ?? DEFAULT_TIMEZONE;
   }
 
-  async getMovementsSummary(tenantId: string, reader: StockReader, query: MovementsSummaryQueryDto): Promise<MovementsSummaryResponseDto> {
+  async getMovementsSummary(tenantId: string, reader: StockReader, query: MovementsSummaryQueryDto, trace?: StockReadTrace): Promise<MovementsSummaryResponseDto> {
     if (!query.from || !query.to) {
       throw new BadRequestException('`from` and `to` are both required.');
     }
@@ -64,7 +65,7 @@ export class MovementsReportService {
     return withTenantTransaction(tenantId, async (tx) => {
       // WSR-H6 / ADR-0044: resolved ONCE per request and handed to whichever aggregate runs. An
       // explicit `locationId` outside a restricted caller's assignments is a 403 here.
-      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader, query.locationId);
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader, query.locationId, trace);
       const timezone = await this.resolveTenantTimezone(tx, tenantId);
 
       if (query.groupBy === 'type') {

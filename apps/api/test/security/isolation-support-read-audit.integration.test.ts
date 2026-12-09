@@ -160,7 +160,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('support read-through audit
     for (const forbidden of [secretQuery, 'trace-header-value', admin.accessToken, admin.csrfToken, 'cookie', 'authorization', A.admin.user.id]) {
       expect(serialized.toLowerCase().includes(String(forbidden).toLowerCase()), `audit row contains "${String(forbidden).slice(0, 20)}"`).toBe(false);
     }
-    expect(Object.keys(state(rows[0]!)).sort()).toEqual(['method', 'mode', 'outcome', 'queryKeys', 'route', 'statusCode']);
+    expect(Object.keys(state(rows[0]!)).sort()).toEqual(['locationFiltered', 'method', 'mode', 'outcome', 'queryKeys', 'route', 'scope', 'statusCode']);
     await end(admin);
   });
 

@@ -2,6 +2,7 @@ import { CallHandler, ExecutionContext, HttpException, Injectable, Logger, type 
 import type { FastifyRequest } from 'fastify';
 import { catchError, from, mergeMap, type Observable, throwError } from 'rxjs';
 import { PlatformAuditLogService } from '../audit/platform-audit-log.service';
+import { auditMarkersFor } from '../context/stock-read-trace';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -64,6 +65,9 @@ export class SupportReadAuditInterceptor implements NestInterceptor {
           statusCode,
           mode: session.mode,
           queryKeys: Object.keys((request.query as Record<string, unknown> | undefined) ?? {}),
+          // WSR-H6 U-R2: the scope the resolver really applied (server-made trace); 'unresolved' when no resolver took part.
+          // A kind only — never location ids or query values.
+          ...auditMarkersFor(request.stockReadTrace),
           ...this.resourceId(request),
         },
         correlationId: request.correlationId,

@@ -1,6 +1,7 @@
 import { ForbiddenException, NotFoundException, type CallHandler, type ExecutionContext } from '@nestjs/common';
 import { lastValueFrom, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
+import { createStockReadTrace } from '../context/stock-read-trace';
 import { outcomeForStatus, SUPPORT_READ_ACTION, SupportReadAuditInterceptor } from './support-read-audit.interceptor';
 
 const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
@@ -43,7 +44,7 @@ describe('SupportReadAuditInterceptor (SUP-READ-NOT-AUDITED)', () => {
       actionCode: SUPPORT_READ_ACTION,
       entityType: 'support_session',
       entityId: SESSION_ID,
-      afterState: { method: 'GET', route: '/api/v1/orders/:id', outcome: 'success', statusCode: 200, mode: 'read', queryKeys: ['q', 'page'], resourceId: RESOURCE_ID },
+      afterState: { method: 'GET', route: '/api/v1/orders/:id', outcome: 'success', statusCode: 200, mode: 'read', queryKeys: ['q', 'page'], scope: 'unresolved', locationFiltered: null, resourceId: RESOURCE_ID },
       correlationId: 'corr-1',
       ipAddress: '10.0.0.1',
     });
@@ -96,6 +97,46 @@ describe('SupportReadAuditInterceptor (SUP-READ-NOT-AUDITED)', () => {
     const { interceptor, context } = build({ record: vi.fn().mockRejectedValue(new Error('audit db down')) });
     const original = new NotFoundException('nope');
     await expect(lastValueFrom(interceptor.intercept(context, failing(original)))).rejects.toBe(original);
+  });
+
+  it('U-R2 markers: the scope the resolver really applied — all → locationFiltered false, location → true, no resolver → unresolved / null', async () => {
+    for (const [applied, expected] of [
+      ['all', { scope: 'all', locationFiltered: false }],
+      ['location', { scope: 'location', locationFiltered: true }],
+      [undefined, { scope: 'unresolved', locationFiltered: null }],
+    ] as const) {
+      const trace = createStockReadTrace();
+      if (applied) trace.record(applied);
+      const { interceptor, record, context } = build({ request: { stockReadTrace: trace } });
+      await lastValueFrom(interceptor.intercept(context, handler('ok')));
+      expect(record.mock.calls[0]![0].afterState).toMatchObject(expected);
+    }
+  });
+
+  it('U-R2 markers: a request with no trace at all is "unresolved", never a made-up all — also on an error outcome', async () => {
+    const { interceptor, record, context } = build();
+    await expect(lastValueFrom(interceptor.intercept(context, failing(new ForbiddenException())))).rejects.toBeInstanceOf(ForbiddenException);
+    expect(record.mock.calls[0]![0].afterState).toMatchObject({ outcome: 'denied', scope: 'unresolved', locationFiltered: null });
+  });
+
+  it('U-R2 markers carry a kind only: no location id and no query value ever reaches the row', async () => {
+    const LOCATION = '55555555-5555-4555-8555-555555555555';
+    const trace = createStockReadTrace();
+    trace.record('location');
+    const { interceptor, record, context } = build({ request: { stockReadTrace: trace, query: { locationId: LOCATION, q: 'secret term' }, params: {} } });
+    await lastValueFrom(interceptor.intercept(context, handler('ok')));
+    const row = JSON.stringify(record.mock.calls[0]![0]);
+    expect(row).not.toContain(LOCATION);
+    expect(row).not.toContain('secret term');
+    expect(record.mock.calls[0]![0].afterState.queryKeys).toEqual(['locationId', 'q']);
+  });
+
+  it('U-R2: a trace on a request WITHOUT a support session is ignored (inert interceptor, tenant users are not audited here)', async () => {
+    const trace = createStockReadTrace();
+    trace.record('all');
+    const { interceptor, record, context } = build({ request: { supportSession: undefined, stockReadTrace: trace } });
+    await lastValueFrom(interceptor.intercept(context, handler('ok')));
+    expect(record).not.toHaveBeenCalled();
   });
 
   it('maps status codes to outcomes', () => {

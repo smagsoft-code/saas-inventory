@@ -1,7 +1,9 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import type { StockReadTrace } from '../../common/context/stock-read-trace';
 import type { StockReader } from '../../common/context/stock-reader';
 import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
+import { CurrentStockReadTrace } from '../../common/decorators/current-stock-read-trace.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { MovementsSummaryQueryDto } from './dto/movements-summary-query.dto';
@@ -31,7 +33,8 @@ export class MovementsReportController {
     @CurrentTenant() tenantId: string,
     @CurrentStockReader() reader: StockReader,
     @Query() query: MovementsSummaryQueryDto,
+    @CurrentStockReadTrace() trace: StockReadTrace,
   ): Promise<MovementsSummaryResponseDto> {
-    return this.movementsReportService.getMovementsSummary(tenantId, reader, query);
+    return this.movementsReportService.getMovementsSummary(tenantId, reader, query, trace);
   }
 }

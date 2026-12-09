@@ -3,7 +3,8 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import { platformSupportReader, tenantUserReader } from '../common/context/stock-reader';
-import { inventoryBalances } from '../database/schema';
+import { createStockReadTrace } from '../common/context/stock-read-trace';
+import { inventoryBalances, locations } from '../database/schema';
 import { LocationAuthorizationService } from './location-authorization.service';
 import { ALL_LOCATIONS_SCOPE, locationsScope, scopeToSql, StockScopeUnresolvedError, type StockScope } from './stock-scope';
 
@@ -86,6 +87,27 @@ function fakeTx(options: { founderRows?: unknown[]; assignmentRows?: unknown[]; 
   return { tx: tx as never, founderWheres };
 }
 
+/** Fake tx for the support location lookup (`select().from().where().limit()`); every `where` argument is captured. */
+function locationsTx(rows: unknown[], fail?: Error) {
+  const wheres: SQL[] = [];
+  const tx = {
+    select: () => ({
+      from: () => ({
+        where: (condition: SQL) => {
+          wheres.push(condition);
+          return {
+            limit: async () => {
+              if (fail) throw fail;
+              return rows;
+            },
+          };
+        },
+      }),
+    }),
+  };
+  return { tx: tx as never, wheres };
+}
+
 describe('LocationAuthorizationService.resolveStockScope', () => {
   const service = new LocationAuthorizationService();
 
@@ -162,16 +184,80 @@ describe('LocationAuthorizationService.resolveStockScope — StockReader (WSR-H6
     await expect(service.resolveStockScope(tx, 't', userReader)).rejects.toThrow('db down');
   });
 
-  it('platform-support: locations [] (explicit, never all) and the admin id is never looked up as a users.id', async () => {
+  it('platform-support (U-R2): without a locationId the scope is all, with no tenant-side query and no use of the admin id', async () => {
     const scope = await service.resolveStockScope(untouchedTx, 't', supportReader);
-    expect(scope).toEqual({ kind: 'locations', ids: [] });
-    expect(scopeToSql(column, scope).kind).toBe('restricted');
+    expect(scope).toEqual({ kind: 'all' });
+    expect(scopeToSql(column, scope).kind).toBe('unrestricted');
   });
 
-  it('platform-support: an explicit locationId is the same 403 as before, without any lookup', async () => {
-    const error = await service.resolveStockScope(untouchedTx, 't', supportReader, 'loc-1').catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ForbiddenException);
-    expect((error as ForbiddenException).message).toBe('You are not authorized to view data of this location.');
+  it('platform-support: an explicit location of THIS tenant narrows to it; the lookup is by tenant, id and not-deleted only', async () => {
+    const { tx, wheres } = locationsTx([{ id: 'loc-1' }]);
+    expect(await service.resolveStockScope(tx, 't', supportReader, 'loc-1')).toEqual({ kind: 'locations', ids: ['loc-1'] });
+    const { sql, params } = render(wheres[0]!);
+    expect(sql).toContain('"locations"."tenant_id" = $');
+    expect(sql).toContain('"locations"."id" = $');
+    expect(sql).toMatch(/"locations"."deleted_at" is null/i);
+    expect(params).toEqual(['t', 'loc-1']);
+    expect(JSON.stringify(params)).not.toContain('admin-1');
+  });
+
+  it('platform-support: an inactive (not deleted) location is accepted — the lookup does not filter on status', async () => {
+    const { tx, wheres } = locationsTx([{ id: 'loc-inactive' }]);
+    expect(await service.resolveStockScope(tx, 't', supportReader, 'loc-inactive')).toEqual({ kind: 'locations', ids: ['loc-inactive'] });
+    expect(render(wheres[0]!).sql).not.toContain('"status"');
+  });
+
+  it('platform-support: a foreign, unknown or deleted location is the SAME 403 (the lookup finds no row), never a hint of existence', async () => {
+    const errors: unknown[] = [];
+    for (const id of ['loc-of-another-tenant', 'loc-unknown', 'loc-deleted']) {
+      const { tx } = locationsTx([]);
+      errors.push(await service.resolveStockScope(tx, 't', supportReader, id).catch((e: unknown) => e));
+    }
+    for (const error of errors) {
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).message).toBe('You are not authorized to view data of this location.');
+    }
+    expect(new Set(errors.map((e) => JSON.stringify((e as ForbiddenException).getResponse()))).size).toBe(1);
+  });
+
+  it('platform-support: a failing location lookup rejects; it never degrades to all', async () => {
+    const { tx } = locationsTx([], new Error('db down'));
+    await expect(service.resolveStockScope(tx, 't', supportReader, 'loc-1')).rejects.toThrow('db down');
+  });
+
+  it('platform-support: never queries users, roles or assignments (the admin id is not a users.id) — only the locations table is read', async () => {
+    const tables: unknown[] = [];
+    const tx = {
+      select: () => ({
+        from: (table: unknown) => {
+          tables.push(table);
+          return { where: () => ({ limit: async () => [{ id: 'loc-1' }] }) };
+        },
+      }),
+    };
+    await service.resolveStockScope(tx as never, 't', supportReader, 'loc-1');
+    expect(tables).toEqual([locations]);
+  });
+
+  it('platform-support: the trace receives the scope really applied, and nothing when the resolution is refused', async () => {
+    const all = createStockReadTrace();
+    await service.resolveStockScope(untouchedTx, 't', supportReader, undefined, all);
+    expect(all.applied).toBe('all');
+
+    const one = createStockReadTrace();
+    await service.resolveStockScope(locationsTx([{ id: 'loc-1' }]).tx, 't', supportReader, 'loc-1', one);
+    expect(one.applied).toBe('location');
+
+    const refused = createStockReadTrace();
+    await service.resolveStockScope(locationsTx([]).tx, 't', supportReader, 'loc-x', refused).catch(() => undefined);
+    expect(refused.applied).toBeUndefined();
+  });
+
+  it('tenant-user: the trace is left untouched (only support is traced) and behaviour is unchanged', async () => {
+    const trace = createStockReadTrace();
+    const { tx } = fakeTx({ founderRows: [{ roleId: 'r1' }] });
+    expect(await service.resolveStockScope(tx, 't', userReader, undefined, trace)).toEqual({ kind: 'all' });
+    expect(trace.applied).toBeUndefined();
   });
 
   it('a reader of another tenant is refused for both variants, before any lookup', async () => {

@@ -1,7 +1,8 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
+import type { StockReadTrace } from '../common/context/stock-read-trace';
 import type { StockReader } from '../common/context/stock-reader';
-import { roles, userLocationAssignments, userRoles } from '../database/schema';
+import { locations, roles, userLocationAssignments, userRoles } from '../database/schema';
 import type { TenantTransaction } from '../database/tenant-context';
 import { ALL_LOCATIONS_SCOPE, locationsScope, type StockScope } from './stock-scope';
 
@@ -81,15 +82,27 @@ export class LocationAuthorizationService {
    * U-R1: also accepts the discriminated `StockReader` built by `TenantGuard`.
    *  - `tenant-user` → the rule above, keyed by `reader.userId` (a real `users.id` of `tenantId`; the founding
    *    Administrador check stays inside this method);
-   *  - `platform-support` → `reader.adminId` is a platform admin id and is NEVER looked up as a `users.id`. During the
-   *    accepted temporary window (until U-R2) support gets `locations []`, or the same 403 for an explicit `locationId`:
-   *    exactly what it received before, with no tenant-side query. It is not `all`.
+   *  - `platform-support` → `reader.adminId` is a platform admin id and is NEVER looked up as a `users.id` (see U-R2 below).
    * A reader of another tenant, or any malformed reader, is refused (fail closed).
    */
-  resolveStockScope(tx: TenantTransaction, tenantId: string, reader: StockReader, requestedLocationId?: string): Promise<StockScope>;
+  /**
+   * U-R2 (`platform-support`): a valid support session reads `all` INSIDE the session's tenant (`reader.tenantId` must equal
+   * `tenantId`). With an explicit `locationId` the location must exist in THIS tenant and not be soft-deleted (an `inactive`
+   * one is accepted — historical reads); a foreign, unknown or deleted id gets the same 403, so existence in another tenant is
+   * never revealed. The lookup is a plain `locations` read by tenant and id: no `users`, `user_roles` or assignment query, and
+   * `adminId` is never used as a `users.id`. Any failure propagates; nothing degrades to `all`. The optional `trace` receives
+   * the scope really applied (support only) for `support.tenant_read`.
+   */
+  resolveStockScope(tx: TenantTransaction, tenantId: string, reader: StockReader, requestedLocationId?: string, trace?: StockReadTrace): Promise<StockScope>;
   /** @deprecated Pass the `StockReader` (`@CurrentStockReader()`); a bare id can be mistaken for a platform admin id. Kept for I1/I2 callers. */
   resolveStockScope(tx: TenantTransaction, tenantId: string, userId: string, requestedLocationId?: string): Promise<StockScope>;
-  async resolveStockScope(tx: TenantTransaction, tenantId: string, reader: string | StockReader, requestedLocationId?: string): Promise<StockScope> {
+  async resolveStockScope(
+    tx: TenantTransaction,
+    tenantId: string,
+    reader: string | StockReader,
+    requestedLocationId?: string,
+    trace?: StockReadTrace,
+  ): Promise<StockScope> {
     let userId: string;
     if (typeof reader === 'string') {
       userId = reader;
@@ -98,10 +111,20 @@ export class LocationAuthorizationService {
         throw new ForbiddenException('No resolvable tenant context.');
       }
       if (reader.kind === 'platform-support') {
-        if (requestedLocationId) {
+        if (!requestedLocationId) {
+          trace?.record('all');
+          return ALL_LOCATIONS_SCOPE;
+        }
+        const rows = await tx
+          .select({ id: locations.id })
+          .from(locations)
+          .where(and(eq(locations.tenantId, tenantId), eq(locations.id, requestedLocationId), isNull(locations.deletedAt)))
+          .limit(1);
+        if (rows.length === 0) {
           throw new ForbiddenException('You are not authorized to view data of this location.');
         }
-        return locationsScope([]);
+        trace?.record('location');
+        return locationsScope([requestedLocationId]);
       }
       if (reader.kind !== 'tenant-user' || typeof reader.userId !== 'string' || reader.userId.length === 0) {
         throw new ForbiddenException('No resolvable tenant context.');
