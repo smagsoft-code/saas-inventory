@@ -309,3 +309,58 @@ ledger coincide con el de `GET /inventory/transfers`).
 - Cambiar los permisos de operación de las transferencias.
 - Las unidades documentales posteriores (registro, arquitectura, frontend, matriz de seguridad), que requieren
   autorización independiente.
+
+## Addendum (2026-12-08) — Decisiones del propietario tras la revisión U3b de reporting
+
+Decisiones de diseño confirmadas por el propietario el 2026-12-08 tras la revisión U3b de las superficies de reporting.
+Están marcadas `[C]`: comunicadas por el propietario, **sin evidencia primaria preservada**. Son decisiones de diseño,
+**no** evidencia de implementación ni de verificación: ninguna está `IMPLEMENTADO` ni `VERIFICADO`. Este addendum no
+autoriza código, pruebas ni cambios de contrato; no modifica P1–P5, V-B, E2, P4, el reparto entre `WSR-H6-D1` y
+`WSR-H6-D2` ni las cuestiones P-A–P-E, y **no queda sujeto a la sección «Fuera de alcance»** de este ADR.
+
+### D-U3B-1 — Catálogo sin `inventory.view` — `APROBADO` `[C]`
+
+- `GET /reports/product-catalog` y su exportación siguen accesibles con `products.view`, aunque el usuario no tenga
+  `inventory.view`.
+- Aplica a todos los usuarios sin `inventory.view`, con o sin asignaciones de ubicación.
+- Para esos usuarios, `availableQuantity` es `0`.
+- Los filtros `with`, `available` y `without` operan sobre esa cantidad ya reducida: `with` y `available` no devuelven
+  productos; `without` puede devolverlos.
+- La cantidad mostrada, los filtros, `meta.total`, la paginación y la exportación deben derivarse coherentemente de la
+  cantidad reducida. Ninguno puede permitir inferir existencias ocultas.
+- `meta.total` se calcula sobre los productos permitidos por los permisos y los filtros propios del catálogo, nunca por
+  existencias visibles u ocultas.
+- Un `locationId` explícito para un usuario sin `inventory.view` produce un `403` uniforme.
+- Esta decisión complementa P4 y no sustituye P1/P4 para los usuarios que sí tienen `inventory.view`.
+- No concede acceso a saldos ni a información de inventario restringida.
+
+### D-U3B-2 — `GET /reports/transfers-summary` con `groupBy=status` — `APROBADO` `[C]`
+
+- Se conserva la semántica actual.
+- Los buckets cuentan las transferencias visibles según V-B, agrupadas por todos sus estados.
+- `totals` cuenta únicamente las transferencias abiertas o en tránsito: `dispatched` y `partially_received`.
+- Ambos cálculos parten del mismo conjunto de transferencias visibles.
+- No se exige que la suma de los buckets por estado coincida con `totals`.
+- La regla de igualdad entre `totals` y la suma de los buckets para `groupBy=destination` permanece vigente y sin
+  cambios.
+
+### D-U3B-3 — Filtros explícitos de extremo fuera del alcance — `APROBADO` `[C]`
+
+- En `GET /inventory/transfers` y en su exportación, un `sourceLocationId` o un `destinationLocationId` explícito fuera
+  de las ubicaciones asignadas al usuario produce un `403` uniforme.
+- La respuesta debe ser idéntica para una ubicación inexistente, de otro tenant o no asignada.
+- La decisión se basa en las asignaciones de ubicación, no en la visibilidad V-B de una transferencia.
+- Aplica a la lista y a la exportación.
+- El Administrador fundador con alcance global queda exceptuado.
+- El orden de evaluación es: autenticación y permiso, validación de formato (`400`) y después comprobación de alcance
+  (`403`).
+- No resuelve P-B.
+
+### D-U3B-4 — `groupBy=variant` para lectores de un solo extremo — `DIFERIDO a P-A` `[C]`
+
+- No se decide ni se infiere ninguna política de visibilidad de `items[]`, identificadores de variante, cantidades ni
+  agrupaciones por variante para esos lectores.
+- P-A permanece `PENDIENTE`.
+- Su ámbito incluye `transfers-summary groupBy=variant`.
+- No se aprueba el comportamiento tenant-wide actual para lectores restringidos.
+- La superficie 11 de D1 no puede considerarse completa para `groupBy=variant` hasta que se resuelva P-A.
