@@ -3,6 +3,7 @@ import { TenantSettingsRepository } from '../../administration/tenant-settings/t
 import { DEFAULT_TIMEZONE } from '../../administration/tenant-settings/tenant-settings.service';
 import { toHalfOpenRange } from '../../common/reporting/date-range';
 import { withTenantTransaction, type TenantTransaction } from '../../database/tenant-context';
+import { LocationAuthorizationService } from '../../inventory/location-authorization.service';
 import type {
   MovementsPeriodBucketDto,
   MovementsSummaryResponseDto,
@@ -33,6 +34,7 @@ export class MovementsReportService {
   constructor(
     private readonly movementsReportRepository: MovementsReportRepository,
     private readonly tenantSettingsRepository: TenantSettingsRepository,
+    private readonly locationAuthorizationService: LocationAuthorizationService,
   ) {}
 
   /** Mirrors `ApprovalsReportService.resolveTenantTimezone` — kept as its own small copy rather than
@@ -42,7 +44,7 @@ export class MovementsReportService {
     return row?.timezone ?? DEFAULT_TIMEZONE;
   }
 
-  async getMovementsSummary(tenantId: string, query: MovementsSummaryQueryDto): Promise<MovementsSummaryResponseDto> {
+  async getMovementsSummary(tenantId: string, readerId: string, query: MovementsSummaryQueryDto): Promise<MovementsSummaryResponseDto> {
     if (!query.from || !query.to) {
       throw new BadRequestException('`from` and `to` are both required.');
     }
@@ -59,10 +61,14 @@ export class MovementsReportService {
     };
 
     return withTenantTransaction(tenantId, async (tx) => {
+      // WSR-H6 / ADR-0044: resolved ONCE per request and handed to whichever aggregate runs. An
+      // explicit `locationId` outside a restricted caller's assignments is a 403 here.
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, readerId, query.locationId);
       const timezone = await this.resolveTenantTimezone(tx, tenantId);
 
       if (query.groupBy === 'type') {
         const rows = await this.movementsReportRepository.summaryByType(tx, tenantId, {
+          scope,
           gte: range.gte,
           lt: range.lt,
           ...filters,
@@ -83,6 +89,7 @@ export class MovementsReportService {
         throw new BadRequestException(`Unsupported groupBy: ${String(query.groupBy)}`);
       }
       const rows = await this.movementsReportRepository.summaryByPeriod(tx, tenantId, {
+        scope,
         gte: range.gte,
         lt: range.lt,
         ...filters,

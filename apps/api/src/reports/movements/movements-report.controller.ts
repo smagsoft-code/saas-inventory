@@ -1,5 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { CurrentReaderId } from '../../common/decorators/current-reader-id.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { MovementsSummaryQueryDto } from './dto/movements-summary-query.dto';
@@ -12,10 +13,10 @@ import { MovementsReportService } from './movements-report.service';
  * domain it reports on, exactly like `GET /inventory/movements`, `GET /reports/inventory-summary`
  * and `metrics.md`'s `KPI-INV-MOVEMENTS` / `MOV-*` rows already name.
  *
- * Scope is **tenant-wide** — matching the real, current behaviour of `GET /inventory/movements`
- * and `GET /reports/inventory-summary` (neither is restricted by `user_location_assignments`;
- * ADR-0024's guard only ever gates a write-path *action*, never a read). See
- * `MovementsSummaryQueryDto`'s header comment for the full reasoning trail.
+ * WSR-H6 / ADR-0044: scoped to the reader's assigned locations (the founding Administrador stays
+ * tenant-wide; zero assignments sees nothing; an explicit `locationId` outside the assignments is a
+ * 403). The scope is resolved once per request in the service. (This report used to be tenant-wide;
+ * `GET /inventory/movements` and the other stock reads still are until their own WSR-H6 units.)
  */
 @ApiTags('reports')
 @Controller('reports')
@@ -27,8 +28,9 @@ export class MovementsReportController {
   @ApiOkResponse({ type: MovementsSummaryResponseDto })
   async movementsSummary(
     @CurrentTenant() tenantId: string,
+    @CurrentReaderId() readerId: string,
     @Query() query: MovementsSummaryQueryDto,
   ): Promise<MovementsSummaryResponseDto> {
-    return this.movementsReportService.getMovementsSummary(tenantId, query);
+    return this.movementsReportService.getMovementsSummary(tenantId, readerId, query);
   }
 }

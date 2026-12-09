@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
 import { inventoryMovements } from '../../database/schema';
 import type { TenantTransaction } from '../../database/tenant-context';
+import { scopeToSql, type StockScope } from '../../inventory/stock-scope';
 
 export interface MovementsBucketRow {
   key: string;
@@ -12,6 +13,8 @@ export interface MovementsBucketRow {
 export type DateTruncUnit = 'day' | 'week' | 'month';
 
 interface RangeParams {
+  /** WSR-H6: resolved once per request by the service; required so a caller cannot forget it. */
+  scope: StockScope;
   gte: Date;
   lt: Date;
   movementType?: string | undefined;
@@ -42,6 +45,14 @@ export class MovementsReportRepository {
       gte(inventoryMovements.occurredAt, range.gte),
       lt(inventoryMovements.occurredAt, range.lt),
     ];
+    // WSR-H6 / ADR-0044: the caller's location scope, applied here — the single entry point both
+    // `summaryByPeriod` and `summaryByType` build their `WHERE` from — so every bucket and total is
+    // computed over visible movements only. `inventory_movements.location_id` is the movement's own
+    // location (NOT NULL, composite FK to `locations`).
+    const scopePredicate = scopeToSql(inventoryMovements.locationId, range.scope);
+    if (scopePredicate.kind === 'restricted') {
+      conditions.push(scopePredicate.sql);
+    }
     if (range.movementType) {
       conditions.push(eq(inventoryMovements.movementType, range.movementType));
     }
