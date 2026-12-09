@@ -5,6 +5,17 @@ import { assertPlatformAdminActive } from './assert-platform-admin-active';
 // Mock-repository unit tests of the decision only; no PostgreSQL is involved.
 const repoReturning = (value: unknown) => ({ findById: vi.fn().mockResolvedValue(value) });
 
+/** Awaits a promise that must reject with a ForbiddenException and returns it typed (narrowed with instanceof, no casts). */
+async function rejectionOf(promise: Promise<unknown>): Promise<ForbiddenException> {
+  try {
+    await promise;
+  } catch (error: unknown) {
+    if (error instanceof ForbiddenException) return error;
+    throw error;
+  }
+  throw new Error('Expected a ForbiddenException rejection, but the promise resolved.');
+}
+
 describe('assertPlatformAdminActive (WSR-H6 U1)', () => {
   it('lets an active admin continue and looks it up by id', async () => {
     const repo = repoReturning({ id: 'admin-1', status: 'active' });
@@ -26,7 +37,7 @@ describe('assertPlatformAdminActive (WSR-H6 U1)', () => {
       repoReturning({ status: '' }),
       { findById: vi.fn().mockRejectedValue(new Error('boom')) },
     ];
-    const errors = await Promise.all(repos.map((r) => assertPlatformAdminActive(r, 'admin-1').catch((e: unknown) => e as ForbiddenException)));
+    const errors = await Promise.all(repos.map((r) => rejectionOf(assertPlatformAdminActive(r, 'admin-1'))));
     for (const e of errors) {
       expect(e).toBeInstanceOf(ForbiddenException);
       expect(e.getStatus()).toBe(403);
@@ -49,10 +60,10 @@ describe('assertPlatformAdminActive (WSR-H6 U1)', () => {
 
   it('fails closed with the same 403 when the lookup throws, without leaking the error', async () => {
     const repo = { findById: vi.fn().mockRejectedValue(new Error('connection refused: secret-host')) };
-    const err = await assertPlatformAdminActive(repo, 'admin-1').catch((e: unknown) => e);
+    const err = await rejectionOf(assertPlatformAdminActive(repo, 'admin-1'));
     expect(err).toBeInstanceOf(ForbiddenException);
-    expect((err as ForbiddenException).message).not.toContain('secret-host');
-    expect(JSON.stringify((err as ForbiddenException).getResponse())).not.toContain('secret-host');
+    expect(err.message).not.toContain('secret-host');
+    expect(JSON.stringify(err.getResponse())).not.toContain('secret-host');
     expect(repo.findById.mock.calls).toEqual([['admin-1']]);
   });
 
