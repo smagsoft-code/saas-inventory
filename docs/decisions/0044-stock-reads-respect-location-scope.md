@@ -448,3 +448,20 @@ Se distinguen cuatro planos; la redacción anterior de este addendum se conserva
 
 P1–P5, V-B, E2, la convención `locationIds: []`, las decisiones D-U3B-1 a D-U3B-4 y P-A–P-E. ADR-0035, ADR-0040 y ADR-0043 no se editan.
 Tampoco se actualiza el apartado «Estado» de este ADR: el estado de implementación vigente se registra en el registro de pendientes.
+
+### Actualización U-R2 Unidad A (2026-12-09) — la excepción de soporte, `IMPLEMENTADO` · `NO VERIFICADO` en dos superficies
+
+Se conserva el texto anterior como histórico (incluida la lista «Todavía `PENDIENTE`» de la actualización U1e, que describe el estado previo). En el commit local
+`4f04e83fca6834e7010fad95ed5c4bc707051da9` (`feat(inventory): resolve tenant-wide support stock reads`; 16 archivos; sin publicar) la excepción aprobada para soporte
+se aplica **solo** a `GET /inventory/balances`, `GET /inventory/balances/:id` y `GET /reports/movements-summary`:
+
+- Sin `locationId`: `all` limitado al tenant de la sesión. Con `locationId`: una consulta en la misma transacción por `tenant_id`, `id` y `deleted_at IS NULL`; ubicación
+  ajena, inexistente o eliminada → el mismo `403` (no se revela su existencia); una ubicación `inactive` no eliminada se acepta (lecturas históricas).
+- El lector `platform-support` no usa `users`, `user_roles` ni asignaciones; el `adminId` no es un `users.id`; el fundador y los lectores `tenant-user` no cambian.
+- `support.tenant_read` registra el alcance aplicado: `scope`/`locationFiltered` = `all`/`false`, `location`/`true` o `unresolved`/`null`, sin identificadores de ubicación ni
+  valores de query. Las rutas de soporte que no usan el resolutor quedan `unresolved`.
+- El aislamiento tenant-wide efectivo depende también de los filtros `tenant_id` de los repositorios y de la RLS; **no está demostrado por ejecución**.
+
+Evidencia: unitaria con mocks, heredada del APPLY (162/162 pruebas, ESLint y ambos `tsc` en verde); la integración `ISO-SUP-18` corregida no se ejecutó. `NO VERIFICADO`: PostgreSQL/RLS,
+aislamiento entre tenants, integración HTTP/DI. **Sigue `PENDIENTE`:** el resto de las superficies de `WSR-H6-D1` (kardex, `products-in-stock`, exportaciones, transferencias, catálogo
+y las demás, con sus decisiones propias), la verificación de integración, y las decisiones P-A–P-E. El ADR no cambia de estado: U-R2 no está completa.

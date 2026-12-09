@@ -515,3 +515,21 @@ pruebas con mocks **no** son evidencia de ello. U1c y la extensión de las rutas
 (`@CurrentStockReader()` y una rama explícita de soporte en `resolveStockScope`); el marcador de alcance aplicado en `support.tenant_read`; la migración de las
 superficies ya adaptadas al resolutor. **U1 no cambia lo que soporte ve en las lecturas de stock:** con la infraestructura actual seguirían devolviendo un
 resultado vacío (lectura estática del REVIEW, `NO VERIFICADO` en ejecución). Tampoco se resuelven P-A–P-E.
+
+### Actualización U-R2 Unidad A (2026-12-09) — alcance `all` de soporte y marcador de auditoría, `IMPLEMENTADO` · `NO VERIFICADO`
+
+Se conserva el texto anterior como histórico. Estado de implementación, solo para las lecturas de balances y `movements-summary`, en el commit local
+`4f04e83fca6834e7010fad95ed5c4bc707051da9` (`feat(inventory): resolve tenant-wide support stock reads`; 16 archivos, 400 inserciones y 33 eliminaciones; sin publicar):
+
+- **Lectura de soporte.** Una sesión de soporte válida lee por `GET` con alcance `all` **solo dentro del tenant de la sesión**; `platformPrincipal.adminId` nunca se
+  usa como `users.id`; la comprobación viva del estado del administrador y la validación de sesión y tenant (U1, U-R1) no cambian. Una `locationId` explícita se valida
+  en la misma transacción por tenant, identificador y `deleted_at IS NULL`; una ubicación ajena, inexistente o eliminada responde el mismo `403`; una inactiva no eliminada
+  se acepta. Un fallo de resolución nunca degrada a `all`.
+- **Auditoría.** `support.tenant_read` incorpora en `afterState` `scope` y `locationFiltered` (`all`/`false`, `location`/`true`, `unresolved`/`null`), a partir de un colector
+  explícito, de escritura única y por petición, propagado controlador → servicio → resolutor. No almacena identificadores de ubicación ni valores de query. `unresolved`
+  significa «no se trazó alcance», no «sin restricción». Se conserva el comportamiento fail-closed del interceptor y el contrato de `StockReader`.
+- **Evidencia.** Heredada del APPLY de la unidad (pruebas unitarias con mocks: 162/162, ESLint y ambos `tsc` en verde); no se repitió al hacer el commit y el repositorio no
+  conserva su salida (`[NV]`). La integración `ISO-SUP-18` se corrigió en el mismo commit pero **no se ejecutó**.
+- **`NO VERIFICADO`:** PostgreSQL y RLS, aislamiento real entre dos tenants, filtros por tenant en agregados y paginación, integración HTTP y de inyección (incluido que el
+  colector leído por el interceptor es el escrito por el resolutor).
+- **Sigue abierto:** U-R2 no está completa; las demás superficies de `WSR-H6-D1` no están migradas; las decisiones P-A–P-E no se resuelven. No se publica ni despliega `develop`.
