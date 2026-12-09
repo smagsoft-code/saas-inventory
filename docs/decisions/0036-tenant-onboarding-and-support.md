@@ -218,6 +218,10 @@ minutes remaining, and an explicit "Salir del modo soporte" action. The banner's
 informational only — the backend's live DB check is the actual authority on expiry, re-verified on
 every request regardless of what the banner displays.
 
+> **Nota (2026-12-08):** el texto anterior no define qué ve una sesión de soporte en las lecturas de stock que ADR-0044 acota por
+> ubicación. Véase el addendum de 2026-12-08 al final de este documento («Alcance de lectura de stock bajo sesión de soporte»).
+> Texto histórico sin cambios.
+
 ## Alternatives considered
 
 - **A phantom/default "support" admin per tenant, or a SuperAdmin-known shared password.**
@@ -289,6 +293,9 @@ of these rows are not decided here.
   session mode (`PermissionsGuard`'s short-circuit rejects every non-`GET` for a support principal
   unconditionally). A future resource that needs its own **write** support action is still its own
   deliberate, one-at-a-time decision, exactly as originally scoped.
+
+  > **Nota (2026-12-08):** ese «resolved for reads» no cubre el alcance por ubicación de ADR-0044. Véase el addendum de 2026-12-08 al final
+  > de este documento: su implementación está `PENDIENTE`.
 - **A tenant that renames or restructures its roles has no effect on support access** — `mode` is
   purely `read`/`write` on the session row, entirely independent of tenant RBAC content, by
   construction (this was a design goal, not an incidental property).
@@ -369,3 +376,103 @@ de la misma fecha en [ADR-0030](0030-authentication-foundation.md). Texto histó
   lo está**.
 - **No cambian:** los addenda de D3/D4 y H-6 de 2026-11-11 ni la decisión de Tenant Support. D2 permanece bloqueado: ver el
   addendum de 2026-11-12 de ADR-0030 y el registro de pendientes.
+
+## Addendum (2026-12-08) — Alcance de lectura de stock bajo sesión de soporte (WSR-H6; ADR-0044)
+
+**`APROBADA — DISEÑO` por el propietario el 2026-12-08 `[C]`** (comunicada por el propietario, **sin evidencia primaria preservada**:
+un `[C]` no es una prueba reproducible), exclusivamente de diseño. **No autoriza ni describe código, pruebas, migraciones,
+infraestructura ni despliegue, y nada de lo que sigue está `IMPLEMENTADO` ni `VERIFICADO`.** Texto histórico conservado arriba. Fuente
+normativa de la parte de alcance por ubicación: el addendum de la misma fecha en
+[ADR-0044](0044-stock-reads-respect-location-scope.md) («Excepción de alcance propio de las sesiones de soporte»); ambos addenda se
+leen juntos.
+
+### Por qué se documenta
+
+Observación técnica del REVIEW (lectura estática del 2026-12-08; **no se ejecutó nada**): bajo el *read-through* de la extensión
+`SUPPORT_READ`, `TenantGuard` fija `tenantContext.userId` al `adminId` del administrador de plataforma como centinela y
+`@CurrentReaderId()` devuelve ese mismo id. El resolutor de alcance por ubicación de WSR-H6 lo busca entre los usuarios del tenant, no lo
+encuentra y lo trataría como un usuario sin asignaciones (ADR-0035: cero filas = denegar), de modo que las lecturas de stock con alcance
+quedarían vacías, o `403` si se pide una ubicación. Ningún ADR definía qué debe ver soporte ahí: este ADR promete visibilidad «como un
+usuario interno» sin tratar el alcance por ubicación, y ADR-0044 no mencionaba el soporte antes de su addendum de la misma fecha. Este addendum lo define. No se constató fuga
+entre tenants ni escalada de privilegios.
+
+### Decisiones aprobadas — `APROBADO` `[C]`
+
+1. Una sesión de soporte **válida** puede consultar, en las lecturas de existencias de `WSR-H6` que adopten esta excepción (véase «Alcance
+   que no se extiende»), el inventario del tenant asociado a la sesión, **exclusivamente mediante
+   operaciones `GET`**. Se conserva el carácter *GET-only* de este ADR; la excepción **no concede ningún permiso de escritura**, y el único
+   camino de escritura de soporte sigue siendo el curado descrito arriba.
+2. El alcance es `all` **dentro del tenant fijado por la sesión**. No hay selección de subconjuntos de ubicaciones al abrir la sesión.
+3. El tenant es la frontera obligatoria y **no puede cambiarse** mediante parámetros, identificadores, filtros ni datos enviados por el
+   cliente: sigue saliendo exclusivamente de la sesión de soporte activa, como establece este ADR.
+4. Es una **excepción propia, explícita y separada del Administrador fundador** (ADR-0035). No convierte al administrador de plataforma
+   en Administrador fundador ni modifica `isFoundingAdministrador`; un rol personalizado llamado «Administrador» sigue restringido.
+5. **No hay identidad delegada ni suplantación.** No se utiliza la identidad del usuario asistido y `platformPrincipal.adminId` **no se
+   interpreta como un `users.id`**. Esto confirma, para esta lectura, la decisión de este ADR de no suplantar al usuario.
+6. La excepción depende de una **señal explícita de sesión de soporte, validada**, nunca de la ausencia de asignaciones de ubicación ni del
+   valor del `adminId`.
+7. `support.tenant_read` registrará el **alcance aplicado** (requisito de auditoría más abajo).
+
+### Condición de seguridad previa: administrador de plataforma habilitado — `APROBADO` `[C]`, implementación `PENDIENTE`
+
+El nuevo alcance **no puede habilitarse** hasta cerrar este hueco:
+
+- El estado vigente del administrador de plataforma debe comprobarse **al autorizar cada petición de soporte**. Un administrador
+  deshabilitado no puede conservar acceso de lectura por tener todavía un JWT vigente o una sesión de soporte sin expirar.
+- El mecanismo **falla cerrado**, y la sesión activa se rechaza o se invalida conforme al mecanismo de sesiones existente. Fallar cerrado
+  se entiende así: administrador inexistente, con estado distinto de `active` o fallo de la consulta ⇒ la petición se rechaza.
+- Observación técnica del REVIEW (lectura estática, no verificada en ejecución): hoy la rama de soporte de `TenantGuard` comprueba la
+  sesión activa y el estado del tenant, pero no `platform_admins.status`, y la verificación del JWT no consulta la base de datos; el estado del
+  administrador solo se comprueba en el inicio de sesión, el refresco y `me`. **Esta condición no está implementada.** Su implementación
+  queda para la unidad U1, con pruebas específicas.
+- La misma laguna existe en las rutas curadas de soporte: `SupportSessionGuard` tampoco comprueba `platform_admins.status` (lectura
+  estática, no verificada en ejecución). Este addendum **no decide** si U1 las cubre.
+
+### Auditoría — requisito `PENDIENTE` de implementación
+
+- `support.tenant_read` (enmienda «per-read audit» de este ADR) debe distinguir una lectura realizada bajo soporte y registrar el **alcance
+  aplicado**, sin confundir el alcance `all` de soporte con el del Administrador fundador.
+- Se conserva como actor al administrador de plataforma, y se mantiene la privacidad actual: solo los **nombres** de los parámetros de query,
+  nunca sus valores.
+- Conforme a esa privacidad, el marcador no incluirá valores de query ni identificadores de ubicación; las filas actuales ya incluyen `mode`
+  y `resourceId`, que se conservan.
+- El marcador de alcance se implementará en una unidad posterior. Este addendum solo documenta la obligación.
+
+### Observaciones técnicas para la implementación (no son decisiones)
+
+- `request.supportSession` también la fija `SupportSessionGuard` en rutas curadas `@PlatformOnly()` con modo `write` y verbos que no son
+  `GET`, donde no hay `tenantContext`. La unidad de implementación habrá de decidir cómo delimitar la señal a la rama de lectura general de
+  `TenantGuard` (`GET`, administrador de plataforma verificado y `tenantContext` resuelto con el tenant de la sesión), sin tratar la mera
+  presencia de `supportSession` como suficiente: también la fijan los `GET` de las rutas curadas, que no son esa rama. Es un detalle de
+  diseño por confirmar, no una decisión de este addendum.
+- Que cada `GET` servido bajo soporte sea realmente de solo lectura **sigue sin verificarse** (F19-RBAC-007, ver el addendum de 2026-11-11).
+  Una revisión exhaustiva de `GET` con efectos secundarios no se ha hecho; esta excepción amplía lo que esos `GET` pueden leer, no lo que
+  pueden escribir. Se deja como **riesgo abierto**: este addendum no lo convierte en precondición, decisión que corresponde al propietario.
+- La extensión de lectura de este ADR trata igual las sesiones `read` y `write` para los `GET`; este addendum tampoco distingue el modo.
+
+### Alcance que no se extiende — `PENDIENTE`
+
+Esta política **no se extiende por inferencia** a las superficies o aspectos que requieren decisión propia. Quedan expresamente pendientes:
+
+- Referencias comerciales de vendedores en movimientos y kardex.
+- Visibilidad de `notes` y de los actores de las transferencias.
+- Exportaciones durante soporte.
+- Semántica de soporte para `product-catalog` y su relación con D-U3B-1 de ADR-0044.
+- `GET /inventory/location-scope`.
+- `transfers-summary` con `groupBy=variant`, bloqueado por P-A.
+- Cualquier superficie D1 de ADR-0044 que no tenga decisión explícita (por ejemplo, si la ubicación obligatoria de P4 en `products-in-stock`
+  rige para soporte). Qué superficies adoptan la excepción lo fija el propietario antes de cada unidad de implementación.
+- Mientras no se decida, **ninguna superficie pendiente cambia su comportamiento actual** (no verificado en ejecución).
+
+### Qué no cambia
+
+- Este ADR en todo lo demás: sesiones con motivo, caducidad y fin explícito; actor siempre el administrador de plataforma; ningún JWT de
+  tenant emitido; `PermissionsGuard` rechaza toda petición que no sea `GET` bajo soporte; la escritura curada sigue siendo única.
+- ADR-0035, ADR-0040 y ADR-0043 (no se editan), y las decisiones U3b y P-A–P-E de ADR-0044.
+
+### Estado
+
+**Política aprobada; implementación pendiente.** Este addendum no describe código escrito para estas decisiones. Según la lectura estática
+del REVIEW, no existe hoy una rama de soporte en el resolutor de alcance, por lo que las lecturas de stock con alcance por ubicación ya
+adaptadas al resolutor darían a soporte un resultado vacío (`NO VERIFICADO` en ejecución). Las unidades de implementación (U1 en adelante) requieren
+autorización independiente.

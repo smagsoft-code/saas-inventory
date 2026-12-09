@@ -89,6 +89,10 @@ assignment-scoped?»). El propietario la ha decidido en los términos siguientes
 - En SQL crudo la condición se aplica **dentro de las subconsultas pertinentes**, no solo en el `WHERE` exterior.
 - No se depende del comportamiento no verificado de `inArray(col, [])`.
 
+> **Nota (2026-12-08):** la frase «solo el Administrador fundador obtiene alcance global» se refiere a los **usuarios del tenant**. Las
+> sesiones de soporte de [ADR-0036](0036-tenant-onboarding-and-support.md) tienen una excepción propia, separada de esta: véase el
+> addendum de 2026-12-08 al final de este documento («Excepción de alcance propio de las sesiones de soporte»). Texto histórico sin cambios.
+
 ### Entrega `WSR-H6-D1` — once superficies más la extensión 7b — `APROBADO`
 
 | # | Superficie |
@@ -302,6 +306,9 @@ ledger coincide con el de `GET /inventory/transfers`).
   describe la verdad del inventario, no la visibilidad. No se edita.
 - [ADR-0043](0043-global-identity-and-tenant-memberships.md): usa D1–D5 con otro significado; las entregas de este
   ADR se identifican siempre como `WSR-H6-D1` y `WSR-H6-D2`.
+- [ADR-0036](0036-tenant-onboarding-and-support.md): sesiones de soporte, solo lectura y sin suplantación. No define el alcance por
+  ubicación; el addendum de 2026-12-08 de este ADR y el de la misma fecha en ADR-0036 fijan la excepción de soporte. No se edita su
+  texto histórico.
 
 ## Fuera de alcance
 
@@ -364,3 +371,65 @@ autoriza código, pruebas ni cambios de contrato; no modifica P1–P5, V-B, E2, 
 - Su ámbito incluye `transfers-summary groupBy=variant`.
 - No se aprueba el comportamiento tenant-wide actual para lectores restringidos.
 - La superficie 11 de D1 no puede considerarse completa para `groupBy=variant` hasta que se resuelva P-A.
+
+## Addendum (2026-12-08) — Excepción de alcance propio de las sesiones de soporte (ADR-0036)
+
+**`APROBADO` `[C]`** por el propietario el 2026-12-08: comunicado por el propietario, **sin evidencia primaria preservada** (un `[C]` no es
+una prueba reproducible). Es una decisión de diseño, **no** evidencia de implementación ni de verificación: ninguna parte está
+`IMPLEMENTADO` ni `VERIFICADO`. Este addendum no autoriza código, pruebas, migraciones ni cambios de contrato; no modifica P1–P5, V-B, E2,
+P4, D-U3B-1 a D-U3B-4, el reparto entre `WSR-H6-D1` y `WSR-H6-D2` ni las cuestiones P-A–P-E, y **no queda sujeto a la sección «Fuera de
+alcance»** de este ADR (esa sección no excluye este addendum; tampoco levanta ninguna de las exclusiones de «Aún `PENDIENTE`»). Complementa
+el addendum de la misma fecha en [ADR-0036](0036-tenant-onboarding-and-support.md) («Alcance de
+lectura de stock bajo sesión de soporte»); ambos se leen juntos.
+
+### Laguna que cubre
+
+Este ADR no menciona las sesiones de soporte, y ADR-0036 define el soporte como lectura «como un usuario interno» sin tratar el alcance por
+ubicación. Observación técnica del REVIEW (lectura estática del 2026-12-08, **sin ejecución**): las superficies de stock que ya consumen el
+resolutor de alcance recibirían, para una sesión de soporte, el `adminId` del administrador de plataforma, que no es un `users.id`; el
+resolutor lo trataría como un usuario sin asignaciones y soporte vería un resultado vacío (o `403` con una ubicación explícita). Ni este ADR
+ni ADR-0036 lo aprobaron como comportamiento. No se constató fuga entre tenants.
+
+### Decisión — `APROBADO` `[C]`
+
+- Una sesión de soporte **válida** (ADR-0036) puede leer el inventario completo **de su tenant**, solo mediante `GET`. Para las lecturas de
+  existencias de `WSR-H6` que adopten esta excepción (véase «Aún `PENDIENTE`») su alcance es `all` (en el sentido de `StockScope { kind: 'all' }`) **limitado al tenant fijado por la sesión**.
+  No hay selección de subconjuntos de ubicaciones al abrir la sesión.
+- Es una **excepción propia, explícita y separada** de la regla del Administrador fundador. No la amplía: sigue siendo
+  `roles.name = 'Administrador' AND is_system_default = true`, `isFoundingAdministrador` no cambia y un rol personalizado llamado
+  «Administrador» **sigue restringido**. La sección «Alcance global y convención `locationIds: []`» se refiere a los usuarios del tenant.
+- La excepción depende de una **señal explícita de sesión de soporte validada**. **Nunca** de que el usuario no tenga asignaciones: P4
+  («cero asignaciones = vacío») sigue rigiendo para los usuarios del tenant, y un administrador de plataforma sin sesión válida no recibe
+  ningún alcance.
+- **No hay identidad delegada ni suplantación.** No se usa la identidad del usuario asistido y `platformPrincipal.adminId` no se interpreta
+  como `users.id`.
+- **Tenant y escritura.** El tenant no puede cambiarse mediante parámetros, identificadores, filtros ni datos del cliente, y la excepción no
+  concede permisos de escritura (la extensión 7b y toda operación de escritura siguen fuera del alcance de soporte).
+
+### Condición previa y auditoría — implementación `PENDIENTE`
+
+- **Administrador de plataforma habilitado, condición previa de seguridad.** Antes de habilitar este alcance debe comprobarse el estado
+  vigente del administrador en cada petición de soporte, fallando cerrado y rechazando o invalidando la sesión activa por el mecanismo de
+  sesiones existente. Detalle y observación técnica en el addendum de ADR-0036. **No está implementado**; queda para la unidad U1.
+- **Auditoría.** `support.tenant_read` debe distinguir la lectura bajo soporte y registrar el alcance aplicado, sin confundir el `all` de
+  soporte con el del Administrador fundador, conservando al administrador de plataforma como actor y sin guardar valores de query. Se
+  implementará en una unidad posterior.
+
+### Aún `PENDIENTE` — no se extiende por inferencia
+
+La excepción **no se aplica automáticamente** a superficies o aspectos que requieren decisión propia del propietario:
+
+- Referencias comerciales de vendedores en movimientos y kardex (E2 y el filtro de vendedor de ADR-0040).
+- Visibilidad de `notes` y de los actores de las transferencias (V-B).
+- Exportaciones durante soporte (kardex, transferencias, catálogo).
+- Semántica de soporte para `product-catalog` y su relación con D-U3B-1.
+- `GET /inventory/location-scope`.
+- `transfers-summary` con `groupBy=variant`, bloqueado por P-A.
+- Cualquier superficie de `WSR-H6-D1` que no tenga decisión explícita (por ejemplo, si la ubicación obligatoria de P4 en
+  `products-in-stock` rige para soporte). Qué superficies adoptan la excepción lo fija el propietario antes de cada unidad de implementación.
+- Mientras no se decida, **ninguna superficie pendiente cambia su comportamiento actual** (no verificado en ejecución).
+
+### Qué no cambia
+
+P1–P5, V-B, E2, la convención `locationIds: []`, las decisiones D-U3B-1 a D-U3B-4 y P-A–P-E. ADR-0035, ADR-0040 y ADR-0043 no se editan.
+Tampoco se actualiza el apartado «Estado» de este ADR: el estado de implementación vigente se registra en el registro de pendientes.
