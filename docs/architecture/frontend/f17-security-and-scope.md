@@ -54,7 +54,8 @@ A **business-authorization** control (which of the tenant's *own* locations a us
 
 | Screen | Location-scoped? | Enforcement point |
 | --- | --- | --- |
-| `S-INV-BALANCES`, `S-INV-MOVEMENTS` | **Yes** (should show only assigned locations) | read: **the endpoints do not filter by assignment today** — [`GAP-INV-LOCATION-SCOPE`](f17-gaps.md#gap-inv-location-scope) |
+| `S-INV-BALANCES` | **Yes** (only assigned locations) | read: `GET /inventory/balances` and `GET /inventory/balances/:id` scope by location **since `5657332`** (2026-12-09, local `develop`): restricted readers see only their assigned locations; the founding Administrador keeps global access. Evidence is **unit-level only** — PostgreSQL/RLS, real isolation, HTTP and pagination are `NO VERIFICADO`. Support sessions stay under the temporary accepted window until U-R2. [`GAP-INV-LOCATION-SCOPE`](f17-gaps.md#gap-inv-location-scope) stays `OPEN` |
+| `S-INV-MOVEMENTS` | **Yes** (should show only assigned locations) | read: **the endpoint does not filter by assignment today** — [`GAP-INV-LOCATION-SCOPE`](f17-gaps.md#gap-inv-location-scope) |
 | `S-INV-ADJUST` | **Yes** | write: `403` if `locationId` not authorised |
 | `S-TRF-*` | **Yes** | prepare/dispatch on source, receive on destination → `403` if not authorised |
 | `S-RET-DETAIL` inspect/resolve | **Yes** | each `dispositionLocationId` checked → `403` |

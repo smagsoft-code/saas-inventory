@@ -77,7 +77,7 @@ Each ADR lives in this directory as `NNNN-short-title.md` (four-digit sequence n
 | [0041](0041-migration-identity-and-history-integrity.md) | Migration Identity, History Integrity and Data Migrations under RLS | Proposed (snapshot, pure checks, the migration wrapper and the SQL/RLS linter implemented; verified on disposable 16.15 clusters only; wrapper-bypass paths and PL/pgSQL analysis limits remain open) |
 | [0042](0042-readonly-qa-diagnostic-role.md) | A read-only, tenant-pinned PostgreSQL role for diagnosing the QA tenant | Proposed (migration `0051` prepared and tested on a disposable PostgreSQL; **not applied** anywhere) — review B4.11.2 and amendment B4.11.3 (2026-10-30, still Proposed) |
 | [0043](0043-global-identity-and-tenant-memberships.md) | Identidad global, membresías por empresa y ciclo de vida de credenciales (D1–D5) | Aprobado funcionalmente — **implementación pendiente** |
-| [0044](0044-stock-reads-respect-location-scope.md) | Stock Reads Respect the User's Authorized Location Scope; Inventory Truth Is Tenant-Wide, Visibility Is Not | Accepted — policy approved; implementation pending |
+| [0044](0044-stock-reads-respect-location-scope.md) | Stock Reads Respect the User's Authorized Location Scope; Inventory Truth Is Tenant-Wide, Visibility Is Not | Accepted — policy approved; implementation partial (I1, I2 and I3 committed locally; no real-execution verification) |
 
 ADRs 0001–0015 were produced in Prompt 01 (architecture phase) alongside
 [docs/architecture/](../architecture/) and [docs/security/threat-model.md](../security/threat-model.md).
@@ -138,7 +138,8 @@ histórico. Es un documento de diseño: **ninguna** de sus decisiones está impl
 
 ADR-0044 recoge la política aprobada por el propietario para el hallazgo `WSR-H6`: las lecturas de existencias con `inventory.view`
 respetan el alcance de ubicación del usuario (la verdad del inventario sigue siendo tenant-wide; la visibilidad no). Aclara ADR-0040
-y completa la semántica de lectura que ADR-0024 no definió, sin editarlos. **La política está aprobada, pero el código todavía no la
-implementa**; las entregas `WSR-H6-D1` y `WSR-H6-D2` y las cuestiones pendientes P-A–P-E se detallan en el propio ADR.
+y completa la semántica de lectura que ADR-0024 no definió, sin editarlos. **La política está aprobada y su implementación es parcial**
+(I1, I2 e I3 están comprometidos localmente, con evidencia unitaria solamente y sin verificación en ejecución real; el resto de las
+superficies sigue pendiente); las entregas `WSR-H6-D1` y `WSR-H6-D2` y las cuestiones pendientes P-A–P-E se detallan en el propio ADR.
 
 **Nota sobre las columnas de estado (2026-11-25).** Las celdas de estado de los ADR 0022, 0030, 0036, 0040 y 0042 citan ahora las enmiendas/addenda cuyo encabezado existe en el propio ADR (comprobado por lectura de sus títulos); el contenido de los ADR no se modificó. **Relación ADR-0043 / ADR-0033 — `NO VERIFICADO`:** el índice llama "addendum" a ADR-0043 respecto de ADR-0033, y ADR-0043 se declara fuente normativa de D1–D5; **no se ha determinado** (pendiente de leer ambos textos completos) hasta dónde llega esa prevalencia sobre ADR-0033, por lo que este índice no afirma que un ADR prevalezca sobre otro fuera de lo que cada texto dice de sí mismo. **No existe ADR** sobre observabilidad (FASE 20) ni sobre la prueba integral de QA: son temas del roadmap (`docs/roadmap/roadmap.md`), no decisiones de arquitectura registradas.

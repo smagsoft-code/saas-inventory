@@ -497,6 +497,17 @@ replicate or simulate location scoping (backend is the authority). The adjustmen
 user pick any active location and surfaces the backend's `403` ("not authorized to operate on this
 location") in place. If reads should be scoped, that is a backend change.
 
+**Update 2026-12-09 — still OPEN, partially implemented.** Since commit `5657332`
+(`feat(inventory): scope balances reads to reader locations`, local `develop`), `GET /inventory/balances`
+and `GET /inventory/balances/:id` apply the reader's location scope in the backend (ADR-0044; the
+resolver runs once per request in the tenant transaction and the repository applies it in the query).
+The F17-06 paragraph above describes the state at that date and is kept as history. This is
+**implementation, not verification**: the evidence is unit-level only (mocks and rendered SQL), and
+PostgreSQL/RLS, real isolation, HTTP wiring and pagination are `NO VERIFICADO`. Support sessions stay
+under the temporary accepted window until U-R2. `/inventory/movements`, transfers and the other
+surfaces of `WSR-H6-D1` remain pending. Status and evidence:
+[`WSR-H6-LOCATION-SCOPE`](../../roadmap/pending-register.md).
+
 **F17-07 (2026-09) — OPEN, unchanged.** `TransfersService.list`/`getById` take no actor —
 `inventory.view` sees every tenant transfer. Only the write transitions check
 `LocationAuthorizationService` (`prepare`/`dispatch` → source, `receive` → destination). The
@@ -737,7 +748,7 @@ type check only: **no HTTP or integration test of the `403` was run**.
 | --- | --- | --- | --- |
 | A1 | Route names/structure for new modules | flat `(tenant)/products` vs nested; `/approvals` vs tab of `/sales` | Follow the flat FASE 16 convention; keep one route per screen ([f17-navigation.md](f17-navigation.md)) |
 | A2 | Order visibility & location scope | tenant-wide vs location-scoped | Decide with `GAP-ORDERS-LOCATION` before Sales history |
-| A3 | Inventory read location scope | scoped vs not | Scope for consistency (`GAP-INV-LOCATION-SCOPE`) — **F17-06 left it unscoped** (backend takes no actor on the read paths); revisit if the backend adds it |
+| A3 | Inventory read location scope | scoped vs not | Scope for consistency (`GAP-INV-LOCATION-SCOPE`) — **F17-06 left it unscoped** (backend takes no actor on the read paths); revisit if the backend adds it *(2026-12-09: balances scoped in code by `5657332`, unit evidence only; other read paths still unscoped — see `GAP-INV-LOCATION-SCOPE`)* |
 | A4 | Brand/supplier fields in the product form | add read endpoints vs omit | **Decided in F17-05: omit** (option b) — no `GET /brands`/`GET /suppliers` exists; the form has no brand/supplier selector. Re-add when the endpoints land (`GAP-BRAND-SUPPLIER-LIST`) |
 | A5 | Approvals permission gate | `.approve` / `.request` / new `.view` | **Decided in F17-09:** `@RequireAnyPermission('pricing.discount.request', 'pricing.discount.approve')` — no new permission code; matches the service's existing OR check and the two real personas (`GAP-APPROVALS-PERMISSION`) |
 | A6 | Notification-status contract shape | read-only projection + requeue endpoint | **F17-10:** read-only projection built (`GET /orders/:id/notifications`, no migration); requeue deferred as `GAP-NOTIF-RETRY-BACKEND` (needs a migration + permission + ADR) |
