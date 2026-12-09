@@ -7,6 +7,7 @@
  * alternative to ALS for this purpose.
  */
 import type { FastifyRequest } from 'fastify';
+import type { StockReader } from './stock-reader';
 
 export interface AuthPrincipal {
   /** `users.id` — the tenant-scoped principal (unchanged by 016-C). */
@@ -59,6 +60,9 @@ declare module 'fastify' {
     tenantContext?: TenantRequestContext;
     /** Set by SupportSessionGuard — see SupportSessionContext. */
     supportSession?: SupportSessionContext;
+    /** WSR-H6 U-R1 — set by TenantGuard, in the same step as `tenantContext`, only for a tenant user or a
+     * support read-through request. Absent on public and `@PlatformOnly()` routes. Carries no scope. */
+    stockReader?: StockReader;
     /** Set by the correlation-id hook (main.ts) on every request, including public ones. */
     correlationId: string;
   }

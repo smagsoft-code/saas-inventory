@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
+import type { StockReader } from '../common/context/stock-reader';
 import { roles, userLocationAssignments, userRoles } from '../database/schema';
 import type { TenantTransaction } from '../database/tenant-context';
 import { ALL_LOCATIONS_SCOPE, locationsScope, type StockScope } from './stock-scope';
@@ -76,7 +77,37 @@ export class LocationAuthorizationService {
    *  - restricted, nothing requested → `locations <assigned>`, which may be `[]` (nothing visible).
    * A failing lookup propagates its error; there is no catch that could degrade to `all`.
    */
-  async resolveStockScope(tx: TenantTransaction, tenantId: string, userId: string, requestedLocationId?: string): Promise<StockScope> {
+  /**
+   * U-R1: also accepts the discriminated `StockReader` built by `TenantGuard`.
+   *  - `tenant-user` → the rule above, keyed by `reader.userId` (a real `users.id` of `tenantId`; the founding
+   *    Administrador check stays inside this method);
+   *  - `platform-support` → `reader.adminId` is a platform admin id and is NEVER looked up as a `users.id`. During the
+   *    accepted temporary window (until U-R2) support gets `locations []`, or the same 403 for an explicit `locationId`:
+   *    exactly what it received before, with no tenant-side query. It is not `all`.
+   * A reader of another tenant, or any malformed reader, is refused (fail closed).
+   */
+  resolveStockScope(tx: TenantTransaction, tenantId: string, reader: StockReader, requestedLocationId?: string): Promise<StockScope>;
+  /** @deprecated Pass the `StockReader` (`@CurrentStockReader()`); a bare id can be mistaken for a platform admin id. Kept for I1/I2 callers. */
+  resolveStockScope(tx: TenantTransaction, tenantId: string, userId: string, requestedLocationId?: string): Promise<StockScope>;
+  async resolveStockScope(tx: TenantTransaction, tenantId: string, reader: string | StockReader, requestedLocationId?: string): Promise<StockScope> {
+    let userId: string;
+    if (typeof reader === 'string') {
+      userId = reader;
+    } else {
+      if (reader === null || typeof reader !== 'object' || reader.tenantId !== tenantId) {
+        throw new ForbiddenException('No resolvable tenant context.');
+      }
+      if (reader.kind === 'platform-support') {
+        if (requestedLocationId) {
+          throw new ForbiddenException('You are not authorized to view data of this location.');
+        }
+        return locationsScope([]);
+      }
+      if (reader.kind !== 'tenant-user' || typeof reader.userId !== 'string' || reader.userId.length === 0) {
+        throw new ForbiddenException('No resolvable tenant context.');
+      }
+      userId = reader.userId;
+    }
     const scope = await this.getOperatingScope(tx, tenantId, userId);
     if (scope.unrestricted) {
       return requestedLocationId ? locationsScope([requestedLocationId]) : ALL_LOCATIONS_SCOPE;

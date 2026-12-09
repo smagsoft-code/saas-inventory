@@ -2,6 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
+import { platformSupportReader, tenantUserReader } from '../common/context/stock-reader';
 import { inventoryBalances } from '../database/schema';
 import { LocationAuthorizationService } from './location-authorization.service';
 import { ALL_LOCATIONS_SCOPE, locationsScope, scopeToSql, StockScopeUnresolvedError, type StockScope } from './stock-scope';
@@ -130,6 +131,58 @@ describe('LocationAuthorizationService.resolveStockScope', () => {
   it('a lookup failure rejects; it never degrades to the global scope', async () => {
     const { tx } = fakeTx({ fail: new Error('db down') });
     await expect(service.resolveStockScope(tx, 't', 'u')).rejects.toThrow('db down');
+  });
+});
+
+describe('LocationAuthorizationService.resolveStockScope — StockReader (WSR-H6 U-R1)', () => {
+  const service = new LocationAuthorizationService();
+  /** A transaction that fails the test if anything touches it: proves "no tenant-side lookup". */
+  const untouchedTx = new Proxy({}, { get: () => { throw new Error('the transaction must not be used for this reader'); } }) as never;
+  const userReader = tenantUserReader('t', 'user-1');
+  const supportReader = platformSupportReader('t', 'admin-1', 'session-1');
+
+  it('tenant-user: delegates with the real user id — founding Administrador keeps the global scope', async () => {
+    const { tx } = fakeTx({ founderRows: [{ roleId: 'r1' }] });
+    expect(await service.resolveStockScope(tx, 't', userReader)).toEqual({ kind: 'all' });
+    expect(await service.resolveStockScope(tx, 't', userReader, 'loc-1')).toEqual({ kind: 'locations', ids: ['loc-1'] });
+  });
+
+  it('tenant-user: a restricted reader keeps its assignments, an empty set stays explicit, an outside location is 403', async () => {
+    const { tx } = fakeTx({ assignmentRows: [{ locationId: 'a' }] });
+    expect(await service.resolveStockScope(tx, 't', userReader)).toEqual({ kind: 'locations', ids: ['a'] });
+    expect(await service.resolveStockScope(tx, 't', userReader, 'a')).toEqual({ kind: 'locations', ids: ['a'] });
+    await expect(service.resolveStockScope(tx, 't', userReader, 'zzz')).rejects.toThrow(ForbiddenException);
+
+    const { tx: emptyTx } = fakeTx({});
+    expect(await service.resolveStockScope(emptyTx, 't', userReader)).toEqual({ kind: 'locations', ids: [] });
+  });
+
+  it('tenant-user: a lookup failure rejects; it never degrades to the global scope', async () => {
+    const { tx } = fakeTx({ fail: new Error('db down') });
+    await expect(service.resolveStockScope(tx, 't', userReader)).rejects.toThrow('db down');
+  });
+
+  it('platform-support: locations [] (explicit, never all) and the admin id is never looked up as a users.id', async () => {
+    const scope = await service.resolveStockScope(untouchedTx, 't', supportReader);
+    expect(scope).toEqual({ kind: 'locations', ids: [] });
+    expect(scopeToSql(column, scope).kind).toBe('restricted');
+  });
+
+  it('platform-support: an explicit locationId is the same 403 as before, without any lookup', async () => {
+    const error = await service.resolveStockScope(untouchedTx, 't', supportReader, 'loc-1').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).message).toBe('You are not authorized to view data of this location.');
+  });
+
+  it('a reader of another tenant is refused for both variants, before any lookup', async () => {
+    await expect(service.resolveStockScope(untouchedTx, 'other-tenant', userReader)).rejects.toThrow(ForbiddenException);
+    await expect(service.resolveStockScope(untouchedTx, 'other-tenant', supportReader)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('a malformed reader is refused (fail closed), never treated as unrestricted', async () => {
+    for (const bad of [null, undefined, {}, { kind: 'all', tenantId: 't' }, { kind: 'tenant-user', tenantId: 't' }, { kind: 'tenant-user', tenantId: 't', userId: '' }]) {
+      await expect(service.resolveStockScope(untouchedTx, 't', bad as never)).rejects.toThrow(ForbiddenException);
+    }
   });
 });
 

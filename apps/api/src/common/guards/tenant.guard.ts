@@ -6,6 +6,7 @@ import { PlatformSupportSessionsRepository } from '../../auth/repositories/platf
 import { TenantMembershipsRepository } from '../../auth/repositories/tenant-memberships.repository';
 import { TenantsPlatformRepository } from '../../auth/repositories/tenants-platform.repository';
 import { withTenantTransaction } from '../../database/tenant-context';
+import { platformSupportReader, tenantUserReader } from '../context/stock-reader';
 import { IS_PLATFORM_ONLY_KEY } from '../decorators/platform-only.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { loadEffectivePermissions } from '../permissions/load-effective-permissions';
@@ -100,15 +101,21 @@ export class TenantGuard implements CanActivate {
       // write access through the general tenant API; the curated `PlatformSupportController`
       // (its own separate `SupportSessionGuard`) is the only write surface (ADR-0036 §9/§20: never
       // gate support via tenant RBAC, never let SUPPORT_WRITE default to full tenant access).
-      if (request.platformPrincipal && request.method === 'GET') {
+      // WSR-H6 U-R1: a support read-through request carries a platform principal and NO tenant principal; both at once is
+      // an incompatible state (JwtAuthGuard never produces it) and is refused below, before anything is read or assigned.
+      if (request.platformPrincipal && !request.authPrincipal && request.method === 'GET') {
         // WSR-H6 U1: live admin status on every support read-through request (fail closed), before any session read.
         await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId);
         const session = await this.platformSupportSessionsRepository.findActiveForAdmin(
           request.platformPrincipal.adminId,
         );
-        if (session) {
+        // The session row must belong to this very admin (defence in depth: the lookup is already keyed by admin id).
+        if (session && session.platformAdminId === request.platformPrincipal.adminId) {
           const tenant = await this.tenantsPlatformRepository.findById(session.tenantId);
           if (tenant && tenant.status === 'active') {
+            // WSR-H6 U-R1: built from the admin id, the session's tenant and the session id — never from the sentinels of
+            // `tenantContext` below. Built BEFORE any assignment, so a refusal leaves nothing half-set.
+            const reader = platformSupportReader(session.tenantId, request.platformPrincipal.adminId, session.id);
             request.supportSession = {
               supportSessionId: session.id,
               tenantId: session.tenantId,
@@ -131,10 +138,17 @@ export class TenantGuard implements CanActivate {
               // duplicating the full catalog computation TenantGuard has no other reason to do.
               permissions: [],
             };
+            request.stockReader = reader;
             return true;
           }
         }
       }
+      throw new ForbiddenException('No resolvable tenant context.');
+    }
+
+    // WSR-H6 U-R1: a tenant principal and a platform principal on the same request is incompatible (JwtAuthGuard never
+    // produces it). Fail closed before any lookup, so a tenant reader is never built next to a platform identity.
+    if (request.platformPrincipal) {
       throw new ForbiddenException('No resolvable tenant context.');
     }
 
@@ -158,6 +172,8 @@ export class TenantGuard implements CanActivate {
       loadEffectivePermissions(tx, principal.userId),
     );
 
+    // WSR-H6 U-R1: only the verified principal (its `userId` was matched against the membership above) feeds the reader.
+    const reader = tenantUserReader(principal.tenantId, principal.userId);
     request.tenantContext = {
       userId: principal.userId,
       identityId: principal.identityId,
@@ -165,6 +181,7 @@ export class TenantGuard implements CanActivate {
       tenantSlug: principal.tenantSlug,
       permissions,
     };
+    request.stockReader = reader;
     return true;
   }
 }

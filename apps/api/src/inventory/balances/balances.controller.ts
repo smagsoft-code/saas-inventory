@@ -1,7 +1,8 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { PaginatedResult } from '@saas-inventory/types';
-import { CurrentReaderId } from '../../common/decorators/current-reader-id.decorator';
+import type { StockReader } from '../../common/context/stock-reader';
+import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { BalancesService } from './balances.service';
@@ -25,10 +26,10 @@ export class BalancesController {
   @ApiOkResponse({ type: BalanceResponseDto, isArray: true })
   async list(
     @CurrentTenant() tenantId: string,
-    @CurrentReaderId() readerId: string,
+    @CurrentStockReader() reader: StockReader,
     @Query() query: ListBalancesQueryDto,
   ): Promise<PaginatedResult<BalanceResponseDto>> {
-    return this.balancesService.list(tenantId, readerId, query);
+    return this.balancesService.list(tenantId, reader, query);
   }
 
   @Get(':id')
@@ -36,9 +37,9 @@ export class BalancesController {
   @ApiOkResponse({ type: BalanceResponseDto })
   async getById(
     @CurrentTenant() tenantId: string,
-    @CurrentReaderId() readerId: string,
+    @CurrentStockReader() reader: StockReader,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<BalanceResponseDto> {
-    return this.balancesService.getById(tenantId, readerId, id);
+    return this.balancesService.getById(tenantId, reader, id);
   }
 }

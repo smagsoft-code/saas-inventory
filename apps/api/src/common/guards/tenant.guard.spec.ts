@@ -78,6 +78,7 @@ describe('TenantGuard', () => {
   describe('WSR-H6 U1 — live platform-admin status on support read-through requests', () => {
     const SESSION = {
       id: 'session-1',
+      platformAdminId: 'admin-1',
       tenantId: 'tenant-1',
       mode: 'read',
       reason: 'r',
@@ -297,6 +298,156 @@ describe('TenantGuard', () => {
       const { context, reflector } = contextFor(request);
 
       await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
+    });
+  });
+
+  describe('WSR-H6 U-R1 — request.stockReader (option A: built here, once per request)', () => {
+    const SESSION = {
+      id: 'session-1',
+      platformAdminId: 'admin-1',
+      tenantId: 'tenant-9',
+      mode: 'read',
+      reason: 'r',
+      status: 'active',
+      startedAt: new Date('2026-01-01T00:00:00Z'),
+      expiresAt: new Date('2026-01-01T00:30:00Z'),
+    };
+    const TENANT = { id: 'tenant-9', slug: 'globex', status: 'active' };
+
+    beforeEach(() => {
+      vi.mocked(withTenantTransaction).mockClear();
+      vi.mocked(loadEffectivePermissions).mockClear();
+      supportSessionsRepository.findActiveForAdmin.mockResolvedValue(SESSION);
+      tenantsPlatformRepository.findById.mockResolvedValue(TENANT);
+    });
+
+    /** Nothing may be half-assigned after a refusal. */
+    function expectNoAssignment(request: Record<string, unknown>): void {
+      expect(request['stockReader']).toBeUndefined();
+      expect(request['tenantContext']).toBeUndefined();
+      expect(request['supportSession']).toBeUndefined();
+    }
+
+    it('tenant user: builds a tenant-user reader from the verified principal (real user id and tenant), with no scope', async () => {
+      const request: Record<string, unknown> = { authPrincipal: PRINCIPAL, method: 'GET' };
+      const { context, reflector } = contextFor(request);
+
+      await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
+
+      expect(request['stockReader']).toEqual({ kind: 'tenant-user', tenantId: 'tenant-1', userId: 'user-1' });
+      expect(request['stockReader']).not.toHaveProperty('scope');
+      expect(Object.isFrozen(request['stockReader'])).toBe(true);
+    });
+
+    it('a tenant user of any role gets the same tenant-user reader: the founding Administrador is decided later, by resolveStockScope', async () => {
+      vi.mocked(loadEffectivePermissions).mockResolvedValueOnce(['inventory.view', 'inventory.adjust']);
+      const request: Record<string, unknown> = { authPrincipal: PRINCIPAL, method: 'GET' };
+      await buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context);
+      expect(request['stockReader']).toMatchObject({ kind: 'tenant-user' });
+      expect(request['stockReader']).not.toHaveProperty('unrestricted');
+    });
+
+    it('support: builds a platform-support reader with the SESSION tenant, the admin id and the session id', async () => {
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const { context, reflector } = contextFor(request);
+
+      await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
+
+      expect(request['stockReader']).toEqual({ kind: 'platform-support', tenantId: 'tenant-9', adminId: 'admin-1', supportSessionId: 'session-1' });
+      expect(request['stockReader']).not.toHaveProperty('scope');
+    });
+
+    it('support: the admin id is never placed in a users.id field, and the reader does not come from the tenantContext sentinels', async () => {
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      await buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context);
+
+      const reader = request['stockReader'] as Record<string, unknown>;
+      expect(reader).not.toHaveProperty('userId');
+      expect(reader).not.toHaveProperty('identityId');
+      expect(reader['adminId']).toBe('admin-1');
+      // The existing sentinel behaviour of tenantContext is unchanged (pinned elsewhere); the reader is independent of it.
+      expect(request['tenantContext']).toMatchObject({ userId: 'admin-1', identityId: 'admin-1', tenantId: 'tenant-9' });
+      expect(membershipsRepository.findActiveForIdentityAndTenant).not.toHaveBeenCalled();
+    });
+
+    it('support: a session row that does not belong to this admin is refused and nothing is assigned', async () => {
+      supportSessionsRepository.findActiveForAdmin.mockResolvedValue({ ...SESSION, platformAdminId: 'admin-2' });
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+
+      await expect(buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context)).rejects.toThrow('No resolvable tenant context.');
+      expectNoAssignment(request);
+    });
+
+    it('support: a session row without a tenant or an id is refused by the factory and nothing is half-assigned', async () => {
+      for (const broken of [{ ...SESSION, id: '' }, { ...SESSION, tenantId: '' }]) {
+        supportSessionsRepository.findActiveForAdmin.mockResolvedValue(broken);
+        tenantsPlatformRepository.findById.mockResolvedValue(TENANT);
+        const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+
+        await expect(buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context)).rejects.toBeInstanceOf(ForbiddenException);
+        expectNoAssignment(request);
+      }
+    });
+
+    it('both a tenant principal and a platform principal: refused (fail closed), no lookup and no assignment', async () => {
+      for (const method of ['GET', 'POST']) {
+        const request: Record<string, unknown> = { authPrincipal: PRINCIPAL, platformPrincipal: { adminId: 'admin-1' }, method };
+
+        await expect(buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context)).rejects.toThrow('No resolvable tenant context.');
+
+        expectNoAssignment(request);
+      }
+      expect(membershipsRepository.findActiveForIdentityAndTenant).not.toHaveBeenCalled();
+      expect(platformAdminsRepository.findById).not.toHaveBeenCalled();
+      expect(supportSessionsRepository.findActiveForAdmin).not.toHaveBeenCalled();
+    });
+
+    it('an incomplete tenant principal next to a platform principal does not fall into the support branch', async () => {
+      const request: Record<string, unknown> = {
+        authPrincipal: { userId: 'user-1', identityId: '', tenantId: 'tenant-1', tenantSlug: 'acme' },
+        platformPrincipal: { adminId: 'admin-1' },
+        method: 'GET',
+      };
+
+      await expect(buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context)).rejects.toThrow('No resolvable tenant context.');
+      expect(platformAdminsRepository.findById).not.toHaveBeenCalled();
+      expectNoAssignment(request);
+    });
+
+    it('a tenant user whose membership no longer matches gets no reader', async () => {
+      membershipsRepository.findActiveForIdentityAndTenant.mockResolvedValue({ ...ACTIVE_MEMBERSHIP, userId: 'someone-else' });
+      const request: Record<string, unknown> = { authPrincipal: PRINCIPAL, method: 'GET' };
+
+      await expect(buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context)).rejects.toThrow('Tenant access is not active.');
+      expectNoAssignment(request);
+    });
+
+    it('no reader without any principal, for a non-GET platform request, or for an inactive support tenant', async () => {
+      const none: Record<string, unknown> = { method: 'GET' };
+      await expect(buildGuard(contextFor(none).reflector).canActivate(contextFor(none).context)).rejects.toThrow('No resolvable tenant context.');
+      expectNoAssignment(none);
+
+      const post: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'POST' };
+      await expect(buildGuard(contextFor(post).reflector).canActivate(contextFor(post).context)).rejects.toThrow('No resolvable tenant context.');
+      expectNoAssignment(post);
+
+      tenantsPlatformRepository.findById.mockResolvedValue({ ...TENANT, status: 'suspended' });
+      const suspended: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      await expect(buildGuard(contextFor(suspended).reflector).canActivate(contextFor(suspended).context)).rejects.toThrow('No resolvable tenant context.');
+      expectNoAssignment(suspended);
+    });
+
+    it('@Public and @PlatformOnly routes never receive a reader', async () => {
+      const publicRequest: Record<string, unknown> = { authPrincipal: PRINCIPAL, method: 'GET' };
+      await expect(buildGuard(contextFor(publicRequest, { isPublic: true }).reflector).canActivate(contextFor(publicRequest, { isPublic: true }).context)).resolves.toBe(true);
+      expect(publicRequest['stockReader']).toBeUndefined();
+
+      const platformOnly: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      await expect(
+        buildGuard(contextFor(platformOnly, { isPlatformOnly: true }).reflector).canActivate(contextFor(platformOnly, { isPlatformOnly: true }).context),
+      ).resolves.toBe(true);
+      expect(platformOnly['stockReader']).toBeUndefined();
+      expect(platformOnly['tenantContext']).toBeUndefined();
     });
   });
 });
