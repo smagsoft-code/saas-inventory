@@ -375,8 +375,7 @@ autoriza código, pruebas ni cambios de contrato; no modifica P1–P5, V-B, E2, 
 ## Addendum (2026-12-08) — Excepción de alcance propio de las sesiones de soporte (ADR-0036)
 
 **`APROBADO` `[C]`** por el propietario el 2026-12-08: comunicado por el propietario, **sin evidencia primaria preservada** (un `[C]` no es
-una prueba reproducible). Es una decisión de diseño, **no** evidencia de implementación ni de verificación: ninguna parte está
-`IMPLEMENTADO` ni `VERIFICADO`. Este addendum no autoriza código, pruebas, migraciones ni cambios de contrato; no modifica P1–P5, V-B, E2,
+una prueba reproducible). Es una decisión de diseño, **no** evidencia de implementación ni de verificación: salvo la condición previa de U1 (véase «Actualización U1e»), ninguna parte está `IMPLEMENTADO` ni `VERIFICADO`. Este addendum no autoriza código, pruebas, migraciones ni cambios de contrato; no modifica P1–P5, V-B, E2,
 P4, D-U3B-1 a D-U3B-4, el reparto entre `WSR-H6-D1` y `WSR-H6-D2` ni las cuestiones P-A–P-E, y **no queda sujeto a la sección «Fuera de
 alcance»** de este ADR (esa sección no excluye este addendum; tampoco levanta ninguna de las exclusiones de «Aún `PENDIENTE`»). Complementa
 el addendum de la misma fecha en [ADR-0036](0036-tenant-onboarding-and-support.md) («Alcance de
@@ -406,11 +405,11 @@ ni ADR-0036 lo aprobaron como comportamiento. No se constató fuga entre tenants
 - **Tenant y escritura.** El tenant no puede cambiarse mediante parámetros, identificadores, filtros ni datos del cliente, y la excepción no
   concede permisos de escritura (la extensión 7b y toda operación de escritura siguen fuera del alcance de soporte).
 
-### Condición previa y auditoría — implementación `PENDIENTE`
+### Condición previa y auditoría — condición previa `IMPLEMENTADO` en U1 (`NO VERIFICADO`); auditoría `PENDIENTE`
 
 - **Administrador de plataforma habilitado, condición previa de seguridad.** Antes de habilitar este alcance debe comprobarse el estado
   vigente del administrador en cada petición de soporte, fallando cerrado y rechazando o invalidando la sesión activa por el mecanismo de
-  sesiones existente. Detalle y observación técnica en el addendum de ADR-0036. **No está implementado**; queda para la unidad U1.
+  sesiones existente. Detalle y observación técnica en el addendum de ADR-0036. **Implementada en U1** (`IMPLEMENTADO`, `NO VERIFICADO`: ver «Actualización U1e»); esto **no** implementa el alcance `all` de soporte, que sigue pendiente.
 - **Auditoría.** `support.tenant_read` debe distinguir la lectura bajo soporte y registrar el alcance aplicado, sin confundir el `all` de
   soporte con el del Administrador fundador, conservando al administrador de plataforma como actor y sin guardar valores de query. Se
   implementará en una unidad posterior.
@@ -428,6 +427,22 @@ La excepción **no se aplica automáticamente** a superficies o aspectos que req
 - Cualquier superficie de `WSR-H6-D1` que no tenga decisión explícita (por ejemplo, si la ubicación obligatoria de P4 en
   `products-in-stock` rige para soporte). Qué superficies adoptan la excepción lo fija el propietario antes de cada unidad de implementación.
 - Mientras no se decida, **ninguna superficie pendiente cambia su comportamiento actual** (no verificado en ejecución).
+
+### Actualización U1e (2026-12-08) — política aprobada frente a código implementado
+
+Se distinguen cuatro planos; la redacción anterior de este addendum se conserva como histórico del estado previo a U1.
+
+- **Política aprobada — `APROBADO` `[C]`** (sin evidencia primaria preservada): el **Administrador fundador conserva su excepción independiente**; una sesión de soporte
+  válida tiene alcance `all` **solo dentro del tenant de la sesión** (no entre tenants, no un subconjunto configurable), solo por `GET`; la identidad de soporte
+  **no** se resuelve mediante `users.id` ni asignaciones de usuario (`platformPrincipal.adminId` identifica una fila de `platform_admins`); la excepción no amplía
+  el acceso a otros tenants ni modifica `isFoundingAdministrador`.
+- **Código — `IMPLEMENTADO`:** únicamente la **condición previa** de seguridad (comprobación, en cada petición asociada a una sesión de soporte, de que
+  `platform_admins.status` es `active`, fallando cerrado), en los commits `b4a0738`, `69f9b42` y `d0be0a8`. Detalle en la «Actualización U1e» del addendum de
+  [ADR-0036](0036-tenant-onboarding-and-support.md).
+- **Evidencia y verificación — `NO VERIFICADO`:** pruebas unitarias con mocks y `tsc --noEmit`; sin verificación HTTP, de inyección real, PostgreSQL ni RLS.
+- **Todavía `PENDIENTE` (infraestructura del lector):** `@CurrentStockReader()`, la rama explícita de soporte en `resolveStockScope` que concede `all` y el marcador
+  de alcance en `support.tenant_read`; ninguna superficie de stock concede hoy `all` a soporte, y las ya adaptadas al resolutor siguen sin migrarse a ese lector.
+  La política «`all` para soporte» **no está, por tanto, implementada**.
 
 ### Qué no cambia
 

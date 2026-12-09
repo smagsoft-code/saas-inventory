@@ -381,7 +381,7 @@ de la misma fecha en [ADR-0030](0030-authentication-foundation.md). Texto histó
 
 **`APROBADA — DISEÑO` por el propietario el 2026-12-08 `[C]`** (comunicada por el propietario, **sin evidencia primaria preservada**:
 un `[C]` no es una prueba reproducible), exclusivamente de diseño. **No autoriza ni describe código, pruebas, migraciones,
-infraestructura ni despliegue, y nada de lo que sigue está `IMPLEMENTADO` ni `VERIFICADO`.** Texto histórico conservado arriba. Fuente
+infraestructura ni despliegue, y nada de lo que sigue está `IMPLEMENTADO` ni `VERIFICADO`, salvo lo que la sección «Actualización U1e» de este addendum registra como implementado en U1 (y aun eso, no verificado en ejecución).** Texto histórico conservado arriba. Fuente
 normativa de la parte de alcance por ubicación: el addendum de la misma fecha en
 [ADR-0044](0044-stock-reads-respect-location-scope.md) («Excepción de alcance propio de las sesiones de soporte»); ambos addenda se
 leen juntos.
@@ -413,7 +413,7 @@ entre tenants ni escalada de privilegios.
    valor del `adminId`.
 7. `support.tenant_read` registrará el **alcance aplicado** (requisito de auditoría más abajo).
 
-### Condición de seguridad previa: administrador de plataforma habilitado — `APROBADO` `[C]`, implementación `PENDIENTE`
+### Condición de seguridad previa: administrador de plataforma habilitado — `APROBADO` `[C]`; `IMPLEMENTADO` en U1 (`NO VERIFICADO`, véase «Actualización U1e»)
 
 El nuevo alcance **no puede habilitarse** hasta cerrar este hueco:
 
@@ -423,10 +423,9 @@ El nuevo alcance **no puede habilitarse** hasta cerrar este hueco:
   se entiende así: administrador inexistente, con estado distinto de `active` o fallo de la consulta ⇒ la petición se rechaza.
 - Observación técnica del REVIEW (lectura estática, no verificada en ejecución): hoy la rama de soporte de `TenantGuard` comprueba la
   sesión activa y el estado del tenant, pero no `platform_admins.status`, y la verificación del JWT no consulta la base de datos; el estado del
-  administrador solo se comprueba en el inicio de sesión, el refresco y `me`. **Esta condición no está implementada.** Su implementación
-  queda para la unidad U1, con pruebas específicas.
+  administrador solo se comprueba en el inicio de sesión, el refresco y `me`. **Esta descripción corresponde al estado previo a U1** y se conserva como histórico; la condición se implementó en U1 (véase «Actualización U1e»).
 - La misma laguna existe en las rutas curadas de soporte: `SupportSessionGuard` tampoco comprueba `platform_admins.status` (lectura
-  estática, no verificada en ejecución). Este addendum **no decide** si U1 las cubre.
+  estática, no verificada en ejecución). Este addendum **no decidía** si U1 las cubre; el propietario lo resolvió después: **sí las cubre** (véase «Actualización U1e»).
 
 ### Auditoría — requisito `PENDIENTE` de implementación
 
@@ -472,7 +471,47 @@ Esta política **no se extiende por inferencia** a las superficies o aspectos qu
 
 ### Estado
 
-**Política aprobada; implementación pendiente.** Este addendum no describe código escrito para estas decisiones. Según la lectura estática
+**Política aprobada; implementación pendiente, salvo la condición previa implementada en U1 (véase «Actualización U1e» a continuación).** Este addendum no describe código escrito para estas decisiones. Según la lectura estática
 del REVIEW, no existe hoy una rama de soporte en el resolutor de alcance, por lo que las lecturas de stock con alcance por ubicación ya
 adaptadas al resolutor darían a soporte un resultado vacío (`NO VERIFICADO` en ejecución). Las unidades de implementación (U1 en adelante) requieren
 autorización independiente.
+
+### Actualización U1e (2026-12-08) — estado tras U1
+
+Esta sección **actualiza sin reescribir** las afirmaciones anteriores de este addendum («no implementada», «no decide si U1 las cubre»), que se
+conservan como histórico del estado previo a U1. Se separan cuatro planos: **decisión**, **código**, **evidencia ejecutada** y **verificación pendiente**.
+
+**Decisiones posteriores del propietario — `APROBADO` `[C]`** (2026-12-08; comunicadas por el propietario, **sin evidencia primaria preservada**):
+
+- **Perímetro de U1.** Solo las peticiones asociadas a una sesión de soporte. La comprobación del estado del administrador **no se extiende** a toda
+  la API de plataforma. Las demás rutas `@PlatformOnly()` generales (`platform-tenants`, `platform-summary`…) son un problema **independiente** (registro:
+  `F19-PLATFORM-ADMIN-STATUS`). Esto **no modifica ADR-0032** ni amplía la política general de administración de plataforma.
+- **Rutas curadas.** U1 **sí** las cubre (resuelve la duda anterior de este addendum).
+- **`start`** exige `platform_admins.status === 'active'` (exactamente ese valor).
+- **`current` y `end`** siguen permitidos a un administrador deshabilitado: `end` solo reduce el acceso y `current` devuelve metadatos de la propia sesión.
+- **`meAsSupport`** no duplica la comprobación: la autoridad es el guard.
+- El **procedimiento de baja** de un administrador (revocar sus refresh tokens y cerrar sus sesiones de soporte) es independiente y **no está implementado**.
+
+**Código — `IMPLEMENTADO`** (commits locales de `develop`; no se hizo ningún push):
+
+- `b4a0738` — `assertPlatformAdminActive` (`apps/api/src/common/guards/assert-platform-admin-active.ts`): lee `platform_admins.status` mediante
+  `PlatformAdminsRepository.findById` **en cada llamada** (sin caché) y **falla cerrado**: administrador inexistente, estado distinto de `active` o
+  error de la consulta ⇒ el mismo `403` («Platform admin access is not active.»), sin filtrar el error original. Se invoca en la rama de lectura
+  de soporte de `TenantGuard` (`GET` sin JWT de tenant, lo que incluye `GET /auth/me` hacia `meAsSupport`), antes de leer la sesión y el tenant, y en
+  `SupportSessionGuard` (rutas `@RequireSupportSession`, **cualquier método**, tras validar `:tenantId` y antes de leer la sesión). Incluye las pruebas unitarias iniciales.
+- `69f9b42` — corrección de tipado de la spec del helper.
+- `d0be0a8` — `PlatformSupportSessionsService.start`: la comprobación es la **primera** sentencia, antes de consultar el tenant, cerrar la sesión previa,
+  crear la nueva o auditar.
+- `platformPrincipal.adminId` se usa solo como clave de `platform_admins` (y de la sesión de soporte); **no** se interpreta como `users.id`. No hay identidad delegada.
+
+**Evidencia ejecutada.** En las sesiones de trabajo de cada unidad se ejecutaron pruebas unitarias **con mocks** (specs de `TenantGuard`,
+`SupportSessionGuard`, el helper y `PlatformSupportSessionsService`), ESLint sobre los archivos tocados y `tsc --noEmit` de `apps/api`. **El repositorio no
+conserva su salida**, por lo que no es una prueba reproducible desde aquí (`[NV]`); las cifras figuran en el registro, entrada `WSR-H6-U1`.
+
+**Verificación pendiente — `NO VERIFICADO`.** No hay verificación HTTP ni de la inyección de dependencias real, ni contra PostgreSQL, ni de RLS: unas
+pruebas con mocks **no** son evidencia de ello. U1c y la extensión de las rutas curadas tampoco se han comprobado en ejecución.
+
+**Sigue sin implementarse** (trabajo posterior, cada unidad con autorización propia): el alcance `all` de soporte en las lecturas de stock
+(`@CurrentStockReader()` y una rama explícita de soporte en `resolveStockScope`); el marcador de alcance aplicado en `support.tenant_read`; la migración de las
+superficies ya adaptadas al resolutor. **U1 no cambia lo que soporte ve en las lecturas de stock:** con la infraestructura actual seguirían devolviendo un
+resultado vacío (lectura estática del REVIEW, `NO VERIFICADO` en ejecución). Tampoco se resuelven P-A–P-E.

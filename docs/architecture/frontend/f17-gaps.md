@@ -669,6 +669,15 @@ session mode, so this extension adds zero write reach anywhere. A future resourc
 column-level grant) — that half of the original gap is unchanged. See ADR-0036's "`SUPPORT_READ`
 extension" section for the guard-level detail.
 
+**Note (2026-12-08, WSR-H6 / U1e).** "Exactly as an internal user would" predates the location-scope policy of
+[ADR-0044](../../decisions/0044-stock-reads-respect-location-scope.md) and must not be read as covering stock reads that respect the user's
+locations. The approved policy (owner `[C]`; addenda of ADR-0036 and ADR-0044) gives a valid support session scope `all` **inside the session's
+tenant**, `GET` only, separate from the founding Administrador; it is **not implemented**, and until it is those reads would return an empty result to a
+support session (static reading, not run). What is implemented since U1 (`IMPLEMENTADO`, **not verified** beyond unit tests with mocks) is a live
+`platform_admins.status` check on every support-associated request. State and evidence: `WSR-H6-U1` in
+[the pending register](../../roadmap/pending-register.md). Disabled-admin access to the other `@PlatformOnly()` routes is a separate, open item
+(`F19-PLATFORM-ADMIN-STATUS`).
+
 ### `GAP-SA-ADMIN-CRUD`
 `platform_admins` has no CRUD endpoint — only the `seed:platform-admin` script. Managing other
 platform admins from the UI is **future** (ADR: bootstrap vs UI, MFA).
