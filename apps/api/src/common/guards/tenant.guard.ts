@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
+import { PlatformAdminsRepository } from '../../auth/repositories/platform-admins.repository';
 import { PlatformSupportSessionsRepository } from '../../auth/repositories/platform-support-sessions.repository';
 import { TenantMembershipsRepository } from '../../auth/repositories/tenant-memberships.repository';
 import { TenantsPlatformRepository } from '../../auth/repositories/tenants-platform.repository';
@@ -8,6 +9,7 @@ import { withTenantTransaction } from '../../database/tenant-context';
 import { IS_PLATFORM_ONLY_KEY } from '../decorators/platform-only.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { loadEffectivePermissions } from '../permissions/load-effective-permissions';
+import { assertPlatformAdminActive } from './assert-platform-admin-active';
 
 /**
  * "What tenant, and what can you do?" — api.md#request-flow's Tenant Guard. Resolves tenant scope
@@ -64,6 +66,7 @@ export class TenantGuard implements CanActivate {
     private readonly tenantMembershipsRepository: TenantMembershipsRepository,
     private readonly platformSupportSessionsRepository: PlatformSupportSessionsRepository,
     private readonly tenantsPlatformRepository: TenantsPlatformRepository,
+    private readonly platformAdminsRepository: PlatformAdminsRepository,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -98,6 +101,8 @@ export class TenantGuard implements CanActivate {
       // (its own separate `SupportSessionGuard`) is the only write surface (ADR-0036 §9/§20: never
       // gate support via tenant RBAC, never let SUPPORT_WRITE default to full tenant access).
       if (request.platformPrincipal && request.method === 'GET') {
+        // WSR-H6 U1: live admin status on every support read-through request (fail closed), before any session read.
+        await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId);
         const session = await this.platformSupportSessionsRepository.findActiveForAdmin(
           request.platformPrincipal.adminId,
         );

@@ -2,8 +2,10 @@ import { BadRequestException, ForbiddenException, Injectable, type CanActivate, 
 import { Reflector } from '@nestjs/core';
 import { isUUID } from 'class-validator';
 import type { FastifyRequest } from 'fastify';
+import { PlatformAdminsRepository } from '../../auth/repositories/platform-admins.repository';
 import { PlatformSupportSessionsRepository, type SupportSessionMode } from '../../auth/repositories/platform-support-sessions.repository';
 import { SUPPORT_SESSION_MODE_KEY } from '../decorators/require-support-session.decorator';
+import { assertPlatformAdminActive } from './assert-platform-admin-active';
 
 /**
  * ADR-0036 — the second, additional gate every `@RequireSupportSession()` route needs beyond
@@ -25,6 +27,7 @@ export class SupportSessionGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly supportSessionsRepository: PlatformSupportSessionsRepository,
+    private readonly platformAdminsRepository: PlatformAdminsRepository,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -52,6 +55,9 @@ export class SupportSessionGuard implements CanActivate {
     if (!isUUID(tenantId)) {
       throw new BadRequestException('Validation failed (uuid is expected)');
     }
+
+    // WSR-H6 U1: live admin status on every curated support request, any method (fail closed), before the session read.
+    await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId);
 
     const session = await this.supportSessionsRepository.findActiveForAdminAndTenant(request.platformPrincipal.adminId, tenantId);
     if (!session) {

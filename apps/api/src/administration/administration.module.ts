@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { IdentitiesRepository } from '../auth/repositories/identities.repository';
+import { PlatformAdminsRepository } from '../auth/repositories/platform-admins.repository';
 import { PlatformSupportSessionsRepository } from '../auth/repositories/platform-support-sessions.repository';
 import { RolesRepository } from '../auth/repositories/roles.repository';
 import { TenantAdminInvitationsRepository } from '../auth/repositories/tenant-admin-invitations.repository';
@@ -70,6 +71,7 @@ import { TenantSettingsService } from './tenant-settings/tenant-settings.service
     PlatformSupportSessionsService,
     PlatformSupportSessionsRepository,
     SupportSessionGuard,
+    PlatformAdminsRepository, // WSR-H6 U1: SupportSessionGuard's live admin-status check
     TenantsPlatformRepository,
     AuditLogService,
     PlatformAuditLogService,

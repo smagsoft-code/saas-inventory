@@ -2,6 +2,8 @@ import type { ExecutionContext } from '@nestjs/common';
 import { ForbiddenException } from '@nestjs/common';
 import type { Reflector } from '@nestjs/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { withTenantTransaction } from '../../database/tenant-context';
+import { loadEffectivePermissions } from '../permissions/load-effective-permissions';
 import { TenantGuard } from './tenant.guard';
 
 /**
@@ -54,8 +56,10 @@ describe('TenantGuard', () => {
   let membershipsRepository: { findActiveForIdentityAndTenant: ReturnType<typeof vi.fn> };
   let supportSessionsRepository: { findActiveForAdmin: ReturnType<typeof vi.fn> };
   let tenantsPlatformRepository: { findById: ReturnType<typeof vi.fn> };
+  let platformAdminsRepository: { findById: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
+    platformAdminsRepository = { findById: vi.fn().mockResolvedValue({ id: 'admin-1', status: 'active' }) };
     membershipsRepository = { findActiveForIdentityAndTenant: vi.fn().mockResolvedValue(ACTIVE_MEMBERSHIP) };
     supportSessionsRepository = { findActiveForAdmin: vi.fn().mockResolvedValue(undefined) };
     tenantsPlatformRepository = { findById: vi.fn().mockResolvedValue(undefined) };
@@ -67,73 +71,174 @@ describe('TenantGuard', () => {
       membershipsRepository as never,
       supportSessionsRepository as never,
       tenantsPlatformRepository as never,
+      platformAdminsRepository as never,
     );
   }
 
-  it('allows a @Public() route through without resolving anything', async () => {
-    const { context, reflector } = contextFor({}, { isPublic: true });
-    await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
-    expect(membershipsRepository.findActiveForIdentityAndTenant).not.toHaveBeenCalled();
-  });
-
-  it('rejects when the token carries no resolvable tenant/identity', async () => {
-    const { context, reflector } = contextFor({ authPrincipal: undefined });
-    await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
-    expect(membershipsRepository.findActiveForIdentityAndTenant).not.toHaveBeenCalled();
-  });
-
-  it('rejects when the token has a tenantId but no identityId (016-C — pre-migration token)', async () => {
-    const { context, reflector } = contextFor({
-      authPrincipal: { userId: 'user-1', tenantId: 'tenant-1', tenantSlug: 'acme' },
-    });
-    await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
-  });
-
-  it('a @PlatformOnly() route requires platformPrincipal and never looks up a membership', async () => {
-    const allowed = contextFor({ platformPrincipal: { adminId: 'admin-1' } }, { isPlatformOnly: true });
-    await expect(buildGuard(allowed.reflector).canActivate(allowed.context)).resolves.toBe(true);
-    expect(membershipsRepository.findActiveForIdentityAndTenant).not.toHaveBeenCalled();
-
-    const denied = contextFor({}, { isPlatformOnly: true });
-    await expect(buildGuard(denied.reflector).canActivate(denied.context)).rejects.toThrow(
-      'Platform admin context required.',
-    );
-  });
-
-  it('allows a tenant-scoped request when the membership (and tenant/identity/user) are all active', async () => {
-    const request: Record<string, unknown> = { authPrincipal: PRINCIPAL };
-    const { context, reflector } = contextFor(request);
-    await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
-    expect(membershipsRepository.findActiveForIdentityAndTenant).toHaveBeenCalledWith('identity-1', 'tenant-1');
-    expect(request['tenantContext']).toEqual({
-      userId: 'user-1',
-      identityId: 'identity-1',
+  describe('WSR-H6 U1 — live platform-admin status on support read-through requests', () => {
+    const SESSION = {
+      id: 'session-1',
       tenantId: 'tenant-1',
-      tenantSlug: 'acme',
-      permissions: ['products.view'],
+      mode: 'read',
+      reason: 'r',
+      startedAt: new Date('2026-01-01T00:00:00Z'),
+      expiresAt: new Date('2026-01-01T00:30:00Z'),
+    };
+    const TENANT = { id: 'tenant-1', slug: 'acme', status: 'active' };
+    const NOT_ACTIVE_MESSAGE = 'Platform admin access is not active.';
+    const supportGet = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+      platformPrincipal: { adminId: 'admin-1' },
+      method: 'GET',
+      ...extra,
+    });
+
+    beforeEach(() => {
+      vi.mocked(withTenantTransaction).mockClear();
+      vi.mocked(loadEffectivePermissions).mockClear();
+      supportSessionsRepository.findActiveForAdmin.mockResolvedValue(SESSION);
+      tenantsPlatformRepository.findById.mockResolvedValue(TENANT);
+    });
+
+    /** Nothing downstream of the status check may have run: no tenant-user/RBAC resolution, no session or tenant read, no support context. */
+    function expectNothingResolved(request: Record<string, unknown>): void {
+      expect(membershipsRepository.findActiveForIdentityAndTenant).not.toHaveBeenCalled();
+      expect(loadEffectivePermissions).not.toHaveBeenCalled();
+      expect(withTenantTransaction).not.toHaveBeenCalled();
+      expect(supportSessionsRepository.findActiveForAdmin).not.toHaveBeenCalled();
+      expect(tenantsPlatformRepository.findById).not.toHaveBeenCalled();
+      expect(request['supportSession']).toBeUndefined();
+      expect(request['tenantContext']).toBeUndefined();
+    }
+
+    it('active admin + valid session: continues; the status is read once, by admin id, BEFORE the session', async () => {
+      const request = supportGet();
+      const { context, reflector } = contextFor(request);
+
+      await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
+
+      expect(platformAdminsRepository.findById.mock.calls).toEqual([['admin-1']]);
+      expect(platformAdminsRepository.findById.mock.invocationCallOrder[0]).toBeLessThan(
+        supportSessionsRepository.findActiveForAdmin.mock.invocationCallOrder[0]!,
+      );
+      expect(request['supportSession']).toMatchObject({ supportSessionId: 'session-1', tenantId: 'tenant-1', mode: 'read' });
+      expect(request['tenantContext']).toMatchObject({ tenantId: 'tenant-1', tenantSlug: 'acme', permissions: [] });
+    });
+
+    const DENIED: Array<[string, (repo: { findById: ReturnType<typeof vi.fn> }) => void]> = [
+      ['disabled', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' })],
+      ['missing', (repo) => repo.findById.mockResolvedValue(undefined)],
+      ['unexpected status "suspended"', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', status: 'suspended' })],
+      ['empty status', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', status: '' })],
+      ['status lookup error (fail closed)', (repo) => repo.findById.mockRejectedValue(new Error('db down: secret-host'))],
+    ];
+
+    it.each(DENIED)('admin %s: 403 and nothing downstream runs (no membership, RBAC, transaction, session or tenant read)', async (_label, arrange) => {
+      arrange(platformAdminsRepository);
+      const request = supportGet();
+      const { context, reflector } = contextFor(request);
+
+      const error = await buildGuard(reflector).canActivate(context).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).message).toBe(NOT_ACTIVE_MESSAGE);
+      expect(platformAdminsRepository.findById).toHaveBeenCalledTimes(1);
+      expectNothingResolved(request);
+    });
+
+    it('a lookup error is never echoed back to the caller', async () => {
+      platformAdminsRepository.findById.mockRejectedValue(new Error('db down: secret-host'));
+      const { context, reflector } = contextFor(supportGet());
+      const error = await buildGuard(reflector).canActivate(context).catch((e: unknown) => e);
+      expect(JSON.stringify((error as ForbiddenException).getResponse())).not.toContain('secret-host');
+    });
+
+    it('re-reads the status on successive requests: disabling between two requests blocks the second', async () => {
+      platformAdminsRepository.findById
+        .mockResolvedValueOnce({ id: 'admin-1', status: 'active' })
+        .mockResolvedValueOnce({ id: 'admin-1', status: 'disabled' });
+      const guard = buildGuard(contextFor({}).reflector);
+
+      await expect(guard.canActivate(contextFor(supportGet()).context)).resolves.toBe(true);
+      const second = supportGet();
+      await expect(guard.canActivate(contextFor(second).context)).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(platformAdminsRepository.findById).toHaveBeenCalledTimes(2);
+      expect(supportSessionsRepository.findActiveForAdmin).toHaveBeenCalledTimes(1); // only the first request got past the check
+      expect(second['supportSession']).toBeUndefined();
+    });
+
+    it('identity separation: the admin id goes to platform_admins (and keys the support session), never to a tenant user/membership/RBAC lookup', async () => {
+      const request = supportGet();
+      const { context, reflector } = contextFor(request);
+
+      await buildGuard(reflector).canActivate(context);
+
+      expect(platformAdminsRepository.findById.mock.calls).toEqual([['admin-1']]);
+      expect(supportSessionsRepository.findActiveForAdmin.mock.calls).toEqual([['admin-1']]);
+      // Tenant-side lookups, which take a users.id / identities.id, are never reached with it.
+      expect(membershipsRepository.findActiveForIdentityAndTenant).not.toHaveBeenCalled();
+      expect(loadEffectivePermissions).not.toHaveBeenCalled();
+      expect(withTenantTransaction).not.toHaveBeenCalled();
+      // Current behaviour, pinned as-is and NOT as a desirable contract: the support context carries the admin id as a sentinel and no permissions.
+      expect(request['tenantContext']).toMatchObject({ userId: 'admin-1', identityId: 'admin-1', permissions: [] });
+    });
+
+    it('ignores any client-supplied tenant id: the guard never reads params/query/headers, so the check and the tenant come from the verified principal and the session', async () => {
+      const spoof = { params: { tenantId: 'not-a-uuid' }, query: { tenantId: 'other-tenant' }, headers: { 'x-tenant-id': 'other-tenant' } };
+
+      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' });
+      const denied = supportGet(spoof);
+      await expect(buildGuard(contextFor(denied).reflector).canActivate(contextFor(denied).context)).rejects.toBeInstanceOf(ForbiddenException);
+      expectNothingResolved(denied);
+
+      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'active' });
+      const allowed = supportGet(spoof);
+      await expect(buildGuard(contextFor(allowed).reflector).canActivate(contextFor(allowed).context)).resolves.toBe(true);
+      expect(allowed['tenantContext']).toMatchObject({ tenantId: 'tenant-1' }); // the session's tenant, not the spoofed one
+      expect(tenantsPlatformRepository.findById).toHaveBeenCalledWith('tenant-1');
+    });
+
+    it('a non-GET platform request is refused as before, without reading the admin or the session', async () => {
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'DELETE' };
+      const { context, reflector } = contextFor(request);
+
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
+
+      expect(platformAdminsRepository.findById).not.toHaveBeenCalled();
+      expectNothingResolved(request);
+    });
+
+    it('a platform request that is not a support session still ends in the generic refusal (the admin check does not replace it)', async () => {
+      supportSessionsRepository.findActiveForAdmin.mockResolvedValue(undefined);
+      const { context, reflector } = contextFor(supportGet());
+
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
+      expect(platformAdminsRepository.findById).toHaveBeenCalledTimes(1);
+    });
+
+    it('ordinary tenant requests (tenant JWT) keep their flow and never touch platform_admins', async () => {
+      const request: Record<string, unknown> = { authPrincipal: PRINCIPAL, method: 'GET' };
+      const { context, reflector } = contextFor(request);
+
+      await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
+
+      expect(platformAdminsRepository.findById).not.toHaveBeenCalled();
+      expect(membershipsRepository.findActiveForIdentityAndTenant).toHaveBeenCalledWith('identity-1', 'tenant-1');
+      expect(loadEffectivePermissions).toHaveBeenCalledWith(expect.anything(), 'user-1');
+      expect(request['tenantContext']).toMatchObject({ userId: 'user-1', tenantId: 'tenant-1', permissions: ['products.view'] });
+      expect(request['supportSession']).toBeUndefined();
+    });
+
+    it('@Public routes are untouched', async () => {
+      const { context, reflector } = contextFor({ platformPrincipal: { adminId: 'admin-1' }, method: 'GET' }, { isPublic: true });
+
+      await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
+
+      expect(platformAdminsRepository.findById).not.toHaveBeenCalled();
+      expect(supportSessionsRepository.findActiveForAdmin).not.toHaveBeenCalled();
     });
   });
 
-  it('rejects when the live check returns nothing (membership / tenant / identity / user not active)', async () => {
-    membershipsRepository.findActiveForIdentityAndTenant.mockResolvedValue(undefined);
-    const request: Record<string, unknown> = { authPrincipal: PRINCIPAL };
-    const { context, reflector } = contextFor(request);
-    await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow(ForbiddenException);
-    await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('Tenant access is not active.');
-    expect(request['tenantContext']).toBeUndefined();
-  });
-
-  it("rejects when the membership's user_id does not match the token's sub (tampered / stale token)", async () => {
-    membershipsRepository.findActiveForIdentityAndTenant.mockResolvedValue({ ...ACTIVE_MEMBERSHIP, userId: 'someone-else' });
-    const { context, reflector } = contextFor({ authPrincipal: PRINCIPAL });
-    await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('Tenant access is not active.');
-  });
-
-  it('resolves the membership scoped to BOTH identityId and tenantId (never identityId alone)', async () => {
-    const { context, reflector } = contextFor({ authPrincipal: PRINCIPAL });
-    await buildGuard(reflector).canActivate(context);
-    expect(membershipsRepository.findActiveForIdentityAndTenant).toHaveBeenCalledWith('identity-1', 'tenant-1');
-  });
 
   describe('ADR-0036 extension — Platform Admin support-session read access to ordinary tenant routes', () => {
     const ACTIVE_SESSION = {

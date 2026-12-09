@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
+import { PlatformAdminsRepository } from '../auth/repositories/platform-admins.repository';
 import { PlatformSupportSessionsRepository } from '../auth/repositories/platform-support-sessions.repository';
 import { TenantMembershipsRepository } from '../auth/repositories/tenant-memberships.repository';
 import { TenantsPlatformRepository } from '../auth/repositories/tenants-platform.repository';
@@ -36,6 +37,8 @@ import { ObjectStorageService } from './storage/object-storage.service';
     // depend only on PLATFORM_DATABASE, same convention as TenantMembershipsRepository above.
     PlatformSupportSessionsRepository,
     TenantsPlatformRepository,
+    // WSR-H6 U1 — the same branch re-reads `platform_admins.status` on every support request.
+    PlatformAdminsRepository,
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: TenantGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },
