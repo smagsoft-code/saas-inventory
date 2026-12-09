@@ -465,3 +465,18 @@ se aplica **solo** a `GET /inventory/balances`, `GET /inventory/balances/:id` y 
 Evidencia: unitaria con mocks, heredada del APPLY (162/162 pruebas, ESLint y ambos `tsc` en verde); la integración `ISO-SUP-18` corregida no se ejecutó. `NO VERIFICADO`: PostgreSQL/RLS,
 aislamiento entre tenants, integración HTTP/DI. **Sigue `PENDIENTE`:** el resto de las superficies de `WSR-H6-D1` (kardex, `products-in-stock`, exportaciones, transferencias, catálogo
 y las demás, con sus decisiones propias), la verificación de integración, y las decisiones P-A–P-E. El ADR no cambia de estado: U-R2 no está completa.
+
+### Actualización U-R2 (2026-12-09) — criterio de cierre técnico cumplido
+
+Sustituye, como histórico (no se edita), el «U-R2 no está completa» y el «`NO VERIFICADO`» de la actualización anterior, **solo para las tres rutas y los casos ejecutados**.
+
+- **Decisión del propietario — `APROBADO` `[C]`** (sin evidencia primaria preservada): U-R2 se cierra técnicamente con (1) la lectura tenant-wide de soporte en `GET /inventory/balances`
+  (lista y detalle) y `GET /reports/movements-summary`, y (2) la verificación de integración satisfactoria de: aislamiento entre tenants; autorización por ubicación; ubicaciones
+  inactivas, eliminadas y de otro tenant; auditoría y continuidad del colector; flujo HTTP/DI con proveedores reales.
+- **Implementación — `IMPLEMENTADO`:** commit `4f04e83fca6834e7010fad95ed5c4bc707051da9`.
+- **Verificación — `VERIFICADO`** (ejecución local contra PostgreSQL 16.15 desechable; pruebas en el commit `0bdd6931b7e69853b11e2cd8c0592d7c922a25fc`): cifras, cobertura y
+  ubicación de la evidencia solo en el [registro de pendientes](../roadmap/pending-register.md), entrada `WSR-H6-LOCATION-SCOPE`. La evidencia no está publicada ni proviene de CI.
+- **Límites:** se ejecutaron nueve archivos de integración, una sola vez (no la suite completa ni CI); la lectura de soporte sin filtro incluye hoy el stock de ubicaciones
+  eliminadas (cambiarlo requiere una decisión de producto; no es una regla de este ADR); no se cubrió un tenant suspendido durante soporte.
+- **No cambia:** las demás superficies de `WSR-H6-D1`, la extensión 7b, `WSR-H6-D2` y P-A–P-E quedan fuera de U-R2. No se cierran `WSR-H6`, `GAP-INV-LOCATION-SCOPE` ni FASE 19,
+  y el apartado «Estado» de este ADR no se edita.
