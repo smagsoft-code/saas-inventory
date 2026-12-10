@@ -170,7 +170,9 @@ export class RolesService {
       const before = await this.loadWithPermissions(tx, tenantId, roleId);
 
       const ownRoleIds = await this.rolesRepository.roleIdsForUser(tx, tenantId, actorId);
-      if (ownRoleIds.includes(roleId)) {
+      // Compare against the loaded row's id, never the URL text: `ParseUUIDPipe` accepts upper case and PostgreSQL matches it,
+      // while `ownRoleIds` come back from the database in canonical lower case.
+      if (ownRoleIds.includes(before.id)) {
         throw new ForbiddenException({
           code: 'ROLE_SELF_PERMISSION_ESCALATION',
           message: 'You cannot modify the permissions of a role currently assigned to yourself.',

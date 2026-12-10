@@ -202,7 +202,9 @@ export class UsersService {
     dto: UpdateUserDto,
     meta: AuditMeta,
   ): Promise<UserResponseDto> {
-    const isSelf = actorId === targetUserId;
+    // Case-insensitive on purpose: `ParseUUIDPipe` accepts upper case and PostgreSQL matches it to the same row, so a plain
+    // string comparison would let a caller reach their own row without being recognised as themselves.
+    const isSelf = actorId.toLowerCase() === targetUserId.toLowerCase();
 
     // §16/§21: self-administration never extends to security-relevant fields, independent of
     // whatever permissions the caller happens to hold — this is a structural block, not a

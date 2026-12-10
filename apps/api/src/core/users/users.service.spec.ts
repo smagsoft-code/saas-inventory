@@ -85,6 +85,26 @@ describe('UsersService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
+    it.each([
+      ['role', 'lower case', { roleId: SOME_ROLE.id }, (id: string) => id],
+      ['role', 'upper case', { roleId: SOME_ROLE.id }, (id: string) => id.toUpperCase()],
+      ['status', 'lower case', { status: 'disabled' as const }, (id: string) => id],
+      ['status', 'upper case', { status: 'disabled' as const }, (id: string) => id.toUpperCase()],
+    ])('rejects changing their own %s when their id is sent in %s, touching nothing', async (_field, _case, dto, format) => {
+      const { service, usersRepository, rolesRepository } = buildService();
+      const ownId = '0192aaaa-bbbb-7ccc-8ddd-eeeeffff0001';
+      // The rows resolve, so without the guard the writes below would really be reached.
+      usersRepository.findById.mockResolvedValue({ ...EXISTING_USER, id: ownId });
+      usersRepository.updateProfile.mockResolvedValue({ ...EXISTING_USER, id: ownId });
+      rolesRepository.findByIdForShare.mockResolvedValue(SOME_ROLE);
+
+      await expect(
+        service.update(TENANT_ID, ownId, ['core.users.update', 'core.roles.assign'], format(ownId), dto, META),
+      ).rejects.toThrow('You cannot change your own status or role.');
+      expect(usersRepository.updateProfile).not.toHaveBeenCalled();
+      expect(rolesRepository.setUserRole).not.toHaveBeenCalled();
+    });
+
     it('allows a user to change their own fullName', async () => {
       const { service, usersRepository, rolesRepository } = buildService();
       usersRepository.findById.mockResolvedValue({ ...EXISTING_USER, id: ACTOR_ID });
