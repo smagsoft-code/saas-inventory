@@ -1213,6 +1213,35 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 - **Evidence.** None executed for this entry. No test would currently demonstrate it; a real-HTTP run with a disabled admin would need a disposable PostgreSQL that has not been authorized.
 - **Related:** `WSR-H6-U1`; [ADR-0032](../decisions/0032-platform-admin-authentication.md) (not edited); [ADR-0036](../decisions/0036-tenant-onboarding-and-support.md).
 
+### H-UUID *(new, 2026-12-09 — `open`; `IMPLEMENTADO` · `COMMIT LOCAL`; tests run on identical content, not on this commit; closure not declared; security defect)*
+
+- **Status:** `open`. The fix is implemented and committed locally. **Not run in CI, not closed** (publication and closure are owner decisions). Severity: **not assigned** (pending the owner's decision; the review proposed high).
+- **Problem `[V]`:** two self-modification guards compared a client-supplied UUID as text. The same id written with different letter case was not recognised as the caller's own, while PostgreSQL matched the same row. The caller needed the permission of the route; no cross-tenant effect was found.
+- **Fix `[V]`** — commit `6b82ba2ecc3f937b365011f2214899adf70ac0c6` (`security(core): make self-modification guards independent of UUID letter case`), local `develop`, 5 files (2 services, 3 test files), +342 −2:
+  - own role's permissions (ADR-0034 guard, `roles.service.ts`): compared against the id of the loaded row (`before.id`);
+  - own user's role or status (`users.service.ts`): both ids normalised to lower case before comparing.
+- **Relation between the tests and this commit `[V]`:** the tests below ran on the change before this commit existed. The SHA-256 recorded by that run for the five files match the five files of `6b82ba2` byte for byte. **They have not been run again on `6b82ba2`** or on any later `HEAD`.
+- **Local test evidence `[V]`** (run by the assistant and its output read, 2026-12-09). PostgreSQL 16.15 in a disposable, isolated cluster; Node 24.19.0 (`.github/workflows/ci.yml` sets Node 20). **This is not a CI run.**
+  - integration: **70/70**, 5 files (the new `isolation-self-modification-uuid-case` plus four existing users/roles suites), 0 skipped;
+  - unit: **23/23** (`roles.service.spec.ts`, `users.service.spec.ts`);
+  - negative control, with the two services as before the fix: both routes answered `200` to the caller's own id written in upper case (the defect, reproduced), and **3** unit tests failed. The new integration file failed 12 of 14; beyond the two direct failures, later ones are not independent evidence (the successful attempt changes the shared test user): the mixed-case attempts, for example, answered `403` for that reason, so they do not show the defect by themselves.
+- **Evidence location — local only, outside the repository; not published:** `C:\Users\<you>\saas-inventory-evidence\huuid-final-20261210T011553Z-7a9fae76`; SHA-256 of its `run-report.txt`: `a831a2cdccbe7e40aa50663ef10fec2aa5d21b956a8f805818a6ce0ee6061938`. The tests are in the repository and can be re-run against a disposable PostgreSQL.
+- **Other checks:** ESLint on the five files and `tsc` (application and tests) were **reported as passing** by the implementation session; **no preserved artifact**, so they cannot be checked independently; not repeated on `6b82ba2`. `git diff --check` over `6b82ba2` reported no errors.
+- **Secret scan:** `6b82ba2` was created with `git cherry-pick`, which does not invoke the `pre-commit` hook, so **the hook did not run for this commit**.
+- **Reviews:** a final read-only review of the same content answered `PASS WITH LIMITATIONS`.
+- **Limitations:**
+  - CI has not run on this commit;
+  - minor test weaknesses: the three legitimate role-change cases write the same permission set, so after the first one the stored-row check does not by itself prove a write; the cross-tenant before/after comparisons do not assert a non-empty starting state; in a failing run the persisted-effect assertions after the first failure do not execute; the status-change response message is not asserted, and the unit tests do not cover a mixed-case id;
+  - some response fields still differ with the id's letter case (no effect on authorization);
+  - whether the defect was ever used was **not checked** `[NV]`; the search for other guards of this kind was by pattern, not exhaustive.
+- **Publication:** not published when this was written (2026-12-09; read from local refs, no `fetch`). Publishing is a separate, express owner action.
+- **Related:** [ADR-0034](../decisions/0034-role-permission-self-escalation-prevention.md) (not edited).
+
+### F19-SEC-RESERVED-01 *(new, 2026-12-09 — `open`; reserved security item; severity not assigned)*
+
+- **Status:** `open`. Reserved security item whose detail is kept outside the repository (owner decision, 2026-12-09 `[C]`). Severity: **not assigned**.
+- **FASE 19:** it stays open and, under the existing criteria of [roadmap.md](roadmap.md) ("Cierre de FASE 19 y criterios de entrada a FASE 20"), blocks like every other open FASE 19 item. This entry grants **no exception, waiver or accepted risk** and changes no criterion.
+
 ## B. Notifications / n8n
 
 ### GAP-NOTIF-RETRY-BACKEND
