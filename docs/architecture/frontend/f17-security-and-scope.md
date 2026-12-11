@@ -64,6 +64,11 @@ A **business-authorization** control (which of the tenant's *own* locations a us
 | `S-SALES-HISTORY` / `S-ORDER-DETAIL` | **`orders.location_id` exists but the list is NOT location-scoped** | [`GAP-ORDERS-LOCATION`](f17-gaps.md#gap-orders-location) — **decision needed:** should order visibility be location-scoped? |
 | Catalog, Customers, Users, Settings, QR, Approvals | **No** | tenant-scoped only |
 
+*Clarification 2026-12-10 (code reading, not a test):* the general statement above does **not** cover the transfer
+actions `approve` and `cancel`: neither has a **location check of its own**, and the `S-TRF-*` row does not list them.
+See item P-D of [ADR-0044](../../decisions/0044-stock-reads-respect-location-scope.md). This note approves no control and
+does not change that item's status.
+
 ## 4. Permission matrix (per screen)
 
 | Screen | View permission | Mutate permission(s) |
@@ -80,7 +85,7 @@ A **business-authorization** control (which of the tenant's *own* locations a us
 | `S-INV-ADJUST` | `inventory.view` | `inventory.adjust` + location auth |
 | `S-WH-*` | `warehouses.view` | `warehouses.manage` |
 | `S-LOC-*` | `locations.view` | `locations.manage` |
-| `S-TRF-LIST` / `S-TRF-DETAIL` | `inventory.view` | `inventory.transfers.request` (create), `.approve` (approve/cancel), `.dispatch` (prepare/dispatch), `.receive` (receive) + location auth |
+| `S-TRF-LIST` / `S-TRF-DETAIL` | `inventory.view` | `inventory.transfers.request` (create), `.approve` (approve/cancel), `.dispatch` (prepare/dispatch), `.receive` (receive) + location auth (this mention does **not** cover approve/cancel — [§3 clarification](#3-location-scope-adr-0024--which-screens-honour-it)) |
 | `S-SALE-NEW` | `sales.carts.manage` | `sales.carts.manage`, `sales.orders.create` (checkout), `pricing.discount.request` (approval) |
 | `S-CUST-*` | `sales.customers.view` | `sales.customers.manage` |
 | `S-SALES-HISTORY` / `S-ORDER-DETAIL` | `sales.orders.view` | `sales.orders.create` (confirm), `sales.orders.cancel` (cancel) |
