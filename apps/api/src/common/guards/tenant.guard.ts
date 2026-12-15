@@ -7,6 +7,7 @@ import { TenantMembershipsRepository } from '../../auth/repositories/tenant-memb
 import { TenantsPlatformRepository } from '../../auth/repositories/tenants-platform.repository';
 import { withTenantTransaction } from '../../database/tenant-context';
 import { platformSupportReader, tenantUserReader } from '../context/stock-reader';
+import { ALLOW_INACTIVE_PLATFORM_ADMIN_KEY } from '../decorators/allow-inactive-platform-admin.decorator';
 import { IS_PLATFORM_ONLY_KEY } from '../decorators/platform-only.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { loadEffectivePermissions } from '../permissions/load-effective-permissions';
@@ -38,7 +39,9 @@ import { assertPlatformAdminActive } from './assert-platform-admin-active';
  * `tenantContext`, no `loadEffectivePermissions` call, no permission catalog lookup. This is what
  * rule 13 of this phase means by "never protect platform operations with the tenant
  * PermissionsGuard" — there is nothing for that guard to check on these requests in the first
- * place, by construction.
+ * place, by construction. Since the ADR-0032 addendum of 2026-12-15 (F19-PLATFORM-ADMIN-STATUS) this
+ * branch does read ONE thing: `platform_admins.status`, fresh on every request and fail-closed
+ * (only `active` continues), unless the handler carries the AllowInactivePlatformAdmin marker.
  *
  * PROMPT 011-A: tenant scope is resolved from the verified token, but *whether that scope is
  * currently allowed to operate* is not a token claim — it is read fresh from `tenants.status` on
@@ -88,6 +91,16 @@ export class TenantGuard implements CanActivate {
     if (isPlatformOnly) {
       if (!request.platformPrincipal) {
         throw new ForbiddenException('Platform admin context required.');
+      }
+      // ADR-0032 addendum 2026-12-15 (F19-PLATFORM-ADMIN-STATUS): live admin status on EVERY @PlatformOnly request,
+      // fail closed (missing row / non-active / read error -> 403), before CSRF, interceptors and any handler, so a
+      // rejection creates no context and no side effect. The only waiver is the explicit handler-level marker (never
+      // the class, never a path comparison); it waives this status check and nothing else.
+      const allowInactive = this.reflector.getAllAndOverride<boolean>(ALLOW_INACTIVE_PLATFORM_ADMIN_KEY, [
+        context.getHandler(),
+      ]);
+      if (!allowInactive) {
+        await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId);
       }
       return true;
     }

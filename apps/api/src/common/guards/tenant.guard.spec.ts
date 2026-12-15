@@ -1,6 +1,8 @@
 import type { ExecutionContext } from '@nestjs/common';
 import { ForbiddenException } from '@nestjs/common';
 import type { Reflector } from '@nestjs/core';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { withTenantTransaction } from '../../database/tenant-context';
 import { loadEffectivePermissions } from '../permissions/load-effective-permissions';
@@ -23,21 +25,37 @@ vi.mock('../permissions/load-effective-permissions', () => ({
   loadEffectivePermissions: vi.fn().mockResolvedValue(['products.view']),
 }));
 
+const HANDLER = Symbol('handler');
+const CLASS = Symbol('class');
+
 function contextFor(
   request: Record<string, unknown>,
-  flags: { isPublic?: boolean; isPlatformOnly?: boolean } = {},
+  flags: {
+    isPublic?: boolean;
+    isPlatformOnly?: boolean;
+    /** `@AllowInactivePlatformAdmin()` present on the handler. */
+    allowInactiveOnHandler?: boolean;
+    /** The same marker present on the controller class only — it must be IGNORED (handler-only read). */
+    allowInactiveOnClass?: boolean;
+  } = {},
 ): { context: ExecutionContext; reflector: Reflector } {
   const reflector = {
-    getAllAndOverride: (key: string) => {
+    getAllAndOverride: (key: string, targets: unknown[] = []) => {
       if (key === 'isPublic') return flags.isPublic ?? false;
       if (key === 'isPlatformOnly') return flags.isPlatformOnly ?? false;
+      if (key === 'allowInactivePlatformAdmin') {
+        // Faithful to Reflect metadata lookup: the marker is only "seen" on the targets the guard actually asks for.
+        const seenOnHandler = flags.allowInactiveOnHandler === true && targets.includes(HANDLER);
+        const seenOnClass = flags.allowInactiveOnClass === true && targets.includes(CLASS);
+        return seenOnHandler || seenOnClass ? true : undefined;
+      }
       return undefined;
     },
   } as unknown as Reflector;
   const context = {
     switchToHttp: () => ({ getRequest: () => request }),
-    getHandler: () => undefined,
-    getClass: () => undefined,
+    getHandler: () => HANDLER,
+    getClass: () => CLASS,
   } as unknown as ExecutionContext;
   return { context, reflector };
 }
@@ -446,8 +464,156 @@ describe('TenantGuard', () => {
       await expect(
         buildGuard(contextFor(platformOnly, { isPlatformOnly: true }).reflector).canActivate(contextFor(platformOnly, { isPlatformOnly: true }).context),
       ).resolves.toBe(true);
+      // ADR-0032 addendum 2026-12-15: the branch no longer "returns immediately" — it reads the admin status first.
+      expect(platformAdminsRepository.findById.mock.calls).toEqual([['admin-1']]);
       expect(platformOnly['stockReader']).toBeUndefined();
       expect(platformOnly['tenantContext']).toBeUndefined();
+    });
+  });
+
+  describe('ADR-0032 addendum 2026-12-15 — live platform-admin status on @PlatformOnly routes (F19-PLATFORM-ADMIN-STATUS, B1a)', () => {
+    function platformRequest(method = 'GET'): Record<string, unknown> {
+      return { platformPrincipal: { adminId: 'admin-1' }, method };
+    }
+
+    function expectNothingCreated(request: Record<string, unknown>): void {
+      expect(request['tenantContext']).toBeUndefined();
+      expect(request['supportSession']).toBeUndefined();
+      expect(request['stockReader']).toBeUndefined();
+      expect(request['authPrincipal']).toBeUndefined();
+    }
+
+    it('an ACTIVE admin continues, and the status is read once, by admin id, before the guard answers', async () => {
+      const request = platformRequest();
+      const { context, reflector } = contextFor(request, { isPlatformOnly: true });
+
+      await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
+
+      expect(platformAdminsRepository.findById.mock.calls).toEqual([['admin-1']]);
+      expectNothingCreated(request);
+    });
+
+    it.each(['disabled', 'suspended', 'inactive', 'pending', ''])('status %j -> 403, nothing created', async (status) => {
+      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status });
+      const request = platformRequest('POST');
+      const { context, reflector } = contextFor(request, { isPlatformOnly: true });
+
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(platformAdminsRepository.findById).toHaveBeenCalledTimes(1);
+      expectNothingCreated(request);
+    });
+
+    it('an admin that no longer exists -> 403, nothing created', async () => {
+      platformAdminsRepository.findById.mockResolvedValue(undefined);
+      const request = platformRequest();
+      const { context, reflector } = contextFor(request, { isPlatformOnly: true });
+
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+
+      expectNothingCreated(request);
+    });
+
+    it('a read error fails CLOSED with the same generic 403 and never leaks the cause', async () => {
+      platformAdminsRepository.findById.mockRejectedValue(new Error('db down: secret-host'));
+      const request = platformRequest();
+      const { context, reflector } = contextFor(request, { isPlatformOnly: true });
+
+      const outcome = buildGuard(reflector).canActivate(context);
+
+      await expect(outcome).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(outcome).rejects.toThrow('Platform admin access is not active.');
+      await expect(outcome).rejects.not.toThrow('secret-host');
+      expectNothingCreated(request);
+    });
+
+    it('the status is read FRESH on every request (a disabled admin loses access on the very next call)', async () => {
+      platformAdminsRepository.findById
+        .mockResolvedValueOnce({ id: 'admin-1', status: 'active' })
+        .mockResolvedValueOnce({ id: 'admin-1', status: 'disabled' });
+      const first = contextFor(platformRequest(), { isPlatformOnly: true });
+      const second = contextFor(platformRequest(), { isPlatformOnly: true });
+
+      await expect(buildGuard(first.reflector).canActivate(first.context)).resolves.toBe(true);
+      await expect(buildGuard(second.reflector).canActivate(second.context)).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(platformAdminsRepository.findById).toHaveBeenCalledTimes(2);
+    });
+
+    it('a request without a platform principal is refused as before and the admin is not read', async () => {
+      const request: Record<string, unknown> = { method: 'GET' };
+      const { context, reflector } = contextFor(request, { isPlatformOnly: true });
+
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('Platform admin context required.');
+
+      expect(platformAdminsRepository.findById).not.toHaveBeenCalled();
+    });
+
+    describe('the explicit handler-level marker @AllowInactivePlatformAdmin() (POST support-sessions/current/end only)', () => {
+      it('on the HANDLER: a non-active admin is allowed through WITHOUT the status being read', async () => {
+        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' });
+        const request = platformRequest('POST');
+        const { context, reflector } = contextFor(request, { isPlatformOnly: true, allowInactiveOnHandler: true });
+
+        await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
+
+        expect(platformAdminsRepository.findById).not.toHaveBeenCalled();
+        expectNothingCreated(request);
+      });
+
+      it('the marker waives ONLY the status check: no platform principal is still refused', async () => {
+        const request: Record<string, unknown> = { method: 'POST' };
+        const { context, reflector } = contextFor(request, { isPlatformOnly: true, allowInactiveOnHandler: true });
+
+        await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('Platform admin context required.');
+      });
+
+      it('on the CLASS only: IGNORED, the status check still applies (a class marker can never open every route)', async () => {
+        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' });
+        const request = platformRequest('POST');
+        const { context, reflector } = contextFor(request, { isPlatformOnly: true, allowInactiveOnClass: true });
+
+        await expect(buildGuard(reflector).canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+
+        expect(platformAdminsRepository.findById).toHaveBeenCalledTimes(1);
+      });
+
+      it('without the marker, the same non-active admin on the same route is refused (control for the waiver)', async () => {
+        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' });
+        const { context, reflector } = contextFor(platformRequest('POST'), { isPlatformOnly: true });
+
+        await expect(buildGuard(reflector).canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+      });
+    });
+
+    describe('where the marker is used (static, database-free)', () => {
+      const SRC_ROOT = join(__dirname, '..', '..');
+
+      function sourceFiles(dir: string): string[] {
+        return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) return sourceFiles(full);
+          return entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts') ? [full] : [];
+        });
+      }
+
+      it('is applied as a decorator in exactly ONE place: the handler of POST support-sessions/current/end', () => {
+        const users = sourceFiles(SRC_ROOT).filter((file) => readFileSync(file, 'utf8').includes('@AllowInactivePlatformAdmin('));
+        expect(users.map((file) => relative(SRC_ROOT, file).replaceAll('\\', '/'))).toEqual([
+          'administration/platform-support/platform-support-sessions.controller.ts',
+        ]);
+
+        const source = readFileSync(users[0] as string, 'utf8');
+        expect(source.match(/@AllowInactivePlatformAdmin\(\)/g)).toHaveLength(1);
+        // Directly above the end handler, never above `start`, `current` or the class.
+        expect(source).toMatch(/@AllowInactivePlatformAdmin\(\)\s*\n\s*@Post\('support-sessions\/current\/end'\)/);
+      });
+
+      it('is read from the handler only, never from the class', () => {
+        const guardSource = readFileSync(join(SRC_ROOT, 'common', 'guards', 'tenant.guard.ts'), 'utf8');
+        expect(guardSource).toMatch(/ALLOW_INACTIVE_PLATFORM_ADMIN_KEY,\s*\[\s*context\.getHandler\(\)\s*,?\s*\]/);
+        expect(guardSource).not.toMatch(/ALLOW_INACTIVE_PLATFORM_ADMIN_KEY,\s*\[[^\]]*getClass/);
+      });
     });
   });
 });

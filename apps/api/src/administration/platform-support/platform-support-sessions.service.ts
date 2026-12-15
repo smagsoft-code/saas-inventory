@@ -41,7 +41,7 @@ export class PlatformSupportSessionsService {
     // WSR-H6 U1c (ADR-0036 addendum): the live admin-status check is the FIRST thing `start` does — before the tenant
     // lookup and before any mutation (ending the previous session, creating the new one, writing audit rows), so an
     // inactive admin with a still-valid platform JWT cannot leave a session row or audit trail behind. `meta.actorId`
-    // is a `platform_admins.id` here, never a `users.id`. `current`/`end` are deliberately NOT gated (owner decision D3).
+    // is a `platform_admins.id` here, never a `users.id`. Since the ADR-0032 addendum of 2026-12-15 `TenantGuard` also checks the status on every `@PlatformOnly()` route; only `end` is waived (explicit marker), `current` is gated.
     await assertPlatformAdminActive(this.platformAdminsRepository, meta.actorId);
 
     const tenant = await this.tenantsPlatformRepository.findById(tenantId);

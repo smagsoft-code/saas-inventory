@@ -105,3 +105,56 @@ by tenant RBAC.**
   multi-tenancy.md already flagged — this phase's platform-admin identity has no mechanism to
   assume a tenant user's session, by construction (a platform token never carries a `tenantId`, and
   `TenantGuard` never resolves one from it).
+
+## Addendum 2026-12-15 — live admin-status check on `@PlatformOnly()` routes (`F19-PLATFORM-ADMIN-STATUS`, FASE 19 B1a)
+
+*Addendum, not a rewrite: the Decision above stays as written and is read together with this section. Where this section
+differs from point 4 of the Decision, this section governs from the date shown.*
+
+**Origin and authority.** Decision of the owner communicated in the working session of 2026-12-15 `[C]` (no primary
+evidence preserved; 2026-12-15 is the date of recording). It resolves the remedy question left open by
+`F19-PLATFORM-ADMIN-STATUS` in the [pending register](../roadmap/pending-register.md), which recorded that the
+`@PlatformOnly()` branch only required a `platformPrincipal` and that `platform_admins.status` was read only at login,
+refresh and `GET /platform/auth/me`.
+
+**What changes with respect to point 4 of the Decision.** The `@PlatformOnly()` branch of `TenantGuard` no longer
+"returns immediately". After checking that a `platformPrincipal` exists, it reads `platform_admins.status` for that
+`adminId` **on every request** (no cache, never the JWT) through the existing `assertPlatformAdminActive` helper.
+
+1. **Only `active` continues.** A missing admin row, any status other than `active`, or any error while reading it
+   ends in the same generic `403`. The check fails closed.
+2. **Where it runs.** Inside `TenantGuard`, which is global and runs before the CSRF guard, `PermissionsGuard`,
+   interceptors and pipes. A rejected request therefore creates no `tenantContext`, reaches no controller, and produces
+   no read-audit row or any other effect.
+3. **Scope.** Every `@PlatformOnly()` route: `platform/tenants` (including the admin-invitation routes),
+   `platform/summary`, `platform/support-sessions` (`start`, `current`) and the curated `platform/.../support`
+   routes. `login`, `refresh` and `logout` are `@Public()` and never reach this branch; they keep their own status
+   checks.
+4. **One explicit exception.** `POST /platform/support-sessions/current/end` stays allowed for a non-active admin, so
+   that an admin who has been disabled can still end their own support session. The exception is an explicit marker
+   (`@AllowInactivePlatformAdmin()`), read from the **handler only** — never from the class, so a marker on a controller
+   cannot silently open all its routes — and never a comparison of route paths. The exception waives **only** the
+   status check: a verified access token, a `platformPrincipal`, CSRF and every other control still apply.
+5. **`GET /platform/support-sessions/current` is not exempt.** This supersedes, for that route only, the sentence of
+   [ADR-0036](0036-tenant-onboarding-and-support.md), section «Actualización U1e (2026-12-08)», that kept `current` and
+   `end` allowed to a disabled admin; the exemption of `end` is kept. (Code comments that call that exemption "decision
+   D3" use a label that does not match ADR-0036, where D3 refers to ADR-0043; the reference to follow is U1e.) ADR-0036
+   is not edited by this addendum; the point is recorded here, and a one-line pointer from ADR-0036 is left to the
+   documentary reconciliation block.
+
+**Not changed, and out of scope.** No session-version mechanism, no change of token lifetimes, no change to the tenant
+branch or to the support read-through branch (which already check the status). The administrative disable flow (`B1b`:
+who may disable an admin, revoking refresh tokens, closing open support sessions) is **separate and not decided here**.
+Until it exists, a disabled admin's open support session row stays `active` until it expires or is ended, although every
+use of it is already refused; and existing refresh tokens are not revoked, although `refresh` already refuses a
+non-active admin. If an admin is re-enabled, those refresh tokens and an unexpired open support session become usable
+again without re-authentication; and the still-`active` session row may keep showing in listings or banners although
+its use is refused. Both belong to `B1b`.
+
+**Consequences.** One primary-key read of `platform_admins` per platform request (low-volume surface). A disabled admin
+now receives `403` instead of continuing to operate until the access token expires (~15 minutes by default).
+`GET /platform/auth/me` and the curated support routes check the status again in their own layer; that redundancy is
+kept as defence in depth and is not removed by this addendum.
+
+**Status of evidence.** This addendum records a design decision. Whether the implementation and its tests exist and what
+was run are recorded in the pending register and the commit that implements it, not here.

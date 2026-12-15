@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
 import type { PlatformPrincipal } from '../../common/context/request-context';
+import { AllowInactivePlatformAdmin } from '../../common/decorators/allow-inactive-platform-admin.decorator';
 import { CurrentPlatformAdmin } from '../../common/decorators/current-platform-admin.decorator';
 import { PlatformOnly } from '../../common/decorators/platform-only.decorator';
 import type { SupportSessionRow } from '../../auth/repositories/platform-support-sessions.repository';
@@ -49,6 +50,9 @@ export class PlatformSupportSessionsController {
     return toResponse(session);
   }
 
+  // ADR-0032 addendum 2026-12-15: the ONLY route that waives the live admin-status check, so a non-active admin can
+  // still end their own support session. `GET support-sessions/current` is NOT exempt.
+  @AllowInactivePlatformAdmin()
   @Post('support-sessions/current/end')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SupportSessionResponseDto })
