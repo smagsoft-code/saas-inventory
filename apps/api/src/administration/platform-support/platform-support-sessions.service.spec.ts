@@ -11,6 +11,10 @@ const ACTOR = '0190a2c4-7b1e-7c3a-9f10-2d4e5f607183';
 const TENANT = '0190a2c4-7b1e-7c3a-9f10-2d4e5f607182';
 const NOT_ACTIVE_MESSAGE = 'Platform admin access is not active.';
 const META = { actorId: ACTOR, correlationId: 'corr-1', ipAddress: '203.0.113.7' };
+// B1b: the admin's credentials epoch and the `cv` claim a valid token carries (equal).
+const EPOCH = new Date('2026-12-15T12:00:00.123Z');
+const CV = EPOCH.getTime();
+const ACTIVE_ROW = { id: ACTOR, status: 'active', credentialsValidSince: EPOCH };
 
 const SESSION = {
   id: 'session-new',
@@ -22,6 +26,7 @@ const SESSION = {
   startedAt: new Date('2026-01-01T00:00:00Z'),
   expiresAt: new Date('2026-01-01T00:30:00Z'),
   endedAt: null,
+  credentialsValidSince: EPOCH,
 };
 const PREVIOUS = { ...SESSION, id: 'session-old', tenantId: 'other-tenant', status: 'ended' };
 
@@ -34,15 +39,18 @@ function build() {
   };
   const tenantsPlatformRepository = { findById: vi.fn().mockResolvedValue({ id: TENANT, status: 'active' }) };
   const platformAuditLogService = { record: vi.fn().mockResolvedValue(undefined) };
-  const platformAdminsRepository = { findById: vi.fn().mockResolvedValue({ id: ACTOR, status: 'active' }) };
+  const tx = { marker: 'tx' };
+  const platformAdminsRepository = { findById: vi.fn().mockResolvedValue(ACTIVE_ROW), lockForShare: vi.fn().mockResolvedValue(ACTIVE_ROW) };
+  const platformDb = { transaction: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)) };
   const service = new PlatformSupportSessionsService(
     sessionsRepository as never,
     tenantsPlatformRepository as never,
     platformAuditLogService as never,
     platformAdminsRepository as never,
     { supportSessionTtlSeconds: 1800 } as never,
+    platformDb as never,
   );
-  return { service, sessionsRepository, tenantsPlatformRepository, platformAuditLogService, platformAdminsRepository };
+  return { service, tx, platformDb, sessionsRepository, tenantsPlatformRepository, platformAuditLogService, platformAdminsRepository };
 }
 
 describe('PlatformSupportSessionsService.start — WSR-H6 U1c live admin status', () => {
@@ -59,13 +67,15 @@ describe('PlatformSupportSessionsService.start — WSR-H6 U1c live admin status'
   }
 
   it('active admin: ends the previous session, creates the new one and audits both, in that order', async () => {
-    const result = await m.service.start(TENANT, 'write', 'checking a ticket', META);
+    const result = await m.service.start(TENANT, 'write', 'checking a ticket', META, CV);
 
     expect(result).toBe(SESSION);
-    expect(m.sessionsRepository.endActiveForAdmin.mock.calls).toEqual([[ACTOR]]);
+    expect(m.sessionsRepository.endActiveForAdmin.mock.calls).toEqual([[ACTOR, m.tx]]); // inside the transaction
     expect(m.sessionsRepository.create).toHaveBeenCalledWith(
-      expect.objectContaining({ platformAdminId: ACTOR, tenantId: TENANT, mode: 'write', reason: 'checking a ticket' }),
+      expect.objectContaining({ platformAdminId: ACTOR, tenantId: TENANT, mode: 'write', reason: 'checking a ticket', credentialsValidSince: EPOCH }),
+      m.tx,
     );
+    expect(m.platformAdminsRepository.lockForShare).toHaveBeenCalledWith(m.tx, ACTOR);
     expect(m.platformAuditLogService.record.mock.calls.map(([e]) => (e as { actionCode: string }).actionCode)).toEqual([
       'support_session.ended',
       'support_session.started',
@@ -74,12 +84,12 @@ describe('PlatformSupportSessionsService.start — WSR-H6 U1c live admin status'
   });
 
   it('the status lookup receives exactly meta.actorId (a platform_admins id, never reinterpreted)', async () => {
-    await m.service.start(TENANT, 'read', 'r', META);
+    await m.service.start(TENANT, 'read', 'r', META, CV);
     expect(m.platformAdminsRepository.findById.mock.calls).toEqual([[ACTOR]]);
   });
 
   it('the status check is the first thing start does: it precedes the tenant lookup and every mutation', async () => {
-    await m.service.start(TENANT, 'write', 'r', META);
+    await m.service.start(TENANT, 'write', 'r', META, CV);
     const statusAt = m.platformAdminsRepository.findById.mock.invocationCallOrder[0]!;
     for (const later of [
       m.tenantsPlatformRepository.findById,
@@ -92,17 +102,17 @@ describe('PlatformSupportSessionsService.start — WSR-H6 U1c live admin status'
   });
 
   const INACTIVE: Array<[string, (repo: { findById: ReturnType<typeof vi.fn> }) => void]> = [
-    ['disabled', (repo) => repo.findById.mockResolvedValue({ id: ACTOR, status: 'disabled' })],
+    ['disabled', (repo) => repo.findById.mockResolvedValue({ id: ACTOR, credentialsValidSince: EPOCH, status: 'disabled' })],
     ['missing', (repo) => repo.findById.mockResolvedValue(undefined)],
-    ['unexpected status "suspended"', (repo) => repo.findById.mockResolvedValue({ id: ACTOR, status: 'suspended' })],
-    ['empty status', (repo) => repo.findById.mockResolvedValue({ id: ACTOR, status: '' })],
+    ['unexpected status "suspended"', (repo) => repo.findById.mockResolvedValue({ id: ACTOR, credentialsValidSince: EPOCH, status: 'suspended' })],
+    ['empty status', (repo) => repo.findById.mockResolvedValue({ id: ACTOR, credentialsValidSince: EPOCH, status: '' })],
     ['status lookup error (fail closed)', (repo) => repo.findById.mockRejectedValue(new Error('db down: secret-host'))],
   ];
 
   it.each(INACTIVE)('admin %s: the same 403, and no tenant lookup, no session ended or created, no audit', async (_label, arrange) => {
     arrange(m.platformAdminsRepository);
 
-    const error = await m.service.start(TENANT, 'write', 'r', META).catch((e: unknown) => e);
+    const error = await m.service.start(TENANT, 'write', 'r', META, CV).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ForbiddenException);
     expect((error as ForbiddenException).message).toBe(NOT_ACTIVE_MESSAGE);
@@ -112,15 +122,15 @@ describe('PlatformSupportSessionsService.start — WSR-H6 U1c live admin status'
 
   it('a lookup error is never echoed back to the caller', async () => {
     m.platformAdminsRepository.findById.mockRejectedValue(new Error('db down: secret-host'));
-    const error = await m.service.start(TENANT, 'write', 'r', META).catch((e: unknown) => e);
+    const error = await m.service.start(TENANT, 'write', 'r', META, CV).catch((e: unknown) => e);
     expect(JSON.stringify((error as ForbiddenException).getResponse())).not.toContain('secret-host');
   });
 
   it('inactive admin + nonexistent tenant: the admin 403 wins and the tenant is not even looked up (no 404)', async () => {
-    m.platformAdminsRepository.findById.mockResolvedValue({ id: ACTOR, status: 'disabled' });
+    m.platformAdminsRepository.findById.mockResolvedValue({ id: ACTOR, credentialsValidSince: EPOCH, status: 'disabled' });
     m.tenantsPlatformRepository.findById.mockResolvedValue(undefined);
 
-    const error = await m.service.start(TENANT, 'write', 'r', META).catch((e: unknown) => e);
+    const error = await m.service.start(TENANT, 'write', 'r', META, CV).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ForbiddenException);
     expect(error).not.toBeInstanceOf(NotFoundException);
@@ -130,7 +140,7 @@ describe('PlatformSupportSessionsService.start — WSR-H6 U1c live admin status'
   it('active admin + nonexistent tenant: still the existing 404, before any mutation (behaviour unchanged)', async () => {
     m.tenantsPlatformRepository.findById.mockResolvedValue(undefined);
 
-    await expect(m.service.start(TENANT, 'write', 'r', META)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(m.service.start(TENANT, 'write', 'r', META, CV)).rejects.toBeInstanceOf(NotFoundException);
 
     expect(m.sessionsRepository.endActiveForAdmin).not.toHaveBeenCalled();
     expect(m.sessionsRepository.create).not.toHaveBeenCalled();
@@ -138,14 +148,58 @@ describe('PlatformSupportSessionsService.start — WSR-H6 U1c live admin status'
 
   it('re-reads the status on every start: disabling between two starts blocks the second', async () => {
     m.platformAdminsRepository.findById
-      .mockResolvedValueOnce({ id: ACTOR, status: 'active' })
-      .mockResolvedValueOnce({ id: ACTOR, status: 'disabled' });
+      .mockResolvedValueOnce({ id: ACTOR, credentialsValidSince: EPOCH, status: 'active' })
+      .mockResolvedValueOnce({ id: ACTOR, credentialsValidSince: EPOCH, status: 'disabled' });
 
-    await expect(m.service.start(TENANT, 'read', 'r', META)).resolves.toBe(SESSION);
-    await expect(m.service.start(TENANT, 'read', 'r', META)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(m.service.start(TENANT, 'read', 'r', META, CV)).resolves.toBe(SESSION);
+    await expect(m.service.start(TENANT, 'read', 'r', META, CV)).rejects.toBeInstanceOf(ForbiddenException);
 
     expect(m.platformAdminsRepository.findById).toHaveBeenCalledTimes(2);
     expect(m.sessionsRepository.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PlatformSupportSessionsService.start — B1b: the authoritative check is under FOR SHARE, inside the transaction', () => {
+  let m: ReturnType<typeof build>;
+  beforeEach(() => {
+    m = build();
+  });
+
+  it.each([
+    ['disabled by a disable that committed after the early check', { ...ACTIVE_ROW, status: 'disabled' }],
+    ['row gone', undefined],
+    ['epoch moved (re-enable / password change) after the early check', { ...ACTIVE_ROW, credentialsValidSince: new Date(CV + 1) }],
+  ])('admin %s: 403 and NO session is ended or created, no audit', async (_label, lockedRow) => {
+    m.platformAdminsRepository.lockForShare.mockResolvedValue(lockedRow);
+    const error = await m.service.start(TENANT, 'write', 'r', META, CV).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect(m.platformAdminsRepository.lockForShare).toHaveBeenCalledTimes(1);
+    expect(m.sessionsRepository.endActiveForAdmin).not.toHaveBeenCalled();
+    expect(m.sessionsRepository.create).not.toHaveBeenCalled();
+    expect(m.platformAuditLogService.record).not.toHaveBeenCalled();
+  });
+
+  it('a token without the epoch claim, or with a stale one, is refused before the transaction is even opened', async () => {
+    for (const cv of [undefined, CV - 1]) {
+      const error = await m.service.start(TENANT, 'read', 'r', META, cv).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ForbiddenException);
+    }
+    expect(m.platformDb.transaction).not.toHaveBeenCalled();
+    expect(m.sessionsRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('ending the previous session and creating the new one use the SAME transaction handle as the lock', async () => {
+    await m.service.start(TENANT, 'read', 'r', META, CV);
+    expect(m.platformDb.transaction).toHaveBeenCalledTimes(1);
+    expect(m.platformAdminsRepository.lockForShare.mock.invocationCallOrder[0]).toBeLessThan(m.sessionsRepository.endActiveForAdmin.mock.invocationCallOrder[0]!);
+    expect(m.sessionsRepository.endActiveForAdmin.mock.invocationCallOrder[0]).toBeLessThan(m.sessionsRepository.create.mock.invocationCallOrder[0]!);
+  });
+
+  it('the audit rows are written AFTER the transaction (best effort, as before), never inside it', async () => {
+    m.platformAuditLogService.record.mockImplementation(async () => {
+      throw new Error('audit down');
+    });
+    await expect(m.service.start(TENANT, 'read', 'r', META, CV)).resolves.toBe(SESSION);
   });
 });
 
@@ -153,7 +207,7 @@ describe('PlatformSupportSessionsService.current / end — still allowed for a d
   let m: ReturnType<typeof build>;
   beforeEach(() => {
     m = build();
-    m.platformAdminsRepository.findById.mockResolvedValue({ id: ACTOR, status: 'disabled' });
+    m.platformAdminsRepository.findById.mockResolvedValue({ id: ACTOR, credentialsValidSince: EPOCH, status: 'disabled' });
   });
 
   it('endCurrent closes the admin\'s own session and audits it, without reading the admin status', async () => {

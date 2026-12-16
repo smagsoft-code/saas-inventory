@@ -5,6 +5,7 @@ import type { FastifyRequest } from 'fastify';
 import { PlatformAdminsRepository } from '../../auth/repositories/platform-admins.repository';
 import { PlatformSupportSessionsRepository, type SupportSessionMode } from '../../auth/repositories/platform-support-sessions.repository';
 import { SUPPORT_SESSION_MODE_KEY } from '../decorators/require-support-session.decorator';
+import { epochMatches } from '../../auth/platform-admin-lifecycle/platform-admin-lifecycle.core';
 import { assertPlatformAdminActive } from './assert-platform-admin-active';
 
 /**
@@ -57,10 +58,11 @@ export class SupportSessionGuard implements CanActivate {
     }
 
     // WSR-H6 U1: live admin status on every curated support request, any method (fail closed), before the session read.
-    await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId);
+    const admin = await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId, request.platformPrincipal.credentialsVersion);
 
     const session = await this.supportSessionsRepository.findActiveForAdminAndTenant(request.platformPrincipal.adminId, tenantId);
-    if (!session) {
+    // B1b: a session started under an older credentials epoch (before a disable / re-enable / password change) is never valid.
+    if (!session || !epochMatches(session.credentialsValidSince, admin.credentialsValidSince)) {
       throw new ForbiddenException('No active support session for this tenant. Start one from the tenant detail page.');
     }
     if (requiredMode === 'write' && session.mode !== 'write') {

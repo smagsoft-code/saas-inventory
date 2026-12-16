@@ -31,6 +31,8 @@ export interface TenantRequestContext extends AuthPrincipal {
  * `authPrincipal` on the same request. */
 export interface PlatformPrincipal {
   adminId: string;
+  /** B1b: the `cv` claim of the verified platform access token (`undefined` when the token carries none, which is never valid). */
+  credentialsVersion?: number | undefined;
 }
 
 /** ADR-0036 — set by `SupportSessionGuard` once a live `platform_support_sessions` row is

@@ -100,6 +100,8 @@ export const platformAdminRefreshTokens = pgTable('platform_admin_refresh_tokens
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   userAgent: text('user_agent'),
   ipAddress: inet('ip_address'),
+  /** B1b: the `platform_admins.credentials_valid_since` this token was issued under. NULL (rows issued before B1b) is never valid. */
+  credentialsValidSince: timestamp('credentials_valid_since', { withTimezone: true }),
 }, (t) => [
   foreignKey({
     name: 'platform_admin_refresh_tokens_admin_fk',

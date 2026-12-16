@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { PLATFORM_DATABASE } from '../../database/database.module';
 import type { PlatformDatabase } from '../../database/platform-client';
 import { platformSupportSessions } from '../../database/schema';
+import type { PlatformExecutor } from '../platform-admin-lifecycle/platform-admin-lifecycle.core';
 
 export type SupportSessionMode = 'read' | 'write';
 
@@ -16,6 +17,8 @@ export interface SupportSessionRow {
   startedAt: Date;
   expiresAt: Date;
   endedAt: Date | null;
+  /** B1b: the admin's `credentials_valid_since` when the session started. NULL (a row from before B1b) is never valid. */
+  credentialsValidSince: Date | null;
 }
 
 /**
@@ -34,8 +37,8 @@ export class PlatformSupportSessionsRepository {
    * none), so starting a new session on a different tenant never collides with it instead of
    * erroring (ADR-0036 §17: one live support context per platform admin, enforced by superseding,
    * not by rejecting the new request). */
-  async endActiveForAdmin(platformAdminId: string): Promise<SupportSessionRow | undefined> {
-    const [row] = await this.platformDb
+  async endActiveForAdmin(platformAdminId: string, executor?: PlatformExecutor): Promise<SupportSessionRow | undefined> {
+    const [row] = await (executor ?? this.platformDb)
       .update(platformSupportSessions)
       .set({ status: 'ended', endedAt: new Date() })
       .where(and(eq(platformSupportSessions.platformAdminId, platformAdminId), eq(platformSupportSessions.status, 'active')))
@@ -43,15 +46,19 @@ export class PlatformSupportSessionsRepository {
     return row;
   }
 
-  async create(values: {
-    id: string;
-    platformAdminId: string;
-    tenantId: string;
-    mode: SupportSessionMode;
-    reason: string;
-    expiresAt: Date;
-  }): Promise<SupportSessionRow> {
-    const [row] = await this.platformDb.insert(platformSupportSessions).values({ ...values, status: 'active' }).returning();
+  async create(
+    values: {
+      id: string;
+      platformAdminId: string;
+      tenantId: string;
+      mode: SupportSessionMode;
+      reason: string;
+      expiresAt: Date;
+      credentialsValidSince: Date;
+    },
+    executor?: PlatformExecutor,
+  ): Promise<SupportSessionRow> {
+    const [row] = await (executor ?? this.platformDb).insert(platformSupportSessions).values({ ...values, status: 'active' }).returning();
     if (!row) {
       throw new Error('Support session insert did not return a row.');
     }

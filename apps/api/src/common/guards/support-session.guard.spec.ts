@@ -16,6 +16,9 @@ import { SupportSessionGuard } from './support-session.guard';
  */
 const TENANT = '0190a2c4-7b1e-7c3a-9f10-2d4e5f607182';
 const ADMIN = '0190a2c4-7b1e-7c3a-9f10-2d4e5f607183';
+// B1b: the admin's credentials epoch and the `cv` claim a valid token carries (equal).
+const EPOCH = new Date('2026-12-15T12:00:00.123Z');
+const EPOCH_MS = EPOCH.getTime();
 const NOT_ACTIVE_MESSAGE = 'Platform admin access is not active.';
 
 interface BuildOptions {
@@ -31,13 +34,13 @@ function build(opts: BuildOptions) {
   const find = vi.fn().mockResolvedValue(opts.session);
   const adminFind = opts.adminError
     ? vi.fn().mockRejectedValue(opts.adminError)
-    : vi.fn().mockResolvedValue('admin' in opts ? opts.admin : { id: ADMIN, status: 'active' });
+    : vi.fn().mockResolvedValue('admin' in opts ? opts.admin : { id: ADMIN, credentialsValidSince: EPOCH, status: 'active' });
   const repo = { findActiveForAdminAndTenant: find } as unknown as PlatformSupportSessionsRepository;
   const reflector = { getAllAndOverride: vi.fn().mockReturnValue(opts.mode) } as unknown as Reflector;
   const guard = new SupportSessionGuard(reflector, repo, { findById: adminFind } as never);
   const context = (tenantId: string | undefined): { context: ExecutionContext; request: Record<string, unknown> } => {
     const request: Record<string, unknown> = { params: tenantId === undefined ? {} : { tenantId }, method: opts.method ?? 'GET' };
-    if (opts.principal !== false) request['platformPrincipal'] = { adminId: ADMIN };
+    if (opts.principal !== false) request['platformPrincipal'] = { adminId: ADMIN, credentialsVersion: EPOCH_MS };
     const ctx = {
       getHandler: () => undefined,
       getClass: () => undefined,
@@ -61,7 +64,7 @@ describe('SupportSessionGuard — :tenantId validation (GAP-F19-PARSE-UUID)', ()
   });
 
   it('a malformed :tenantId wins over a disabled admin: 400, not 403, and the admin is still not read', async () => {
-    const { guard, adminFind, find, context } = build({ mode: 'write', admin: { id: ADMIN, status: 'disabled' } });
+    const { guard, adminFind, find, context } = build({ mode: 'write', admin: { id: ADMIN, credentialsValidSince: EPOCH, status: 'disabled' } });
     await expect(guard.canActivate(context('not-a-uuid').context)).rejects.toBeInstanceOf(BadRequestException);
     expect(adminFind).not.toHaveBeenCalled();
     expect(find).not.toHaveBeenCalled();
@@ -99,7 +102,7 @@ describe('SupportSessionGuard — :tenantId validation (GAP-F19-PARSE-UUID)', ()
   });
 
   it('a live session is returned as before', async () => {
-    const session = { id: 's1', tenantId: TENANT, mode: 'read', reason: 'r', startedAt: new Date(), expiresAt: new Date(Date.now() + 1000) };
+    const session = { id: 's1', tenantId: TENANT, credentialsValidSince: EPOCH, mode: 'read', reason: 'r', startedAt: new Date(), expiresAt: new Date(Date.now() + 1000) };
     const { guard, context } = build({ mode: 'read', session });
     const { context: ctx, request } = context(TENANT);
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
@@ -108,7 +111,7 @@ describe('SupportSessionGuard — :tenantId validation (GAP-F19-PARSE-UUID)', ()
 });
 
 describe('SupportSessionGuard — WSR-H6 U1 live platform-admin status on curated routes', () => {
-  const session = { id: 's1', tenantId: TENANT, mode: 'write', reason: 'r', startedAt: new Date(), expiresAt: new Date(Date.now() + 1000) };
+  const session = { id: 's1', tenantId: TENANT, credentialsValidSince: EPOCH, mode: 'write', reason: 'r', startedAt: new Date(), expiresAt: new Date(Date.now() + 1000) };
 
   it('active admin + live write session on a PATCH route: continues; the status is read once, by admin id, BEFORE the session', async () => {
     const { guard, find, adminFind, context } = build({ mode: 'write', method: 'PATCH', session });
@@ -133,10 +136,10 @@ describe('SupportSessionGuard — WSR-H6 U1 live platform-admin status on curate
   });
 
   const DENIED: Array<[string, Partial<BuildOptions>]> = [
-    ['disabled', { admin: { id: ADMIN, status: 'disabled' } }],
+    ['disabled', { admin: { id: ADMIN, credentialsValidSince: EPOCH, status: 'disabled' } }],
     ['missing', { admin: undefined }],
-    ['unexpected status "suspended"', { admin: { id: ADMIN, status: 'suspended' } }],
-    ['empty status', { admin: { id: ADMIN, status: '' } }],
+    ['unexpected status "suspended"', { admin: { id: ADMIN, credentialsValidSince: EPOCH, status: 'suspended' } }],
+    ['empty status', { admin: { id: ADMIN, credentialsValidSince: EPOCH, status: '' } }],
     ['status lookup error (fail closed)', { adminError: new Error('db down: secret-host') }],
   ];
 
@@ -166,14 +169,14 @@ describe('SupportSessionGuard — WSR-H6 U1 live platform-admin status on curate
   });
 
   it('a disabled admin gets the admin refusal, not the "no active support session" one (the check precedes the session read)', async () => {
-    const { guard, context } = build({ mode: 'write', session: undefined, admin: { id: ADMIN, status: 'disabled' } });
+    const { guard, context } = build({ mode: 'write', session: undefined, admin: { id: ADMIN, credentialsValidSince: EPOCH, status: 'disabled' } });
     await expect(guard.canActivate(context(TENANT).context)).rejects.toThrow(NOT_ACTIVE_MESSAGE);
   });
 
   it('re-reads the status on every request: disabling between two requests blocks the second', async () => {
     const { guard, find, adminFind, context } = build({ mode: 'write', method: 'PATCH', session });
     adminFind.mockReset();
-    adminFind.mockResolvedValueOnce({ id: ADMIN, status: 'active' }).mockResolvedValueOnce({ id: ADMIN, status: 'disabled' });
+    adminFind.mockResolvedValueOnce({ id: ADMIN, credentialsValidSince: EPOCH, status: 'active' }).mockResolvedValueOnce({ id: ADMIN, credentialsValidSince: EPOCH, status: 'disabled' });
 
     await expect(guard.canActivate(context(TENANT).context)).resolves.toBe(true);
     const second = context(TENANT);
@@ -208,6 +211,29 @@ describe('SupportSessionGuard — WSR-H6 U1 live platform-admin status on curate
     const { guard, find, adminFind, context } = build({ mode: 'write', session });
     await expect(guard.canActivate(context(undefined).context)).rejects.toThrow('Route is missing :tenantId.');
     expect(adminFind).not.toHaveBeenCalled();
+    expect(find).not.toHaveBeenCalled();
+  });
+});
+
+describe('SupportSessionGuard — B1b credentials epoch', () => {
+  const live = (credentialsValidSince: Date | null) => ({ id: 's1', tenantId: TENANT, credentialsValidSince, mode: 'write', reason: 'r', startedAt: new Date(), expiresAt: new Date(Date.now() + 1000) });
+
+  it.each([
+    ['an older epoch (the session survived a disable / re-enable)', new Date(EPOCH_MS - 1)],
+    ['a newer epoch', new Date(EPOCH_MS + 1)],
+    ['NULL (a row from before B1b)', null],
+  ])('a session started under %s is refused with the no-active-session 403 and sets nothing', async (_label, sessionEpoch) => {
+    const { guard, context } = build({ mode: 'write', session: live(sessionEpoch) });
+    const { context: ctx, request } = context(TENANT);
+    await expect(guard.canActivate(ctx)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(request['supportSession']).toBeUndefined();
+  });
+
+  it('a token whose epoch differs from the admin epoch is refused before the session is read', async () => {
+    const { guard, find, adminFind, context } = build({ mode: 'read', session: live(new Date(EPOCH_MS)), admin: { id: ADMIN, status: 'active', credentialsValidSince: new Date(EPOCH_MS + 7) } });
+    const { context: ctx } = context(TENANT);
+    await expect(guard.canActivate(ctx)).rejects.toThrow(NOT_ACTIVE_MESSAGE);
+    expect(adminFind).toHaveBeenCalledTimes(1);
     expect(find).not.toHaveBeenCalled();
   });
 });

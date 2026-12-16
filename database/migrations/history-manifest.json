@@ -426,6 +426,14 @@
       "sha256": "2363c478e6ba21d1ee2230596534bc854ba424f7465fa92263d83d479f65d137",
       "classification": "ordinary",
       "reviewedIn": "review:D-8E.26-B4.11.3:2026-10-30"
+    },
+    {
+      "idx": 53,
+      "tag": "0053_platform_admin_credentials_epoch",
+      "when": 1797363663264,
+      "sha256": "17f2f855243690761a1691212e3e374cdbe4d3cfcc46340e7835e24e6ee0454d",
+      "classification": "ordinary",
+      "reviewedIn": "review:B1b:2026-12-15"
     }
   ]
 }

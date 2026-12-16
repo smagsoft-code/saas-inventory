@@ -157,7 +157,11 @@ describe('who can reach a connection that bypasses RLS (static)', () => {
    * explicit tenant filter on each query (the connection is not subject to RLS). */
   const PLATFORM_DB_INJECTORS = [
     'administration/platform-summary/platform-summary.repository.ts',
+    // FASE 19 B1b: the three below open an `app_platform` TRANSACTION (FOR SHARE on the admin row) around platform_admins / refresh-token / support-session writes. None
+    // touches a tenant-owned table; platform_admins, platform_admin_refresh_tokens and platform_support_sessions carry no tenant dimension.
+    'administration/platform-support/platform-support-sessions.service.ts',
     'administration/platform-support/platform-support.repository.ts',
+    'auth/platform-admin-lifecycle/platform-admin-lifecycle.service.ts',
     'auth/repositories/identities.repository.ts',
     'auth/repositories/platform-admins.repository.ts',
     'auth/repositories/platform-refresh-tokens.repository.ts',
@@ -166,6 +170,7 @@ describe('who can reach a connection that bypasses RLS (static)', () => {
     'auth/repositories/tenant-admin-invitations.repository.ts',
     'auth/repositories/tenant-memberships.repository.ts',
     'auth/repositories/tenants-platform.repository.ts',
+    'auth/services/platform-auth.service.ts',
     'common/audit/platform-audit-log.service.ts',
   ];
 

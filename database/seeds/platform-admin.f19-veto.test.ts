@@ -12,14 +12,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * real write. Every value below is a placeholder.
  */
 
-const { postgresMock, drizzleMock, hashMock } = vi.hoisted(() => ({
+const { postgresMock, drizzleMock, hashMock, enableMock, changeMock } = vi.hoisted(() => ({
   postgresMock: vi.fn(),
   drizzleMock: vi.fn(),
   hashMock: vi.fn(),
+  enableMock: vi.fn(),
+  changeMock: vi.fn(),
 }));
 vi.mock('postgres', () => ({ default: postgresMock }));
 vi.mock('drizzle-orm/postgres-js', () => ({ drizzle: drizzleMock }));
 vi.mock('argon2', () => ({ hash: hashMock, argon2id: 2 }));
+// B1b: the lifecycle transaction functions are exercised for real in apps/api (unit spec + PostgreSQL integration); here they are doubles so
+// this file keeps proving only the seed's own wiring (veto first, refusal without the flag, one transaction, no secret printed).
+vi.mock('../../apps/api/src/auth/platform-admin-lifecycle/platform-admin-lifecycle.core', () => ({
+  enablePlatformAdminInTx: enableMock,
+  changePlatformAdminPasswordInTx: changeMock,
+}));
 
 const url = (port: string, user = 'app_platform', db = 'saas_inventory_verify'): string => `postgresql://${user}:placeholder-pw@127.0.0.1:${port}/${db}`;
 const F19_URL = (user: string): string => url('55460', user, 'saas_inventory_f19_test');
@@ -48,6 +56,7 @@ const MANAGED = [
   'PLATFORM_ADMIN_EMAIL',
   'PLATFORM_ADMIN_PASSWORD',
   'PLATFORM_ADMIN_FULL_NAME',
+  'PLATFORM_ADMIN_REENABLE',
   'ARGON2_MEMORY_COST_KIB',
   'ARGON2_TIME_COST',
   'ARGON2_PARALLELISM',
@@ -56,7 +65,9 @@ const MANAGED = [
 let saved: Record<string, string | undefined>;
 let savedExitCode: typeof process.exitCode;
 let consoleError: ReturnType<typeof vi.spyOn>;
-let existingRows: Array<{ id: string }>;
+let existingRows: Array<{ id: string; status?: string }>;
+const txMarker = { tx: true };
+const transactionMock = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(txMarker));
 const client = { end: vi.fn(async () => undefined) };
 const selectWhere = vi.fn(async () => existingRows);
 const updateWhere = vi.fn(async () => undefined);
@@ -66,6 +77,7 @@ const db = {
   select: () => ({ from: () => ({ where: selectWhere }) }),
   update: () => ({ set: setMock }),
   insert: () => ({ values: insertValues }),
+  transaction: transactionMock,
 };
 
 beforeEach(() => {
@@ -82,6 +94,11 @@ beforeEach(() => {
   updateWhere.mockClear();
   setMock.mockClear();
   insertValues.mockClear();
+  transactionMock.mockClear();
+  enableMock.mockReset();
+  enableMock.mockResolvedValue({ changed: true });
+  changeMock.mockReset();
+  changeMock.mockResolvedValue({ revokedRefreshTokens: 2, endedSupportSessions: 1 });
   postgresMock.mockReset();
   postgresMock.mockImplementation(() => client);
   drizzleMock.mockReset();
@@ -208,17 +225,55 @@ describe('seed:platform-admin — behaviour with an allowed destination (doubles
     expect(client.end).toHaveBeenCalledTimes(1);
   });
 
-  it('updates an existing administrator: new hash and name and status active, no INSERT, client closed', async () => {
+  it('updates an ACTIVE existing administrator in ONE transaction: password change (epoch + revocations) only, no enable, no INSERT, client closed', async () => {
     setEnv({ ...ALLOWED, PLATFORM_ADMIN_FULL_NAME: 'Placeholder Admin' });
-    existingRows = [{ id: 'admin-1' }];
+    existingRows = [{ id: 'admin-1', status: 'active' }];
     await runScript('success');
     expect(process.exitCode).toBeUndefined();
     expect(hashMock).toHaveBeenCalledTimes(1);
-    expect(setMock).toHaveBeenCalledTimes(1);
-    expect(setMock.mock.calls[0]?.[0]).toEqual({ passwordHash: HASH, fullName: 'Placeholder Admin', status: 'active' });
-    expect(updateWhere).toHaveBeenCalledTimes(1);
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    expect(enableMock).not.toHaveBeenCalled();
+    expect(changeMock).toHaveBeenCalledTimes(1);
+    expect(changeMock).toHaveBeenCalledWith(txMarker, { adminId: 'admin-1', passwordHash: HASH, fullName: 'Placeholder Admin' });
+    expect(setMock).not.toHaveBeenCalled();
     expect(insertValues).not.toHaveBeenCalled();
     expect(client.end).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['disabled', 'suspended'])('a %s administrator is NOT silently re-enabled: refused, nothing written, client closed', async (status) => {
+    setEnv(ALLOWED);
+    existingRows = [{ id: 'admin-1', status }];
+    await runScript('failure');
+    expect(reportedError()?.message).toContain('PLATFORM_ADMIN_REENABLE=true');
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(enableMock).not.toHaveBeenCalled();
+    expect(changeMock).not.toHaveBeenCalled();
+    expect(setMock).not.toHaveBeenCalled();
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(client.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('PLATFORM_ADMIN_REENABLE=true re-enables a disabled administrator in the SAME transaction, enable first, then the password change', async () => {
+    setEnv({ ...ALLOWED, PLATFORM_ADMIN_REENABLE: 'true' });
+    existingRows = [{ id: 'admin-1', status: 'disabled' }];
+    await runScript('success');
+    expect(process.exitCode).toBeUndefined();
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    expect(enableMock).toHaveBeenCalledWith(txMarker, { adminId: 'admin-1' });
+    expect(changeMock).toHaveBeenCalledTimes(1);
+    expect(enableMock.mock.invocationCallOrder[0]).toBeLessThan(changeMock.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  it('a failure inside the transaction (e.g. the last-admin invariant) exits with 1 and prints neither the password nor the hash', async () => {
+    setEnv({ ...ALLOWED, PLATFORM_ADMIN_REENABLE: 'true' });
+    existingRows = [{ id: 'admin-1', status: 'disabled' }];
+    enableMock.mockRejectedValueOnce(new Error('placeholder invariant failure'));
+    await runScript('failure');
+    expect(reportedError()?.message).toBe('placeholder invariant failure');
+    expect(changeMock).not.toHaveBeenCalled();
+    const logged = JSON.stringify([...vi.mocked(console.log).mock.calls, ...consoleError.mock.calls.map((c) => c.map((x) => (x instanceof Error ? x.message : String(x))))]);
+    expect(logged).not.toContain(ADMIN_PASSWORD);
+    expect(logged).not.toContain(HASH);
   });
 
   it('a failing query leaves with exit code 1 and still closes the client (the finally block)', async () => {
@@ -277,7 +332,7 @@ describe('seed:platform-admin — static wiring', () => {
     const statements = body.split('\n').slice(1).map((line) => line.trim()).filter((line) => line !== '');
     expect(statements[0]).toBe('assertDestructiveResetAllowed(process.env);');
     const veto = body.indexOf('assertDestructiveResetAllowed(process.env);');
-    for (const later of ["getRequiredEnvVar('PLATFORM_ADMIN_EMAIL')", 'argon2.hash(', 'postgres(', 'db.select(', 'db.update(', 'db.insert(']) {
+    for (const later of ["getRequiredEnvVar('PLATFORM_ADMIN_EMAIL')", 'argon2.hash(', 'postgres(', 'db.select(', 'db.transaction(', 'db.insert(']) {
       expect(body.indexOf(later), later).toBeGreaterThan(veto);
     }
   });

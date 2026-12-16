@@ -94,6 +94,6 @@ export class PlatformAuthController {
   @Get('me')
   @ApiOkResponse({ type: CurrentPlatformAdminResponseDto })
   async me(@CurrentPlatformAdmin() principal: PlatformPrincipal): Promise<CurrentPlatformAdminResponseDto> {
-    return this.platformAuthService.me(principal.adminId);
+    return this.platformAuthService.me(principal.adminId, principal.credentialsVersion);
   }
 }

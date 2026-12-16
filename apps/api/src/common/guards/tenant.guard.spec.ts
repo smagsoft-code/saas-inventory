@@ -70,6 +70,10 @@ const ACTIVE_MEMBERSHIP = {
   userId: 'user-1',
 };
 
+// B1b: the admin's credentials epoch and the `cv` claim a valid token carries (equal), shared by every fixture below.
+const EPOCH = new Date('2026-12-15T12:00:00.123Z');
+const EPOCH_MS = EPOCH.getTime();
+
 describe('TenantGuard', () => {
   let membershipsRepository: { findActiveForIdentityAndTenant: ReturnType<typeof vi.fn> };
   let supportSessionsRepository: { findActiveForAdmin: ReturnType<typeof vi.fn> };
@@ -77,7 +81,7 @@ describe('TenantGuard', () => {
   let platformAdminsRepository: { findById: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
-    platformAdminsRepository = { findById: vi.fn().mockResolvedValue({ id: 'admin-1', status: 'active' }) };
+    platformAdminsRepository = { findById: vi.fn().mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'active' }) };
     membershipsRepository = { findActiveForIdentityAndTenant: vi.fn().mockResolvedValue(ACTIVE_MEMBERSHIP) };
     supportSessionsRepository = { findActiveForAdmin: vi.fn().mockResolvedValue(undefined) };
     tenantsPlatformRepository = { findById: vi.fn().mockResolvedValue(undefined) };
@@ -95,6 +99,7 @@ describe('TenantGuard', () => {
 
   describe('WSR-H6 U1 — live platform-admin status on support read-through requests', () => {
     const SESSION = {
+      credentialsValidSince: EPOCH,
       id: 'session-1',
       platformAdminId: 'admin-1',
       tenantId: 'tenant-1',
@@ -106,7 +111,7 @@ describe('TenantGuard', () => {
     const TENANT = { id: 'tenant-1', slug: 'acme', status: 'active' };
     const NOT_ACTIVE_MESSAGE = 'Platform admin access is not active.';
     const supportGet = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
-      platformPrincipal: { adminId: 'admin-1' },
+      platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS },
       method: 'GET',
       ...extra,
     });
@@ -144,10 +149,10 @@ describe('TenantGuard', () => {
     });
 
     const DENIED: Array<[string, (repo: { findById: ReturnType<typeof vi.fn> }) => void]> = [
-      ['disabled', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' })],
+      ['disabled', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' })],
       ['missing', (repo) => repo.findById.mockResolvedValue(undefined)],
-      ['unexpected status "suspended"', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', status: 'suspended' })],
-      ['empty status', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', status: '' })],
+      ['unexpected status "suspended"', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'suspended' })],
+      ['empty status', (repo) => repo.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: '' })],
       ['status lookup error (fail closed)', (repo) => repo.findById.mockRejectedValue(new Error('db down: secret-host'))],
     ];
 
@@ -173,8 +178,8 @@ describe('TenantGuard', () => {
 
     it('re-reads the status on successive requests: disabling between two requests blocks the second', async () => {
       platformAdminsRepository.findById
-        .mockResolvedValueOnce({ id: 'admin-1', status: 'active' })
-        .mockResolvedValueOnce({ id: 'admin-1', status: 'disabled' });
+        .mockResolvedValueOnce({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'active' })
+        .mockResolvedValueOnce({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' });
       const guard = buildGuard(contextFor({}).reflector);
 
       await expect(guard.canActivate(contextFor(supportGet()).context)).resolves.toBe(true);
@@ -205,12 +210,12 @@ describe('TenantGuard', () => {
     it('ignores any client-supplied tenant id: the guard never reads params/query/headers, so the check and the tenant come from the verified principal and the session', async () => {
       const spoof = { params: { tenantId: 'not-a-uuid' }, query: { tenantId: 'other-tenant' }, headers: { 'x-tenant-id': 'other-tenant' } };
 
-      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' });
+      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' });
       const denied = supportGet(spoof);
       await expect(buildGuard(contextFor(denied).reflector).canActivate(contextFor(denied).context)).rejects.toBeInstanceOf(ForbiddenException);
       expectNothingResolved(denied);
 
-      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'active' });
+      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'active' });
       const allowed = supportGet(spoof);
       await expect(buildGuard(contextFor(allowed).reflector).canActivate(contextFor(allowed).context)).resolves.toBe(true);
       expect(allowed['tenantContext']).toMatchObject({ tenantId: 'tenant-1' }); // the session's tenant, not the spoofed one
@@ -218,7 +223,7 @@ describe('TenantGuard', () => {
     });
 
     it('a non-GET platform request is refused as before, without reading the admin or the session', async () => {
-      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'DELETE' };
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'DELETE' };
       const { context, reflector } = contextFor(request);
 
       await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
@@ -249,7 +254,7 @@ describe('TenantGuard', () => {
     });
 
     it('@Public routes are untouched', async () => {
-      const { context, reflector } = contextFor({ platformPrincipal: { adminId: 'admin-1' }, method: 'GET' }, { isPublic: true });
+      const { context, reflector } = contextFor({ platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' }, { isPublic: true });
 
       await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
 
@@ -261,6 +266,7 @@ describe('TenantGuard', () => {
 
   describe('ADR-0036 extension — Platform Admin support-session read access to ordinary tenant routes', () => {
     const ACTIVE_SESSION = {
+      credentialsValidSince: EPOCH,
       id: 'session-1',
       platformAdminId: 'admin-1',
       tenantId: 'tenant-1',
@@ -275,7 +281,7 @@ describe('TenantGuard', () => {
     it('resolves tenantContext/supportSession from the active session on a GET with no tenant JWT', async () => {
       supportSessionsRepository.findActiveForAdmin.mockResolvedValue(ACTIVE_SESSION);
       tenantsPlatformRepository.findById.mockResolvedValue(ACTIVE_TENANT);
-      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
       const { context, reflector } = contextFor(request);
 
       await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
@@ -294,7 +300,7 @@ describe('TenantGuard', () => {
     });
 
     it('never resolves a support session for a non-GET request — the curated support controller is the only write surface', async () => {
-      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'POST' };
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'POST' };
       const { context, reflector } = contextFor(request);
 
       await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
@@ -303,7 +309,7 @@ describe('TenantGuard', () => {
 
     it('rejects when the platform admin has no active support session', async () => {
       supportSessionsRepository.findActiveForAdmin.mockResolvedValue(undefined);
-      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
       const { context, reflector } = contextFor(request);
 
       await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
@@ -312,7 +318,7 @@ describe('TenantGuard', () => {
     it('rejects when the session\'s tenant is not active (suspended mid-session)', async () => {
       supportSessionsRepository.findActiveForAdmin.mockResolvedValue(ACTIVE_SESSION);
       tenantsPlatformRepository.findById.mockResolvedValue({ ...ACTIVE_TENANT, status: 'suspended' });
-      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
       const { context, reflector } = contextFor(request);
 
       await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
@@ -321,6 +327,7 @@ describe('TenantGuard', () => {
 
   describe('WSR-H6 U-R1 — request.stockReader (option A: built here, once per request)', () => {
     const SESSION = {
+      credentialsValidSince: EPOCH,
       id: 'session-1',
       platformAdminId: 'admin-1',
       tenantId: 'tenant-9',
@@ -366,7 +373,7 @@ describe('TenantGuard', () => {
     });
 
     it('support: builds a platform-support reader with the SESSION tenant, the admin id and the session id', async () => {
-      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
       const { context, reflector } = contextFor(request);
 
       await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
@@ -376,7 +383,7 @@ describe('TenantGuard', () => {
     });
 
     it('support: the admin id is never placed in a users.id field, and the reader does not come from the tenantContext sentinels', async () => {
-      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
       await buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context);
 
       const reader = request['stockReader'] as Record<string, unknown>;
@@ -390,7 +397,7 @@ describe('TenantGuard', () => {
 
     it('support: a session row that does not belong to this admin is refused and nothing is assigned', async () => {
       supportSessionsRepository.findActiveForAdmin.mockResolvedValue({ ...SESSION, platformAdminId: 'admin-2' });
-      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
 
       await expect(buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context)).rejects.toThrow('No resolvable tenant context.');
       expectNoAssignment(request);
@@ -400,7 +407,7 @@ describe('TenantGuard', () => {
       for (const broken of [{ ...SESSION, id: '' }, { ...SESSION, tenantId: '' }]) {
         supportSessionsRepository.findActiveForAdmin.mockResolvedValue(broken);
         tenantsPlatformRepository.findById.mockResolvedValue(TENANT);
-        const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+        const request: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
 
         await expect(buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context)).rejects.toBeInstanceOf(ForbiddenException);
         expectNoAssignment(request);
@@ -409,7 +416,7 @@ describe('TenantGuard', () => {
 
     it('both a tenant principal and a platform principal: refused (fail closed), no lookup and no assignment', async () => {
       for (const method of ['GET', 'POST']) {
-        const request: Record<string, unknown> = { authPrincipal: PRINCIPAL, platformPrincipal: { adminId: 'admin-1' }, method };
+        const request: Record<string, unknown> = { authPrincipal: PRINCIPAL, platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method };
 
         await expect(buildGuard(contextFor(request).reflector).canActivate(contextFor(request).context)).rejects.toThrow('No resolvable tenant context.');
 
@@ -423,7 +430,7 @@ describe('TenantGuard', () => {
     it('an incomplete tenant principal next to a platform principal does not fall into the support branch', async () => {
       const request: Record<string, unknown> = {
         authPrincipal: { userId: 'user-1', identityId: '', tenantId: 'tenant-1', tenantSlug: 'acme' },
-        platformPrincipal: { adminId: 'admin-1' },
+        platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS },
         method: 'GET',
       };
 
@@ -445,12 +452,12 @@ describe('TenantGuard', () => {
       await expect(buildGuard(contextFor(none).reflector).canActivate(contextFor(none).context)).rejects.toThrow('No resolvable tenant context.');
       expectNoAssignment(none);
 
-      const post: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'POST' };
+      const post: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'POST' };
       await expect(buildGuard(contextFor(post).reflector).canActivate(contextFor(post).context)).rejects.toThrow('No resolvable tenant context.');
       expectNoAssignment(post);
 
       tenantsPlatformRepository.findById.mockResolvedValue({ ...TENANT, status: 'suspended' });
-      const suspended: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const suspended: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
       await expect(buildGuard(contextFor(suspended).reflector).canActivate(contextFor(suspended).context)).rejects.toThrow('No resolvable tenant context.');
       expectNoAssignment(suspended);
     });
@@ -460,7 +467,7 @@ describe('TenantGuard', () => {
       await expect(buildGuard(contextFor(publicRequest, { isPublic: true }).reflector).canActivate(contextFor(publicRequest, { isPublic: true }).context)).resolves.toBe(true);
       expect(publicRequest['stockReader']).toBeUndefined();
 
-      const platformOnly: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1' }, method: 'GET' };
+      const platformOnly: Record<string, unknown> = { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method: 'GET' };
       await expect(
         buildGuard(contextFor(platformOnly, { isPlatformOnly: true }).reflector).canActivate(contextFor(platformOnly, { isPlatformOnly: true }).context),
       ).resolves.toBe(true);
@@ -473,7 +480,7 @@ describe('TenantGuard', () => {
 
   describe('ADR-0032 addendum 2026-12-15 — live platform-admin status on @PlatformOnly routes (F19-PLATFORM-ADMIN-STATUS, B1a)', () => {
     function platformRequest(method = 'GET'): Record<string, unknown> {
-      return { platformPrincipal: { adminId: 'admin-1' }, method };
+      return { platformPrincipal: { adminId: 'admin-1', credentialsVersion: EPOCH_MS }, method };
     }
 
     function expectNothingCreated(request: Record<string, unknown>): void {
@@ -494,7 +501,7 @@ describe('TenantGuard', () => {
     });
 
     it.each(['disabled', 'suspended', 'inactive', 'pending', ''])('status %j -> 403, nothing created', async (status) => {
-      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status });
+      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status });
       const request = platformRequest('POST');
       const { context, reflector } = contextFor(request, { isPlatformOnly: true });
 
@@ -529,8 +536,8 @@ describe('TenantGuard', () => {
 
     it('the status is read FRESH on every request (a disabled admin loses access on the very next call)', async () => {
       platformAdminsRepository.findById
-        .mockResolvedValueOnce({ id: 'admin-1', status: 'active' })
-        .mockResolvedValueOnce({ id: 'admin-1', status: 'disabled' });
+        .mockResolvedValueOnce({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'active' })
+        .mockResolvedValueOnce({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' });
       const first = contextFor(platformRequest(), { isPlatformOnly: true });
       const second = contextFor(platformRequest(), { isPlatformOnly: true });
 
@@ -550,14 +557,14 @@ describe('TenantGuard', () => {
     });
 
     describe('the explicit handler-level marker @AllowInactivePlatformAdmin() (POST support-sessions/current/end only)', () => {
-      it('on the HANDLER: a non-active admin is allowed through WITHOUT the status being read', async () => {
-        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' });
+      it('on the HANDLER: a non-active admin whose token epoch still matches is allowed through (status waived, epoch and existence still checked)', async () => {
+        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' });
         const request = platformRequest('POST');
         const { context, reflector } = contextFor(request, { isPlatformOnly: true, allowInactiveOnHandler: true });
 
         await expect(buildGuard(reflector).canActivate(context)).resolves.toBe(true);
 
-        expect(platformAdminsRepository.findById).not.toHaveBeenCalled();
+        expect(platformAdminsRepository.findById).toHaveBeenCalledTimes(1);
         expectNothingCreated(request);
       });
 
@@ -569,7 +576,7 @@ describe('TenantGuard', () => {
       });
 
       it('on the CLASS only: IGNORED, the status check still applies (a class marker can never open every route)', async () => {
-        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' });
+        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' });
         const request = platformRequest('POST');
         const { context, reflector } = contextFor(request, { isPlatformOnly: true, allowInactiveOnClass: true });
 
@@ -579,7 +586,7 @@ describe('TenantGuard', () => {
       });
 
       it('without the marker, the same non-active admin on the same route is refused (control for the waiver)', async () => {
-        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', status: 'disabled' });
+        platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' });
         const { context, reflector } = contextFor(platformRequest('POST'), { isPlatformOnly: true });
 
         await expect(buildGuard(reflector).canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
@@ -614,6 +621,72 @@ describe('TenantGuard', () => {
         expect(guardSource).toMatch(/ALLOW_INACTIVE_PLATFORM_ADMIN_KEY,\s*\[\s*context\.getHandler\(\)\s*,?\s*\]/);
         expect(guardSource).not.toMatch(/ALLOW_INACTIVE_PLATFORM_ADMIN_KEY,\s*\[[^\]]*getClass/);
       });
+    });
+  });
+
+  describe('B1b — the credentials epoch (`cv`) on @PlatformOnly routes and on the support read-through', () => {
+    const platformRequest = (credentialsVersion: number | undefined, method = 'GET'): Record<string, unknown> => ({
+      platformPrincipal: { adminId: 'admin-1', credentialsVersion },
+      method,
+    });
+
+    it.each([
+      ['older than the epoch (issued before a disable / re-enable / password change)', EPOCH_MS - 1],
+      ['one millisecond newer than the stored epoch', EPOCH_MS + 1],
+      ['absent (a token issued before B1b)', undefined],
+    ])('a @PlatformOnly request whose token epoch is %s -> 403 even though the admin is ACTIVE', async (_label, cv) => {
+      const request = platformRequest(cv, 'POST');
+      const { context, reflector } = contextFor(request, { isPlatformOnly: true });
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(request['tenantContext']).toBeUndefined();
+      expect(request['supportSession']).toBeUndefined();
+    });
+
+    it('the waiver of the marked handler waives ONLY the status: a token of an older epoch (stolen before a disable / password change) is refused even there', async () => {
+      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' });
+      const { context, reflector } = contextFor(platformRequest(EPOCH_MS - 5000, 'POST'), { isPlatformOnly: true, allowInactiveOnHandler: true });
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('the waiver still refuses a missing admin row and a token without cv', async () => {
+      platformAdminsRepository.findById.mockResolvedValue(undefined);
+      const gone = contextFor(platformRequest(EPOCH_MS, 'POST'), { isPlatformOnly: true, allowInactiveOnHandler: true });
+      await expect(buildGuard(gone.reflector).canActivate(gone.context)).rejects.toBeInstanceOf(ForbiddenException);
+      platformAdminsRepository.findById.mockResolvedValue({ id: 'admin-1', credentialsValidSince: EPOCH, status: 'disabled' });
+      const noCv = contextFor(platformRequest(undefined, 'POST'), { isPlatformOnly: true, allowInactiveOnHandler: true });
+      await expect(buildGuard(noCv.reflector).canActivate(noCv.context)).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    const SESSION_ROW = {
+      id: 'session-1',
+      platformAdminId: 'admin-1',
+      tenantId: 'tenant-1',
+      mode: 'read',
+      reason: 'r',
+      status: 'active',
+      startedAt: new Date('2026-01-01T00:00:00Z'),
+      expiresAt: new Date('2026-01-01T00:30:00Z'),
+    };
+
+    it.each([
+      ['an older epoch (the session survived a disable / re-enable)', new Date(EPOCH_MS - 1)],
+      ['NULL (a row from before B1b)', null],
+    ])('a support read-through whose session has %s -> No resolvable tenant context, nothing created', async (_label, sessionEpoch) => {
+      supportSessionsRepository.findActiveForAdmin.mockResolvedValue({ ...SESSION_ROW, credentialsValidSince: sessionEpoch });
+      tenantsPlatformRepository.findById.mockResolvedValue({ id: 'tenant-1', name: 'Acme', slug: 'acme', status: 'active', isDemo: false, createdAt: new Date() });
+      const request = platformRequest(EPOCH_MS);
+      const { context, reflector } = contextFor(request);
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toThrow('No resolvable tenant context.');
+      expect(request['tenantContext']).toBeUndefined();
+      expect(request['supportSession']).toBeUndefined();
+      expect(request['stockReader']).toBeUndefined();
+    });
+
+    it('a support read-through with a stale TOKEN epoch is refused before any session is read', async () => {
+      const request = platformRequest(EPOCH_MS - 1);
+      const { context, reflector } = contextFor(request);
+      await expect(buildGuard(reflector).canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(supportSessionsRepository.findActiveForAdmin).not.toHaveBeenCalled();
     });
   });
 });

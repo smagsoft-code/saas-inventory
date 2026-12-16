@@ -42,11 +42,13 @@ export class PlatformSupportSessionsController {
     @Body() dto: StartSupportSessionDto,
     @Req() request: FastifyRequest,
   ): Promise<SupportSessionResponseDto> {
-    const session = await this.sessionsService.start(tenantId, dto.mode, dto.reason, {
-      actorId: principal.adminId,
-      correlationId: request.correlationId,
-      ipAddress: request.ip,
-    });
+    const session = await this.sessionsService.start(
+      tenantId,
+      dto.mode,
+      dto.reason,
+      { actorId: principal.adminId, correlationId: request.correlationId, ipAddress: request.ip },
+      principal.credentialsVersion,
+    );
     return toResponse(session);
   }
 

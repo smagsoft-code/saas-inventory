@@ -7,6 +7,7 @@ import { CsrfTokenService } from './csrf/csrf-token.service';
 import { PasswordService } from './password/password.service';
 import { IdentitiesRepository } from './repositories/identities.repository';
 import { PlatformAdminsRepository } from './repositories/platform-admins.repository';
+import { PlatformAdminLifecycleService } from './platform-admin-lifecycle/platform-admin-lifecycle.service';
 import { PlatformRefreshTokensRepository } from './repositories/platform-refresh-tokens.repository';
 import { RefreshTokensPlatformRepository } from './repositories/refresh-tokens-platform.repository';
 import { RefreshTokensRepository } from './repositories/refresh-tokens.repository';
@@ -36,6 +37,7 @@ const authConfig = getAuthConfig();
   providers: [
     AuthService,
     PlatformAuthService,
+    PlatformAdminLifecycleService,
     TenantProvisioningService,
     IdentityProvisioningService,
     PasswordService,

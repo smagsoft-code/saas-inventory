@@ -50,8 +50,8 @@ export class AccessTokenService {
 
   /** Issues a platform (SuperAdmin) access token — same secret/TTL, structurally distinct payload
    * (no `tenantId`, `context: 'global'`) — see access-token-payload.ts. */
-  async issuePlatform(platformAdminId: string): Promise<IssuedAccessToken> {
-    const payload: PlatformAccessTokenPayload = { sub: platformAdminId, context: 'global', jti: randomUUID() };
+  async issuePlatform(platformAdminId: string, credentialsVersion: number): Promise<IssuedAccessToken> {
+    const payload: PlatformAccessTokenPayload = { sub: platformAdminId, context: 'global', jti: randomUUID(), cv: credentialsVersion };
     const token = await this.jwtService.signAsync(payload, {
       secret: this.authConfig.jwtSecret,
       expiresIn: this.authConfig.accessTokenTtlSeconds,

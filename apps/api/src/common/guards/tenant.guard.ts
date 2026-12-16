@@ -5,6 +5,7 @@ import { PlatformAdminsRepository } from '../../auth/repositories/platform-admin
 import { PlatformSupportSessionsRepository } from '../../auth/repositories/platform-support-sessions.repository';
 import { TenantMembershipsRepository } from '../../auth/repositories/tenant-memberships.repository';
 import { TenantsPlatformRepository } from '../../auth/repositories/tenants-platform.repository';
+import { epochMatches } from '../../auth/platform-admin-lifecycle/platform-admin-lifecycle.core';
 import { withTenantTransaction } from '../../database/tenant-context';
 import { platformSupportReader, tenantUserReader } from '../context/stock-reader';
 import { ALLOW_INACTIVE_PLATFORM_ADMIN_KEY } from '../decorators/allow-inactive-platform-admin.decorator';
@@ -99,9 +100,11 @@ export class TenantGuard implements CanActivate {
       const allowInactive = this.reflector.getAllAndOverride<boolean>(ALLOW_INACTIVE_PLATFORM_ADMIN_KEY, [
         context.getHandler(),
       ]);
-      if (!allowInactive) {
-        await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId);
-      }
+      // B1b: the waiver skips ONLY the status. The row must still exist and the token's epoch must still equal the admin's, so a token issued before a
+      // disable / re-enable / password change can never reach the waived handler.
+      await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId, request.platformPrincipal.credentialsVersion, {
+        allowInactive: allowInactive === true,
+      });
       return true;
     }
 
@@ -118,12 +121,21 @@ export class TenantGuard implements CanActivate {
       // an incompatible state (JwtAuthGuard never produces it) and is refused below, before anything is read or assigned.
       if (request.platformPrincipal && !request.authPrincipal && request.method === 'GET') {
         // WSR-H6 U1: live admin status on every support read-through request (fail closed), before any session read.
-        await assertPlatformAdminActive(this.platformAdminsRepository, request.platformPrincipal.adminId);
+        const admin = await assertPlatformAdminActive(
+          this.platformAdminsRepository,
+          request.platformPrincipal.adminId,
+          request.platformPrincipal.credentialsVersion,
+        );
         const session = await this.platformSupportSessionsRepository.findActiveForAdmin(
           request.platformPrincipal.adminId,
         );
-        // The session row must belong to this very admin (defence in depth: the lookup is already keyed by admin id).
-        if (session && session.platformAdminId === request.platformPrincipal.adminId) {
+        // The session row must belong to this very admin (defence in depth: the lookup is already keyed by admin id) and must have been started under the
+        // admin's CURRENT credentials epoch (B1b): a session left from before a disable / re-enable / password change is never valid.
+        if (
+          session &&
+          session.platformAdminId === request.platformPrincipal.adminId &&
+          epochMatches(session.credentialsValidSince, admin.credentialsValidSince)
+        ) {
           const tenant = await this.tenantsPlatformRepository.findById(session.tenantId);
           if (tenant && tenant.status === 'active') {
             // WSR-H6 U-R1: built from the admin id, the session's tenant and the session id — never from the sentinels of

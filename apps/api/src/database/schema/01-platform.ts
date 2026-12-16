@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, pgTable, text, unique } from 'drizzle-orm/pg-core';
+import { boolean, check, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { createdAt, id, updatedAt } from './_helpers';
 
 /**
@@ -28,6 +28,11 @@ export const platformAdmins = pgTable('platform_admins', {
   passwordHash: text('password_hash').notNull(),
   fullName: text('full_name').notNull(),
   status: text('status').notNull().default('active'),
+  /** B1b (ADR-0032 addendum 2026-12-15): the credentials epoch. Every platform access token carries this value (as ms since the Unix epoch, claim
+   * `cv`) and every refresh token / support session stores it at issuance; a credential is valid only while it EQUALS this column. It is bumped in the
+   * same transaction that disables, re-enables or changes the password of the admin (`GREATEST(clock_timestamp() truncated to ms, previous + 1 ms)`, so
+   * it is strictly increasing at millisecond precision). Equality, not an ordering on `iat`, because `iat` has 1 s precision: see the addendum. */
+  credentialsValidSince: timestamp('credentials_valid_since', { withTimezone: true }).notNull().defaultNow(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [

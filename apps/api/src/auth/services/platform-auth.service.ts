@@ -1,5 +1,8 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { generateId } from '@saas-inventory/shared';
+import { PLATFORM_DATABASE } from '../../database/database.module';
+import type { PlatformDatabase } from '../../database/platform-client';
+import { credentialsVersionOf, epochMatches, type PlatformExecutor } from '../platform-admin-lifecycle/platform-admin-lifecycle.core';
 import { CsrfTokenService } from '../csrf/csrf-token.service';
 import { PasswordService } from '../password/password.service';
 import { PlatformAdminsRepository, type PlatformAdminRow } from '../repositories/platform-admins.repository';
@@ -59,6 +62,7 @@ export class PlatformAuthService {
     private readonly accessTokenService: AccessTokenService,
     private readonly refreshTokenService: RefreshTokenService,
     private readonly csrfTokenService: CsrfTokenService,
+    @Inject(PLATFORM_DATABASE) private readonly platformDb: PlatformDatabase,
   ) {}
 
   async login(input: { email: string; password: string }, meta: SessionRequestMeta): Promise<IssuedPlatformSession> {
@@ -74,7 +78,16 @@ export class PlatformAuthService {
       throw invalidCredentials();
     }
 
-    return this.issueSession(admin, meta);
+    // B1b: the password check above is slow and unlocked. Re-check the admin under `FOR SHARE` in the SAME transaction that inserts the refresh token: a disable /
+    // password change that committed meanwhile (the epoch moved) makes the password we just verified stale, so no credential is issued; one that starts later
+    // waits for this transaction and then revokes what it created.
+    return this.platformDb.transaction(async (tx) => {
+      const locked = await this.platformAdminsRepository.lockForShare(tx, admin.id);
+      if (!locked || locked.status !== 'active' || !epochMatches(admin.credentialsValidSince, locked.credentialsValidSince)) {
+        throw invalidCredentials();
+      }
+      return this.issueSession(locked, meta, undefined, tx);
+    });
   }
 
   async refresh(rawRefreshToken: string | undefined, meta: SessionRequestMeta): Promise<IssuedPlatformSession> {
@@ -96,13 +109,28 @@ export class PlatformAuthService {
       throw invalidSession();
     }
 
-    const admin = await this.platformAdminsRepository.findById(existing.platformAdminId);
-    if (!admin || admin.status !== 'active') {
+    // B1b: status check, conditional rotation and insertion of the new token are ONE transaction holding `FOR SHARE` on the admin row. A disable / re-enable /
+    // password change either committed before (we see the new state and refuse) or waits for us and then revokes the token we create. The token must also have been
+    // issued under the admin's CURRENT credentials epoch.
+    const outcome = await this.platformDb.transaction(async (tx) => {
+      const admin = await this.platformAdminsRepository.lockForShare(tx, existing.platformAdminId);
+      if (!admin || admin.status !== 'active' || !epochMatches(existing.credentialsValidSince, admin.credentialsValidSince)) {
+        return { kind: 'invalid' as const };
+      }
+      // Conditional: only the request that actually flips revoked_at from NULL wins the rotation. A concurrent request with the same token gets 'reuse'.
+      const rotated = await this.platformRefreshTokensRepository.revoke(existing.id, tx);
+      if (!rotated) {
+        return { kind: 'reuse' as const };
+      }
+      return { kind: 'ok' as const, session: await this.issueSession(admin, meta, existing.id, tx) };
+    });
+    if (outcome.kind === 'reuse') {
+      await this.platformRefreshTokensRepository.revokeAllForAdmin(existing.platformAdminId);
+    }
+    if (outcome.kind !== 'ok') {
       throw invalidSession();
     }
-
-    await this.platformRefreshTokensRepository.revoke(existing.id);
-    return this.issueSession(admin, meta, existing.id);
+    return outcome.session;
   }
 
   /** Idempotent by design, never reveals whether the presented token was valid — same posture as
@@ -119,9 +147,9 @@ export class PlatformAuthService {
     await this.platformRefreshTokensRepository.revoke(existing.id);
   }
 
-  async me(adminId: string): Promise<AuthenticatedPlatformAdminView> {
+  async me(adminId: string, credentialsVersion: number | undefined): Promise<AuthenticatedPlatformAdminView> {
     const admin = await this.platformAdminsRepository.findById(adminId);
-    if (!admin || admin.status !== 'active') {
+    if (!admin || admin.status !== 'active' || credentialsVersion === undefined || credentialsVersion !== credentialsVersionOf(admin.credentialsValidSince)) {
       throw invalidSession();
     }
     return toView(admin);
@@ -130,20 +158,25 @@ export class PlatformAuthService {
   private async issueSession(
     admin: PlatformAdminRow,
     meta: SessionRequestMeta,
-    rotatedFromId?: string,
+    rotatedFromId: string | undefined,
+    executor: PlatformExecutor,
   ): Promise<IssuedPlatformSession> {
-    const access = await this.accessTokenService.issuePlatform(admin.id);
+    const access = await this.accessTokenService.issuePlatform(admin.id, credentialsVersionOf(admin.credentialsValidSince));
     const refresh = this.refreshTokenService.generate();
 
-    await this.platformRefreshTokensRepository.create({
-      id: generateId(),
-      platformAdminId: admin.id,
-      tokenHash: refresh.tokenHash,
-      expiresAt: refresh.expiresAt,
-      rotatedFromId,
-      userAgent: meta.userAgent,
-      ipAddress: meta.ipAddress,
-    });
+    await this.platformRefreshTokensRepository.create(
+      {
+        id: generateId(),
+        platformAdminId: admin.id,
+        tokenHash: refresh.tokenHash,
+        expiresAt: refresh.expiresAt,
+        credentialsValidSince: admin.credentialsValidSince,
+        rotatedFromId,
+        userAgent: meta.userAgent,
+        ipAddress: meta.ipAddress,
+      },
+      executor,
+    );
 
     return {
       accessToken: access.token,

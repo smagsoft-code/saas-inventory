@@ -53,7 +53,10 @@ export class JwtAuthGuard implements CanActivate {
         throw new UnauthorizedException('Invalid or expired session.');
       }
       if (isPlatformAccessTokenPayload(payload)) {
-        request.platformPrincipal = { adminId: payload.sub };
+        request.platformPrincipal = {
+          adminId: payload.sub,
+          credentialsVersion: typeof payload.cv === 'number' && Number.isSafeInteger(payload.cv) ? payload.cv : undefined,
+        };
       } else {
         request.authPrincipal = {
           userId: payload.sub,

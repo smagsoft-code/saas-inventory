@@ -35,6 +35,9 @@ export interface PlatformAccessTokenPayload {
   sub: string;
   context: 'global';
   jti: string;
+  /** B1b: the admin's `platform_admins.credentials_valid_since` (ms since the Unix epoch) when the token was issued. Valid only while it EQUALS the current value —
+   * equality, not an ordering on `iat` (1 s precision): see the ADR-0032 addendum of 2026-12-15. A token without it (issued before B1b) is never valid. */
+  cv: number;
 }
 
 /**

@@ -9,6 +9,7 @@
     "test": "vitest run",
     "seed": "tsx seeds/run.ts",
     "seed:platform-admin": "tsx seeds/platform-admin.ts",
+    "platform-admin:lifecycle": "tsx seeds/platform-admin-lifecycle.ts",
     "reset-demo": "tsx scripts/reset-demo-tenant.ts"
   },
   "dependencies": {

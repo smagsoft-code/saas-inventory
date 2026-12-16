@@ -120,6 +120,8 @@ export const platformSupportSessions = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
+    /** B1b: the `platform_admins.credentials_valid_since` this session was started under. NULL (rows from before B1b) is never valid. */
+    credentialsValidSince: timestamp('credentials_valid_since', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
