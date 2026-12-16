@@ -241,20 +241,21 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('platform admin lifecycle (
   });
 
   describe('password change', () => {
-    it('invalidates the earlier access token, refresh token and sessions; invitations stay; the old password stops working and the new one does', async () => {
+    it('invalidates the earlier access token, refresh token and sessions and revokes the pending invitation (R1); the old password stops working and the new one does', async () => {
       await peer();
       const s = await h.seedAndLogin();
       const { sessionId } = await startOneSession(s, 'write');
       const before = await state(s.adminId);
       const NEW_PASSWORD = 'another-very-long-platform-password';
       const result = await changePlatformAdminPassword(h.pdb as never, { adminId: s.adminId, passwordHash: await hashPassword(NEW_PASSWORD) });
-      expect(result.revokedInvitations).toBe(0);
+      expect(result.revokedInvitations).toBe(1);
       const after = await state(s.adminId);
       expect(after.admin.status).toBe('active');
       expect(after.admin.credentialsValidSince.getTime()).toBeGreaterThan(before.admin.credentialsValidSince.getTime());
       expect(after.liveRefresh).toHaveLength(0);
       expect(after.sessions.find((x) => x.id === sessionId)?.status).toBe('ended');
-      expect(after.invitations.map((i) => i.status)).toEqual(before.invitations.map((i) => i.status));
+      expect(before.invitations.map((i) => i.status)).toEqual(['sent']);
+      expect(after.invitations.map((i) => i.status)).toEqual(['revoked']);
       expect(after.audit.find((a) => a.actionCode === 'platform_admin.password_changed')).toMatchObject({ actorType: 'system', actorId: null });
       expect(JSON.stringify(after.audit)).not.toContain('argon2');
 

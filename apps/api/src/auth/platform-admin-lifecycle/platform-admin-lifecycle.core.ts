@@ -144,7 +144,12 @@ export interface LifecycleEffects {
   revokedInvitations: number;
 }
 
-async function applyCredentialEffects(tx: PlatformTransaction, adminId: string, reason: string, includeInvitations: boolean): Promise<LifecycleEffects> {
+/**
+ * The closures every lifecycle operation applies in its own transaction: refresh tokens, active support sessions AND the pending invitations the admin issued
+ * (owner decision 2026-12-16: a password change revokes them exactly like a disable; accepted invitations are history and are never touched). The revocation
+ * takes the same invitation row locks an accept needs, after the admin row lock, so it serialises with accept (A1) and issuance (A2) in the same lock order.
+ */
+async function applyCredentialEffects(tx: PlatformTransaction, adminId: string, reason: string): Promise<LifecycleEffects> {
   const revokedRefreshTokens = await revokeAllRefreshTokensForAdmin(tx, adminId);
   const ended = await endActiveSupportSessionsForAdmin(tx, adminId);
   for (const session of ended) {
@@ -157,7 +162,7 @@ async function applyCredentialEffects(tx: PlatformTransaction, adminId: string, 
       afterState: { status: 'ended', reason },
     });
   }
-  const revokedInvitations = includeInvitations ? await revokePendingInvitationsIssuedBy(tx, adminId) : 0;
+  const revokedInvitations = await revokePendingInvitationsIssuedBy(tx, adminId);
   return { revokedRefreshTokens, endedSupportSessions: ended.length, revokedInvitations };
 }
 
@@ -192,7 +197,7 @@ export async function disablePlatformAdminInTx(tx: PlatformTransaction, options:
   }
 
   // Always (idempotent): closes whatever is still live, e.g. after an out-of-band status change. Zero rows when there is nothing left.
-  const effects = await applyCredentialEffects(tx, target.id, 'admin_disabled', true);
+  const effects = await applyCredentialEffects(tx, target.id, 'admin_disabled');
   const changed = wasActive || effects.revokedRefreshTokens + effects.endedSupportSessions + effects.revokedInvitations > 0;
   if (changed) {
     await writeSystemAudit(tx, {
@@ -223,7 +228,7 @@ export async function enablePlatformAdminInTx(tx: PlatformTransaction, options: 
   }
 
   await tx.update(platformAdmins).set({ status: 'active', credentialsValidSince: BUMPED_EPOCH }).where(eq(platformAdmins.id, target.id));
-  const effects = await applyCredentialEffects(tx, target.id, 'admin_enabled', true);
+  const effects = await applyCredentialEffects(tx, target.id, 'admin_enabled');
   await writeSystemAudit(tx, {
     actionCode: 'platform_admin.enabled',
     entityType: 'platform_admin',
@@ -250,7 +255,7 @@ export async function changePlatformAdminPasswordInTx(tx: PlatformTransaction, o
     .update(platformAdmins)
     .set({ passwordHash: options.passwordHash, ...(options.fullName !== undefined ? { fullName: options.fullName } : {}), credentialsValidSince: BUMPED_EPOCH })
     .where(eq(platformAdmins.id, target.id));
-  const effects = await applyCredentialEffects(tx, target.id, 'password_changed', false);
+  const effects = await applyCredentialEffects(tx, target.id, 'password_changed');
   await writeSystemAudit(tx, {
     actionCode: 'platform_admin.password_changed',
     entityType: 'platform_admin',

@@ -247,15 +247,18 @@ describe('enablePlatformAdminInTx', () => {
 });
 
 describe('changePlatformAdminPasswordInTx', () => {
-  it('updates the hash and the epoch, closes refresh tokens and sessions but NOT invitations, and audits without the hash', async () => {
+  it('updates the hash and the epoch, closes refresh tokens and sessions AND revokes the pending invitations the admin issued (R1), and audits without the hash', async () => {
     targetId = ADMIN;
     const { tx, ops } = build({ refresh: 2, sessions: [{ id: 's1', tenantId: 't1', mode: 'write' }], invitations: 5 });
     const result = await changePlatformAdminPasswordInTx(tx, { adminId: ADMIN, passwordHash: 'HASH-PLACEHOLDER', fullName: 'N' });
     const update = ops.find((o) => o.kind === 'update' && o.table === 'platform_admins');
     expect(update?.set).toMatchObject({ passwordHash: 'HASH-PLACEHOLDER', fullName: 'N' });
     expect(update?.set?.['credentialsValidSince']).toBeDefined();
-    expect(ops.some((o) => o.table === 'tenant_admin_invitations')).toBe(false);
-    expect(result).toMatchObject({ revokedRefreshTokens: 2, endedSupportSessions: 1, revokedInvitations: 0 });
+    const invitationOps = ops.filter((o) => o.table === 'tenant_admin_invitations');
+    expect(invitationOps).toHaveLength(1);
+    expect(invitationOps[0]).toMatchObject({ kind: 'update', set: { status: 'revoked' } });
+    expect(ops.indexOf(invitationOps[0]!)).toBeGreaterThan(ops.indexOf(update!)); // after the admin row is locked and updated: admin first, invitations after
+    expect(result).toMatchObject({ revokedRefreshTokens: 2, endedSupportSessions: 1, revokedInvitations: 5 });
     const rows = audits(ops);
     expect(rows.at(-1)).toMatchObject({ actionCode: 'platform_admin.password_changed', actorType: 'system', actorId: null });
     expect(JSON.stringify(rows)).not.toContain('HASH-PLACEHOLDER');

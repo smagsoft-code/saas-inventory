@@ -5,6 +5,7 @@ import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   changePlatformAdminPassword,
+  changePlatformAdminPasswordInTx,
   disablePlatformAdmin,
   disablePlatformAdminInTx,
   enablePlatformAdmin,
@@ -111,6 +112,10 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('platform admin lifecycle â
     return held;
   };
   const holdDisable = (adminId: string) => hold(async (tx) => void (await disablePlatformAdminInTx(tx as never, { adminId })));
+  const holdPasswordChange = async (adminId: string) => {
+    const passwordHash = await hashPassword('held-new-platform-admin-password');
+    return hold(async (tx) => void (await changePlatformAdminPasswordInTx(tx as never, { adminId, passwordHash })));
+  };
   const holdDisableThenEnable = (adminId: string) =>
     hold(async (tx) => {
       await disablePlatformAdminInTx(tx as never, { adminId });
@@ -260,6 +265,134 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('platform admin lifecycle â
       expect((await accept(inv.token)).statusCode).toBe(401); // the superseded token is dead
       const newToken = JSON.parse(resent.body).invitationUrl.split('/accept-invitation/')[1] as string;
       expect((await accept(newToken)).statusCode).toBe(200);
+    });
+  });
+
+  describe('R1 â€” a platform admin PASSWORD CHANGE revokes the pending invitations that admin issued (owner decision 2026-12-16)', () => {
+    const NEW_ADMIN_PASSWORD = 'rotated-platform-admin-password-2';
+
+    async function readAdmin(adminId: string) {
+      const { client, db } = getMigratorDb();
+      try {
+        return (await db.select().from(schema.platformAdmins).where(eq(schema.platformAdmins.id, adminId)))[0]!;
+      } finally {
+        await client.end();
+      }
+    }
+
+    it('revokes EVERY pending/sent invitation issued by the admin, leaves accepted ones and another admin\'s invitations untouched, and a revoked link cannot be accepted', async () => {
+      const s = await seedWithPeer();
+      const peer = await h.seedAndLogin();
+      const pendingA = await createTenantWithInvitation(s);
+      const pendingB = await createTenantWithInvitation(s);
+      const acceptedOne = await createTenantWithInvitation(s);
+      expect((await accept(acceptedOne.token)).statusCode).toBe(200); // accepted BEFORE the password change
+      const others = await createTenantWithInvitation(peer); // issued by ANOTHER admin
+      const acceptedBefore = (await invitationsOf(s.adminId)).find((i) => i.status === 'accepted')!;
+
+      const result = await changePlatformAdminPassword(h.pdb as never, { adminId: s.adminId, passwordHash: await hashPassword(NEW_ADMIN_PASSWORD) });
+      expect(result.revokedInvitations).toBe(2);
+
+      const mine = await invitationsOf(s.adminId);
+      expect(mine).toHaveLength(3);
+      expect(mine.filter((i) => i.status === 'revoked')).toHaveLength(2);
+      const acceptedAfter = mine.find((i) => i.status === 'accepted')!;
+      expect(acceptedAfter).toMatchObject({ id: acceptedBefore.id, revokedAt: null });
+      expect(acceptedAfter.acceptedAt?.getTime()).toBe(acceptedBefore.acceptedAt?.getTime());
+      expect((await invitationsOf(peer.adminId)).map((i) => i.status)).toEqual(['sent']);
+
+      for (const inv of [pendingA, pendingB]) {
+        const response = await accept(inv.token);
+        expect(response.statusCode, response.body).toBe(401);
+        expect(cookieValue(response, 'access_token')).toBeUndefined();
+        expect((await readIdentity(inv.adminEmail))?.status).toBe('pending_credential');
+      }
+      expect((await accept(others.token)).statusCode).toBe(200); // the other admin's link still works
+      // The password change also revoked live refresh tokens (the audit row content is not asserted here).
+      expect(result.revokedRefreshTokens).toBeGreaterThanOrEqual(1);
+    });
+
+    it('CONCURRENCY: the password change holds the invitation row; the accept queues behind it and is then refused: 401, identity still pending_credential, no tenant session', async () => {
+      const s = await seedWithPeer();
+      const inv = await createTenantWithInvitation(s);
+      const held = await holdPasswordChange(s.adminId);
+      const pending = accept(inv.token);
+      await waitUntilBlocked(held.pid, 1, 'accept -> CAS on the invitation row held by the password change');
+      held.release();
+      await held.done;
+      const response = await pending;
+      expect(response.statusCode, response.body).toBe(401);
+      expect(cookieValue(response, 'access_token')).toBeUndefined();
+      expect((await readIdentity(inv.adminEmail))?.status).toBe('pending_credential');
+      const invs = await invitationsOf(s.adminId);
+      expect(invs).toHaveLength(1);
+      expect(invs[0]?.status).toBe('revoked');
+    });
+
+    it('opposite order: an acceptance that commits first is NOT turned into a revocation by the later password change', async () => {
+      const s = await seedWithPeer();
+      const inv = await createTenantWithInvitation(s);
+      expect((await accept(inv.token)).statusCode).toBe(200);
+      const result = await changePlatformAdminPassword(h.pdb as never, { adminId: s.adminId, passwordHash: await hashPassword(NEW_ADMIN_PASSWORD) });
+      expect(result.revokedInvitations).toBe(0);
+      const rows = await invitationsOf(s.adminId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: 'accepted', revokedAt: null });
+      expect((await readIdentity(inv.adminEmail))?.status).toBe('active');
+    });
+
+    it('CONCURRENCY (A2 x R1): a create and a resend queued behind a password change are refused with 403 (the epoch moved) and leave NO live invitation', async () => {
+      const s = await seedWithPeer();
+      const inv = await createTenantWithInvitation(s);
+      const held = await holdPasswordChange(s.adminId);
+      const createPending = h.inject({
+        method: 'POST',
+        url: '/api/v1/platform/tenants',
+        headers: h.writeHeaders(s),
+        payload: { companyName: `Pwd Create Co ${generateId()}`, adminEmail: `tenant-admin-${generateId()}@example.com`, adminFullName: 'Tenant Admin' },
+      });
+      const resendPending = h.inject({ method: 'POST', url: `/api/v1/platform/tenants/${inv.tenantId}/admin-invitation/resend`, headers: h.writeHeaders(s) });
+      await waitUntilBlocked(held.pid, 2, 'create and resend -> lockForShare vs the password change FOR UPDATE');
+      held.release();
+      await held.done;
+      expect((await createPending).statusCode).toBe(403);
+      expect((await resendPending).statusCode).toBe(403);
+      expect((await invitationsOf(s.adminId)).filter((i) => i.status === 'pending' || i.status === 'sent')).toHaveLength(0);
+    });
+
+    it('ROLLBACK: a REAL database error on the last statement (the audit INSERT, via a temporary trigger) rolls the whole password change back â€” the invitations stay live, the hash and the epoch are unchanged', async () => {
+      const s = await seedWithPeer();
+      const inv = await createTenantWithInvitation(s);
+      const before = await readAdmin(s.adminId);
+      const fn = `r1_fail_${generateId().replace(/-/g, '')}`;
+      const { client } = getMigratorDb();
+      try {
+        await client.unsafe(
+          `create function ${fn}() returns trigger language plpgsql as $$ begin if new.action_code = 'platform_admin.password_changed' and new.entity_id = '${s.adminId}' then raise exception 'r1 injected failure'; end if; return new; end $$`,
+        );
+        await client.unsafe(`create trigger ${fn} before insert on audit_log for each row execute function ${fn}()`);
+        try {
+          const failure = await changePlatformAdminPassword(h.pdb as never, { adminId: s.adminId, passwordHash: await hashPassword(NEW_ADMIN_PASSWORD) }).then(
+            () => undefined,
+            (error: unknown) => error as Error & { cause?: Error },
+          );
+          expect(failure, 'the password change must fail').toBeDefined();
+          expect(`${failure?.message} ${failure?.cause?.message}`).toContain('r1 injected failure');
+        } finally {
+          await client.unsafe(`drop trigger if exists ${fn} on audit_log`);
+          await client.unsafe(`drop function if exists ${fn}()`);
+        }
+      } finally {
+        await client.end();
+      }
+      const after = await readAdmin(s.adminId);
+      expect(after.passwordHash).toBe(before.passwordHash);
+      expect(after.credentialsValidSince.getTime()).toBe(before.credentialsValidSince.getTime());
+      const invs = await invitationsOf(s.adminId);
+      expect(invs).toHaveLength(1);
+      expect(invs[0]?.status).toBe('sent'); // the revocation did not survive the rollback
+      expect((await refreshRows(s.adminId)).filter((r) => r.revokedAt === null)).toHaveLength(1);
+      expect((await accept(inv.token)).statusCode).toBe(200); // and the link still works
     });
   });
 
