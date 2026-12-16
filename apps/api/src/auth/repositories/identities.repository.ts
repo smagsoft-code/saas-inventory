@@ -3,6 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { PLATFORM_DATABASE } from '../../database/database.module';
 import type { PlatformDatabase } from '../../database/platform-client';
 import { identities } from '../../database/schema';
+import type { PlatformExecutor } from '../platform-admin-lifecycle/platform-admin-lifecycle.core';
 
 export interface IdentityRow {
   id: string;
@@ -92,9 +93,12 @@ export class IdentitiesRepository {
    * invitation flow performs. Conditional on still being `pending_credential` (a CAS, not a blind
    * UPDATE): a concurrent accept of the same invitation, or an identity that became `active`/
    * `disabled` through another path in between, must not silently overwrite a credential that is
-   * no longer pending. Returns the updated row, or `undefined` if the CAS didn't match. */
-  async activateCredential(id: string, passwordHash: string): Promise<IdentityRow | undefined> {
-    const [row] = await this.platformDb
+   * no longer pending. Returns the updated row, or `undefined` if the CAS didn't match.
+   * NOTE: this CAS guards only the identity's own status — it says nothing about the invitation. The
+   * accept-invitation flow runs it in the SAME transaction as the invitation CAS (`accept`), which is what
+   * protects against an invitation revoked in the meantime (B1b A1). */
+  async activateCredential(id: string, passwordHash: string, executor?: PlatformExecutor): Promise<IdentityRow | undefined> {
+    const [row] = await (executor ?? this.platformDb)
       .update(identities)
       .set({ passwordHash, status: 'active' })
       .where(sql`${identities.id} = ${id} AND ${identities.status} = 'pending_credential'`)

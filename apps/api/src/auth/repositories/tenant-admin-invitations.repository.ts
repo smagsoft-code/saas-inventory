@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { PLATFORM_DATABASE } from '../../database/database.module';
 import type { PlatformDatabase } from '../../database/platform-client';
 import { tenantAdminInvitations } from '../../database/schema';
+import type { PlatformExecutor } from '../platform-admin-lifecycle/platform-admin-lifecycle.core';
 
 export interface InvitationRow {
   id: string;
@@ -32,16 +33,21 @@ const LIVE_STATUSES = ['pending', 'sent'] as const;
 export class TenantAdminInvitationsRepository {
   constructor(@Inject(PLATFORM_DATABASE) private readonly platformDb: PlatformDatabase) {}
 
-  async create(values: {
-    id: string;
-    tenantId: string;
-    identityId: string;
-    userId: string;
-    tokenHash: string;
-    createdBy: string;
-    expiresAt: Date;
-  }): Promise<InvitationRow> {
-    const [row] = await this.platformDb
+  /** `executor`: pass the open transaction when the insert must be atomic with a lock/check on the issuing
+   * admin (B1b A2) — omitted, the statement autocommits on the platform pool as before. */
+  async create(
+    values: {
+      id: string;
+      tenantId: string;
+      identityId: string;
+      userId: string;
+      tokenHash: string;
+      createdBy: string;
+      expiresAt: Date;
+    },
+    executor?: PlatformExecutor,
+  ): Promise<InvitationRow> {
+    const [row] = await (executor ?? this.platformDb)
       .insert(tenantAdminInvitations)
       .values({ ...values, status: 'sent', sentAt: new Date() })
       .returning();
@@ -88,8 +94,8 @@ export class TenantAdminInvitationsRepository {
   /** Marks a live invitation `revoked` — used both by explicit revoke and by "resend" (supersede,
    * never leave two valid tokens outstanding — §5 of the prompt). No-op (returns `undefined`) if
    * the row is no longer live, so a double-click never errors. */
-  async revoke(id: string): Promise<InvitationRow | undefined> {
-    const [row] = await this.platformDb
+  async revoke(id: string, executor?: PlatformExecutor): Promise<InvitationRow | undefined> {
+    const [row] = await (executor ?? this.platformDb)
       .update(tenantAdminInvitations)
       .set({ status: 'revoked', revokedAt: new Date() })
       .where(sql`${tenantAdminInvitations.id} = ${id} AND ${tenantAdminInvitations.status} IN ('pending', 'sent')`)
@@ -100,9 +106,11 @@ export class TenantAdminInvitationsRepository {
   /** CAS: accepts only a still-live, not-yet-expired invitation. The caller (the accept-invitation
    * service) checks expiry itself before calling this so it can return a specific "expired" error
    * rather than the generic "not found" this WHERE clause alone would produce — this method is the
-   * final, authoritative guard against a race (two accept attempts for the same token). */
-  async accept(id: string): Promise<InvitationRow | undefined> {
-    const [row] = await this.platformDb
+   * final, authoritative guard against a race (two accept attempts for the same token, or an accept racing the
+   * revocation by a platform-admin disable). Pass the open transaction so the acceptance commits or rolls back
+   * together with the identity activation (B1b A1). */
+  async accept(id: string, executor?: PlatformExecutor): Promise<InvitationRow | undefined> {
+    const [row] = await (executor ?? this.platformDb)
       .update(tenantAdminInvitations)
       .set({ status: 'accepted', acceptedAt: new Date() })
       .where(sql`${tenantAdminInvitations.id} = ${id} AND ${tenantAdminInvitations.status} IN ('pending', 'sent') AND ${tenantAdminInvitations.expiresAt} > now()`)

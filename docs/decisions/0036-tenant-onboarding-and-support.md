@@ -93,9 +93,10 @@ The invitee's own flow: `GET /auth/invitations/:token` (`@Public`, **always `200
 carried in the response body as `{valid, reason?, tenantName?, email?}`, `reason` one of
 `not_found | accepted | revoked | expired`, so a dead link renders a normal page, never a raw
 404/410) followed by `POST /auth/accept-invitation` (`@Public`, `{token, password}`): hashes the
-token, re-validates (not accepted, not revoked, not expired — a CAS on `identities.activateCredential`
-guards the actual write against a second concurrent accept), sets the identity's real
-`password_hash`, flips `identities.status → active`, marks the invitation `accepted`, and logs the
+token, re-validates (not accepted, not revoked, not expired), then — in ONE platform transaction — marks the invitation `accepted` (a CAS that fails if the invitation was revoked or
+accepted meanwhile, which aborts the request with a generic `401`) and only then activates the identity (a second CAS on `identities.activateCredential`, which only guards the
+identity's own status and says nothing about the invitation — ADR-0032 addendum 2026-12-15 (second), B1b residual A1); it sets the identity's real
+`password_hash`, flips `identities.status → active`, and — after the commit — logs the
 admin in immediately by reusing `AuthService`'s own private `issueTenantSession` helper — the exact
 same session-cookie issuance `register()` already performs. No separate login step.
 

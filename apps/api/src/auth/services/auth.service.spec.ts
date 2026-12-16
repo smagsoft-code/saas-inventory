@@ -58,6 +58,7 @@ function buildService() {
     findById: vi.fn(),
     findOrCreate: vi.fn(),
     touchLastLogin: vi.fn(),
+    activateCredential: vi.fn(),
   };
   const tenantMembershipsRepository = {
     listActiveForIdentity: vi.fn(),
@@ -94,6 +95,21 @@ function buildService() {
   const tenantsPlatformRepository = { findById: vi.fn(), list: vi.fn(), create: vi.fn(), setStatus: vi.fn(), markSuspended: vi.fn(), reserveSlug: vi.fn() };
   const platformAdminsRepository = { findById: vi.fn(), findByEmail: vi.fn() };
   const authConfig = { jwtSecret: 'test-secret' };
+  // B1b A1: a transaction that hands the callback a sentinel executor and records whether it rolled back (callback threw) or committed.
+  const TX = { __tx: true };
+  const txState = { committed: 0, rolledBack: 0 };
+  const platformDb = {
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+      try {
+        const result = await fn(TX);
+        txState.committed += 1;
+        return result;
+      } catch (error) {
+        txState.rolledBack += 1;
+        throw error;
+      }
+    }),
+  };
 
   const service = new AuthService(
     tenantProvisioningService as never,
@@ -115,6 +131,7 @@ function buildService() {
     tenantsPlatformRepository as never,
     platformAdminsRepository as never,
     authConfig as never,
+    platformDb as never,
   );
 
   return {
@@ -137,6 +154,9 @@ function buildService() {
     invitationTokenService,
     tenantsPlatformRepository,
     platformAdminsRepository,
+    platformDb,
+    TX,
+    txState,
   };
 }
 
@@ -346,6 +366,62 @@ describe('AuthService (016-C)', () => {
       );
       expect(m.accessTokenService.issue).toHaveBeenCalledWith('user-a', 'identity-1', 'tenant-a', 'muebles');
       expect(session.user).not.toHaveProperty('passwordHash');
+    });
+  });
+
+  describe('acceptInvitation (B1b A1: atomic acceptance)', () => {
+    const INVITATION = { id: 'inv-1', tenantId: 'tenant-a', identityId: 'identity-1', userId: 'user-a', status: 'sent', expiresAt: new Date(Date.now() + 3_600_000) };
+    const arrange = () => {
+      const m = buildService();
+      m.tenantAdminInvitationsRepository.findByTokenHash.mockResolvedValue(INVITATION);
+      m.tenantMembershipsRepository.findActiveForIdentityAndTenant.mockResolvedValue(MEMBERSHIP_A);
+      return m;
+    };
+
+    it('runs the invitation CAS FIRST, then the identity CAS, both on the SAME transaction, and issues the session only after the commit', async () => {
+      const m = arrange();
+      const order: string[] = [];
+      m.tenantAdminInvitationsRepository.accept.mockImplementation(async () => (order.push('accept'), { ...INVITATION, status: 'accepted' }));
+      m.identitiesRepository.activateCredential.mockImplementation(async () => (order.push('activate'), ACTIVE_IDENTITY));
+      m.accessTokenService.issue.mockImplementation(async () => (order.push(`session(committed=${m.txState.committed})`), { token: 'access-token', expiresInSeconds: 900 }));
+
+      const session = await m.service.acceptInvitation('raw-token', 'a-long-password', {});
+
+      expect(session.accessToken).toBe('access-token');
+      expect(order).toEqual(['accept', 'activate', 'session(committed=1)']);
+      expect(m.tenantAdminInvitationsRepository.accept).toHaveBeenCalledWith('inv-1', m.TX);
+      expect(m.identitiesRepository.activateCredential).toHaveBeenCalledWith('identity-1', 'hashed', m.TX);
+    });
+
+    it('invitation CAS matches nothing (revoked / expired meanwhile): 401, identity NOT activated, rolled back, no tenant session', async () => {
+      const m = arrange();
+      m.tenantAdminInvitationsRepository.accept.mockResolvedValue(undefined);
+      await expect(m.service.acceptInvitation('raw-token', 'a-long-password', {})).rejects.toThrow('Invalid or expired invitation.');
+      expect(m.identitiesRepository.activateCredential).not.toHaveBeenCalled();
+      expect(m.txState).toEqual({ committed: 0, rolledBack: 1 });
+      expect(m.tenantMembershipsRepository.findActiveForIdentityAndTenant).not.toHaveBeenCalled();
+      expect(m.accessTokenService.issue).not.toHaveBeenCalled();
+      expect(m.refreshTokensRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('identity CAS matches nothing: the acceptance is rolled back with it (same transaction), 401, no tenant session', async () => {
+      const m = arrange();
+      m.tenantAdminInvitationsRepository.accept.mockResolvedValue({ ...INVITATION, status: 'accepted' });
+      m.identitiesRepository.activateCredential.mockResolvedValue(undefined);
+      await expect(m.service.acceptInvitation('raw-token', 'a-long-password', {})).rejects.toThrow('Invalid or expired invitation.');
+      expect(m.txState).toEqual({ committed: 0, rolledBack: 1 }); // the thrown error is what makes the real transaction roll the accept back
+      expect(m.accessTokenService.issue).not.toHaveBeenCalled();
+      expect(m.refreshTokensRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('pre-check failures (unknown token, already revoked, expired) never open a transaction nor hash the password', async () => {
+      const m = arrange();
+      m.tenantAdminInvitationsRepository.findByTokenHash.mockResolvedValue({ ...INVITATION, status: 'revoked' });
+      await expect(m.service.acceptInvitation('raw-token', 'a-long-password', {})).rejects.toThrow('Invalid or expired invitation.');
+      m.tenantAdminInvitationsRepository.findByTokenHash.mockResolvedValue(undefined);
+      await expect(m.service.acceptInvitation('raw-token', 'a-long-password', {})).rejects.toThrow('Invalid or expired invitation.');
+      expect(m.platformDb.transaction).not.toHaveBeenCalled();
+      expect(m.passwordService.hash).not.toHaveBeenCalled();
     });
   });
 

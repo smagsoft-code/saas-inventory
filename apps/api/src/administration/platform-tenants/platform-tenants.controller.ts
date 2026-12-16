@@ -96,6 +96,7 @@ export class PlatformTenantsController {
       actorId: principal.adminId,
       correlationId: request.correlationId,
       ipAddress: request.ip,
+      credentialsVersion: principal.credentialsVersion,
     });
     return toOnboardingResponse(result);
   }
@@ -120,6 +121,7 @@ export class PlatformTenantsController {
       actorId: principal.adminId,
       correlationId: request.correlationId,
       ipAddress: request.ip,
+      credentialsVersion: principal.credentialsVersion,
     });
     return { invitationUrl: buildInvitationUrl(invitation.rawToken), expiresAt: invitation.expiresAt.toISOString() };
   }

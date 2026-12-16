@@ -6,6 +6,8 @@ import { DEFAULT_TIMEZONE } from '../../administration/tenant-settings/tenant-se
 import { AUTH_CONFIG, type AuthConfig } from '../../common/config/auth-config';
 import type { SupportSessionContext } from '../../common/context/request-context';
 import { isSelectionTokenPayload, type SelectionTokenPayload } from '../../common/tokens/access-token-payload';
+import { PLATFORM_DATABASE } from '../../database/database.module';
+import type { PlatformDatabase } from '../../database/platform-client';
 import { withTenantTransaction, type TenantTransaction } from '../../database/tenant-context';
 import { CsrfTokenService } from '../csrf/csrf-token.service';
 import { PasswordService } from '../password/password.service';
@@ -123,6 +125,8 @@ export class AuthService {
     private readonly tenantsPlatformRepository: TenantsPlatformRepository,
     private readonly platformAdminsRepository: PlatformAdminsRepository,
     @Inject(AUTH_CONFIG) private readonly authConfig: AuthConfig,
+    // B1b A1: the accept-invitation CASes run in one platform transaction (invitation first). Platform-scoped, no tenant data.
+    @Inject(PLATFORM_DATABASE) private readonly platformDb: PlatformDatabase,
   ) {}
 
   /** `tenant_settings.timezone` for `tenantId`, defaulting exactly like
@@ -447,9 +451,13 @@ export class AuthService {
    * the identity moves `pending_credential` -> `active` (a CAS, `IdentitiesRepository
    * .activateCredential`), the invitation moves to `accepted` (a CAS, `.accept`), and — same as
    * `register()` — a real tenant session is issued immediately so accepting flows straight into
-   * being logged in. Both CASes are checked in this order so a token that raced past
-   * `getInvitationInfo`'s own checks (expired/already-accepted between the two calls) still fails
-   * safely here rather than silently overwriting a credential. */
+   * being logged in.
+   *
+   * B1b A1: both CASes run in ONE platform transaction, invitation FIRST. The invitation CAS takes the
+   * row lock that a concurrent revocation (a platform-admin disable) also needs, so an acceptance that
+   * loses that race sees 0 rows and aborts; the identity CAS is only reached for an invitation that this
+   * very transaction accepted, and if it matches nothing the acceptance rolls back with it. The tenant
+   * session is issued only AFTER the commit. The Argon2 hash (slow, no DB) stays outside the transaction. */
   async acceptInvitation(rawToken: string, password: string, meta: SessionRequestMeta): Promise<IssuedSession> {
     const tokenHash = this.invitationTokenService.hash(rawToken);
     const invitation = await this.tenantAdminInvitationsRepository.findByTokenHash(tokenHash);
@@ -458,13 +466,18 @@ export class AuthService {
     }
 
     const passwordHash = await this.passwordService.hash(password);
-    const activated = await this.identitiesRepository.activateCredential(invitation.identityId, passwordHash);
-    if (!activated) {
-      // Lost a race (already activated by a concurrent accept, or the identity was disabled in
-      // between) — same generic message, never distinguishing which.
-      throw new UnauthorizedException('Invalid or expired invitation.');
-    }
-    await this.tenantAdminInvitationsRepository.accept(invitation.id);
+    await this.platformDb.transaction(async (tx) => {
+      const accepted = await this.tenantAdminInvitationsRepository.accept(invitation.id, tx);
+      if (!accepted) {
+        // Revoked / expired / accepted by someone else since the pre-check — same generic message, never distinguishing which.
+        throw new UnauthorizedException('Invalid or expired invitation.');
+      }
+      const activated = await this.identitiesRepository.activateCredential(invitation.identityId, passwordHash, tx);
+      if (!activated) {
+        // Identity no longer pending (activated through another path or disabled): throwing rolls back the acceptance above.
+        throw new UnauthorizedException('Invalid or expired invitation.');
+      }
+    });
 
     const membership = await this.tenantMembershipsRepository.findActiveForIdentityAndTenant(invitation.identityId, invitation.tenantId);
     if (!membership) {

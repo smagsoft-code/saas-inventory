@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { Logger, UnauthorizedException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlatformAuthService } from './platform-auth.service';
 
@@ -128,11 +128,60 @@ describe('PlatformAuthService', () => {
       await expect(harness.service.refresh(undefined, {})).rejects.toThrow('Invalid or expired session.');
     });
 
-    it('treats a revoked (already-rotated) token being reused as possible theft and revokes every session', async () => {
+    it('treats a revoked (already-rotated) token of the CURRENT epoch being reused as possible theft and revokes every session', async () => {
       harness.platformRefreshTokensRepository.findByHash.mockResolvedValue({ ...LIVE_TOKEN, revokedAt: new Date() });
+      harness.platformAdminsRepository.findById.mockResolvedValue(ACTIVE_ADMIN);
       await expect(harness.service.refresh('reused-token', {})).rejects.toThrow('Invalid or expired session.');
       expect(harness.platformRefreshTokensRepository.revokeAllForAdmin).toHaveBeenCalledWith('admin-1');
       expect(harness.platformDb.transaction).not.toHaveBeenCalled();
+    });
+
+    describe('B1b D: a revoked token of an OLDER epoch is a plain 401 and never closes the current epoch', () => {
+      const REVOKED_OLD = { ...LIVE_TOKEN, revokedAt: new Date(), credentialsValidSince: new Date(EPOCH.getTime() - 5_000) };
+
+      it('older epoch (lifecycle-revoked): 401, no revoke-all, structured log without any token or hash', async () => {
+        const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        harness.platformRefreshTokensRepository.findByHash.mockResolvedValue(REVOKED_OLD);
+        harness.platformAdminsRepository.findById.mockResolvedValue(ACTIVE_ADMIN);
+        await expect(harness.service.refresh('the-raw-old-token', {})).rejects.toThrow('Invalid or expired session.');
+        expect(harness.platformRefreshTokensRepository.revokeAllForAdmin).not.toHaveBeenCalled();
+        expect(harness.platformDb.transaction).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledTimes(1);
+        const logged = JSON.stringify(warn.mock.calls);
+        expect(logged).toContain('platform_refresh_old_epoch_reuse');
+        expect(logged).toContain('epoch_not_current');
+        expect(logged).toContain('admin-1');
+        expect(logged).not.toContain('the-raw-old-token');
+        expect(logged).not.toContain('hashed-refresh');
+        warn.mockRestore();
+      });
+
+      it.each([
+        ['a NULL epoch on the token (issued before B1b)', { ...REVOKED_OLD, credentialsValidSince: null }, ACTIVE_ADMIN],
+        ['an admin that no longer exists', REVOKED_OLD, undefined],
+        ['a disabled admin whose epoch no longer matches', REVOKED_OLD, { ...ACTIVE_ADMIN, status: 'disabled' }],
+      ])('%s: 401 and no mass revocation', async (_label, token, admin) => {
+        vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        harness.platformRefreshTokensRepository.findByHash.mockResolvedValue(token);
+        harness.platformAdminsRepository.findById.mockResolvedValue(admin);
+        await expect(harness.service.refresh('old-token', {})).rejects.toThrow('Invalid or expired session.');
+        expect(harness.platformRefreshTokensRepository.revokeAllForAdmin).not.toHaveBeenCalled();
+      });
+
+      it('a read error while fetching the admin propagates and is NEVER turned into a revoke-all or a success', async () => {
+        harness.platformRefreshTokensRepository.findByHash.mockResolvedValue({ ...LIVE_TOKEN, revokedAt: new Date() });
+        harness.platformAdminsRepository.findById.mockRejectedValue(new Error('connection lost'));
+        await expect(harness.service.refresh('reused-token', {})).rejects.toThrow('connection lost');
+        expect(harness.platformRefreshTokensRepository.revokeAllForAdmin).not.toHaveBeenCalled();
+        expect(harness.platformRefreshTokensRepository.create).not.toHaveBeenCalled();
+      });
+
+      it('an expired but NOT revoked token is a plain 401 with no admin read and no revoke-all', async () => {
+        harness.platformRefreshTokensRepository.findByHash.mockResolvedValue({ ...LIVE_TOKEN, expiresAt: new Date(Date.now() - 1000) });
+        await expect(harness.service.refresh('expired', {})).rejects.toThrow('Invalid or expired session.');
+        expect(harness.platformAdminsRepository.findById).not.toHaveBeenCalled();
+        expect(harness.platformRefreshTokensRepository.revokeAllForAdmin).not.toHaveBeenCalled();
+      });
     });
 
     it('rotates inside ONE transaction: lock FOR SHARE, conditional revoke of the old token, new token under the same epoch', async () => {

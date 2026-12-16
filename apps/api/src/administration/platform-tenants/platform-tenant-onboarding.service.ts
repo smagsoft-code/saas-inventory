@@ -1,8 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { getOptionalEnvVar } from '@saas-inventory/config';
 import { generateId } from '@saas-inventory/shared';
+import { PLATFORM_DATABASE } from '../../database/database.module';
+import type { PlatformDatabase } from '../../database/platform-client';
 import { withTenantTransaction } from '../../database/tenant-context';
+import { epochMatches } from '../../auth/platform-admin-lifecycle/platform-admin-lifecycle.core';
+import { assertPlatformAdminActive } from '../../common/guards/assert-platform-admin-active';
+import { PlatformAdminsRepository } from '../../auth/repositories/platform-admins.repository';
 import { PlatformAuditLogService } from '../../common/audit/platform-audit-log.service';
 import { IdentityProvisioningService } from '../../auth/services/identity-provisioning.service';
 import { TenantProvisioningService } from '../../auth/services/tenant-provisioning.service';
@@ -16,6 +21,8 @@ export interface PlatformAuditMeta {
   actorId: string;
   correlationId: string | undefined;
   ipAddress: string | undefined;
+  /** B1b A2: the `cv` claim of the issuing admin's access token (its credentials epoch, ms). Required to ISSUE an invitation (create / resend); absent = refused. */
+  credentialsVersion?: number | undefined;
 }
 
 export interface OnboardingResult {
@@ -55,9 +62,15 @@ export class PlatformTenantOnboardingService {
     private readonly tenantsPlatformRepository: TenantsPlatformRepository,
     private readonly usersRepository: UsersRepository,
     private readonly platformAuditLogService: PlatformAuditLogService,
+    private readonly platformAdminsRepository: PlatformAdminsRepository,
+    @Inject(PLATFORM_DATABASE) private readonly platformDb: PlatformDatabase,
   ) {}
 
   async createTenant(dto: CreatePlatformTenantDto, meta: PlatformAuditMeta): Promise<OnboardingResult> {
+    // B1b A2: early, UNLOCKED refusal — an inactive / stale-epoch issuer provisions nothing at all (no tenant, no user, nothing to compensate). The authoritative,
+    // locked check is in `issueInvitation`; if it refuses, the existing compensation below (best effort: its own failures are only logged) suspends the tenant and soft-deletes the user.
+    await assertPlatformAdminActive(this.platformAdminsRepository, meta.actorId, meta.credentialsVersion);
+
     // Step 1: tenant + roles + user — TenantProvisioningService verbatim (never reimplemented).
     // No real password exists yet, so a throwaway, unusable hash satisfies the NOT NULL column
     // that the current auth flow never reads for a SuperAdmin-provisioned admin.
@@ -131,11 +144,9 @@ export class PlatformTenantOnboardingService {
     if (latest.status === 'accepted') {
       throw new ConflictException('This invitation was already accepted — the admin already has a working credential.');
     }
-    if (['pending', 'sent'].includes(latest.status)) {
-      await this.invitationsRepository.revoke(latest.id);
-    }
-    const invitation = await this.issueInvitation(tenantId, latest.identityId, latest.userId, meta, 'tenant_admin.invitation_resent');
-    return invitation;
+    // B1b A2: the supersede (revoke) and the new invitation happen in ONE transaction under the issuer's FOR SHARE lock, so a refused resend never leaves the
+    // previous invitation revoked without a replacement, and a disable that wins the race never sees a live invitation created after it.
+    return this.issueInvitation(tenantId, latest.identityId, latest.userId, meta, 'tenant_admin.invitation_resent', ['pending', 'sent'].includes(latest.status) ? latest.id : undefined);
   }
 
   async revokeInvitation(tenantId: string, meta: PlatformAuditMeta): Promise<InvitationRow> {
@@ -161,16 +172,33 @@ export class PlatformTenantOnboardingService {
     userId: string,
     meta: PlatformAuditMeta,
     actionCode: 'tenant_admin.invitation_sent' | 'tenant_admin.invitation_resent' = 'tenant_admin.invitation_sent',
+    supersedeInvitationId?: string,
   ): Promise<{ rawToken: string; expiresAt: Date }> {
     const generated = this.invitationTokenService.generate();
-    const invitation = await this.invitationsRepository.create({
-      id: generateId(),
-      tenantId,
-      identityId,
-      userId,
-      tokenHash: generated.tokenHash,
-      createdBy: meta.actorId,
-      expiresAt: generated.expiresAt,
+    const credentialsVersion = meta.credentialsVersion;
+    // B1b A2: lock order = platform_admins (SHARE) -> tenant_admin_invitations, the same as the lifecycle (it locks admins FOR UPDATE, then closes invitations),
+    // so the two cannot deadlock. A disable / re-enable / password change either committed before (status or epoch differs -> refused, nothing written) or
+    // waits for this transaction and then revokes the invitation created here. The audit write stays outside (it never blocks the lifecycle).
+    const invitation = await this.platformDb.transaction(async (tx) => {
+      const admin = await this.platformAdminsRepository.lockForShare(tx, meta.actorId);
+      if (!admin || admin.status !== 'active' || credentialsVersion === undefined || !epochMatches(new Date(credentialsVersion), admin.credentialsValidSince)) {
+        throw new ForbiddenException('Platform admin access is not active.');
+      }
+      if (supersedeInvitationId !== undefined) {
+        await this.invitationsRepository.revoke(supersedeInvitationId, tx);
+      }
+      return this.invitationsRepository.create(
+        {
+          id: generateId(),
+          tenantId,
+          identityId,
+          userId,
+          tokenHash: generated.tokenHash,
+          createdBy: meta.actorId,
+          expiresAt: generated.expiresAt,
+        },
+        tx,
+      );
     });
     await this.writeAudit(tenantId, meta, actionCode, 'tenant_admin_invitation', invitation.id, undefined, {
       expiresAt: generated.expiresAt.toISOString(),

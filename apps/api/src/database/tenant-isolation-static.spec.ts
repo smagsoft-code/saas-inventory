@@ -161,6 +161,9 @@ describe('who can reach a connection that bypasses RLS (static)', () => {
     // touches a tenant-owned table; platform_admins, platform_admin_refresh_tokens and platform_support_sessions carry no tenant dimension.
     'administration/platform-support/platform-support-sessions.service.ts',
     'administration/platform-support/platform-support.repository.ts',
+    // FASE 19 B1b A2: opens an `app_platform` transaction (FOR SHARE on the issuing admin + status/epoch re-check) around the tenant_admin_invitations insert / supersede.
+    // Only platform tables are touched there; the tenant/user provisioning still goes through TenantProvisioningService.
+    'administration/platform-tenants/platform-tenant-onboarding.service.ts',
     'auth/platform-admin-lifecycle/platform-admin-lifecycle.service.ts',
     'auth/repositories/identities.repository.ts',
     'auth/repositories/platform-admins.repository.ts',
@@ -170,6 +173,8 @@ describe('who can reach a connection that bypasses RLS (static)', () => {
     'auth/repositories/tenant-admin-invitations.repository.ts',
     'auth/repositories/tenant-memberships.repository.ts',
     'auth/repositories/tenants-platform.repository.ts',
+    // FASE 19 B1b A1: accept-invitation runs the invitation CAS and the identity CAS in ONE `app_platform` transaction (platform tables only: tenant_admin_invitations, identities).
+    'auth/services/auth.service.ts',
     'auth/services/platform-auth.service.ts',
     'common/audit/platform-audit-log.service.ts',
   ];

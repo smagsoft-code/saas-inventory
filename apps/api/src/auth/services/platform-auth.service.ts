@@ -1,4 +1,4 @@
-import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { generateId } from '@saas-inventory/shared';
 import { PLATFORM_DATABASE } from '../../database/database.module';
 import type { PlatformDatabase } from '../../database/platform-client';
@@ -55,6 +55,8 @@ function toView(admin: PlatformAdminRow): AuthenticatedPlatformAdminView {
  */
 @Injectable()
 export class PlatformAuthService {
+  private readonly logger = new Logger(PlatformAuthService.name);
+
   constructor(
     private readonly platformAdminsRepository: PlatformAdminsRepository,
     private readonly platformRefreshTokensRepository: PlatformRefreshTokensRepository,
@@ -102,9 +104,23 @@ export class PlatformAuthService {
 
     if (existing.revokedAt || existing.expiresAt.getTime() < Date.now()) {
       if (existing.revokedAt) {
-        // Reuse of an already-rotated/revoked token — assume compromise, kill every session for
-        // this admin, same threat-model.md mitigation AuthService.refresh applies to tenant users.
-        await this.platformRefreshTokensRepository.revokeAllForAdmin(existing.platformAdminId);
+        // B1b D: a token revoked by the LIFECYCLE (disable / re-enable / password change) carries an OLDER credentials epoch than the admin now has. Replaying
+        // it is not evidence of theft of the CURRENT sessions: plain 401, and the current epoch's refresh tokens stay alive (otherwise anyone holding an old
+        // cookie could log the legitimate admin out at will). Only a token of the CURRENT epoch that was revoked (rotated OR logged out — both set `revoked_at` without moving the epoch) and is replayed keeps the
+        // defensive response: assume compromise and close every live refresh token of the admin (threat-model.md, same as AuthService.refresh).
+        // Fail-safe: a read error propagates (never becomes a decision); a missing admin or a NULL epoch is "not current" -> no mass revocation.
+        const admin = await this.platformAdminsRepository.findById(existing.platformAdminId);
+        if (admin && epochMatches(existing.credentialsValidSince, admin.credentialsValidSince)) {
+          await this.platformRefreshTokensRepository.revokeAllForAdmin(existing.platformAdminId);
+        } else {
+          // Structured, no token / hash / secret: ids and a reason only.
+          this.logger.warn({
+            event: 'platform_refresh_old_epoch_reuse',
+            reason: admin ? 'epoch_not_current' : 'admin_missing',
+            platformAdminId: existing.platformAdminId,
+            refreshTokenId: existing.id,
+          });
+        }
       }
       throw invalidSession();
     }
