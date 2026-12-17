@@ -142,6 +142,14 @@ describe('PriceApprovalsService.request', () => {
     ).rejects.toThrow(ConflictException);
   });
 
+  it('FINDING-APR-REQUEST-LOCATION-SCOPE: an order outside the requester\'s locations is a 404 before any status answer, writing nothing', async () => {
+    const { service, ordersRepository, priceApprovalsRepository, locationAuthorizationService } = build();
+    locationAuthorizationService.canAccess.mockResolvedValue(false);
+    ordersRepository.lockById.mockResolvedValue({ id: 'order-1', status: 'confirmed', tenantId: TENANT, placedByUserId: REQUESTER, locationId: 'loc-x' });
+    await expect(service.request(TENANT, REQUESTER, REQUEST_PERMS, { orderItemId: 'oi-1', reason: 'x reason', newPrice: 85 }, META)).rejects.toThrow(NotFoundException);
+    expect(priceApprovalsRepository.create).not.toHaveBeenCalled();
+  });
+
   it('rejects when the line is not an exceptional discount', async () => {
     const { service, orderItemsRepository } = build();
     orderItemsRepository.findById.mockResolvedValue({ ...ORDER_ITEM, isExceptionalDiscount: false });

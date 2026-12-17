@@ -157,6 +157,7 @@ function build() {
     customersRepository,
     catalogLookup,
     locationsRepository,
+    locationAuthorizationService,
     stockLedgerService,
     idempotencyRepository,
     pricePoliciesRepository,
@@ -609,6 +610,18 @@ describe('OrdersService.confirm / cancel — seller scope (FINDING-VA-WRITE-SCOP
       ordersRepository.lockById.mockResolvedValue({ ...OTHERS_ORDER, status });
       await expect(service.cancel(TENANT_ID, ACTOR_ID, NO_VIEW_ALL, 'order-9', META)).rejects.toThrow(NotFoundException);
     }
+    expect(stockLedgerService.applyMovement).not.toHaveBeenCalled();
+    expect(ordersRepository.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it('FINDING-APR-REQUEST-LOCATION-SCOPE: an order outside the actor\'s locations cannot be cancelled — 404 before any status answer, nothing released', async () => {
+    const { service, ordersRepository, stockLedgerService, locationAuthorizationService } = build();
+    locationAuthorizationService.canAccess.mockResolvedValue(false);
+    for (const status of ['pending', 'cancelled', 'confirmed']) {
+      ordersRepository.lockById.mockResolvedValue({ id: 'order-1', placedByUserId: ACTOR_ID, status, locationId: 'loc-x' });
+      await expect(service.cancel(TENANT_ID, ACTOR_ID, PERMS, 'order-1', META)).rejects.toThrow(NotFoundException);
+    }
+    expect(locationAuthorizationService.canAccess).toHaveBeenCalledWith(expect.anything(), TENANT_ID, ACTOR_ID, 'loc-x');
     expect(stockLedgerService.applyMovement).not.toHaveBeenCalled();
     expect(ordersRepository.updateStatus).not.toHaveBeenCalled();
   });

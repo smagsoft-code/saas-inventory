@@ -540,8 +540,13 @@ export class OrdersService {
   async cancel(tenantId: string, actorId: string, permissions: string[], id: string, meta: AuditMeta): Promise<OrderResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
       const order = await this.ordersRepository.lockById(tx, tenantId, id);
-      // Same visibility rule as the reads (FINDING-VA-WRITE-SCOPE) — see `confirm`.
-      if (!order || !this.canSeeSellerOf(order, actorId, permissions)) {
+      // Same visibility rule as the reads (FINDING-VA-WRITE-SCOPE) — see `confirm` — including the order's location
+      // (FINDING-APR-REQUEST-LOCATION-SCOPE, 2026-12-16): an order outside the actor's locations is a 404 before any status answer.
+      if (
+        !order ||
+        !this.canSeeSellerOf(order, actorId, permissions) ||
+        !(await this.locationAuthorizationService.canAccess(tx, tenantId, actorId, order.locationId))
+      ) {
         throw new NotFoundException('Order not found.');
       }
       if (order.status === 'cancelled') {

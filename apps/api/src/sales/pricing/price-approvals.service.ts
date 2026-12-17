@@ -197,6 +197,11 @@ export class PriceApprovalsService {
       if (!order || !canSeeOrderOfSeller(order, actorId, permissions)) {
         throw new NotFoundException('Order line not found.');
       }
+      // FINDING-APR-REQUEST-LOCATION-SCOPE (2026-12-16): the actor must also have access to the order's location, like `confirm`
+      // and every read of the order; an order outside it is the same 404 as an unknown line, before any status-dependent answer.
+      if (!(await this.locationAuthorizationService.canAccess(tx, tenantId, actorId, order.locationId))) {
+        throw new NotFoundException('Order line not found.');
+      }
       if (order.status !== 'pending') {
         throw new ConflictException(
           `An exceptional-discount request can only be filed while the order is "pending" (currently "${order.status}").`,
