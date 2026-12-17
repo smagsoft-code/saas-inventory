@@ -2900,7 +2900,19 @@ idempotencia de `receive` y superficies `WSR-H6-D1`), `8e1f548` (web: campos enm
 `5885c8a` (RP-1), `284f037` (prueba de concurrencia del refresh), `2afcc7d` (alcance de ubicación en escrituras de pedidos) y el
 commit documental que registra esta sección.
 
-**Ejecución sobre el commit final:** se anota abajo, después de los commits.
+**Ejecución sobre el commit final `63d9544`** (árbol limpio; salida en la misma carpeta, `final-*`):
+
+| Comprobación | Resultado |
+| --- | --- |
+| `pg-verify verify` completo (`final-verify.out.txt`) | paralelo **85/85 archivos, 1585/1585 pruebas**; serie **4/4, 32/32**; `COMPLETED`, `Failures recorded: 0`, exit 0 |
+| Arnés RLS `--baseline-only` (`rls-baseline-final-commit/`) | base **664/664**; F19-only **184 pasadas, 48 omitidas, 0 fallos**; limpieza `verified` |
+| `pnpm lint`, `pnpm typecheck` (7 paquetes) | exit 0 |
+| Unitarias | `apps/api` **2000/2000** (`final-unit-api-rerun.out.txt`); `apps/web` **1040/1040**; `pg-verify` **615/615**; `database` 65/65; `config`, `shared` y `types` en verde |
+
+Nota sobre las unitarias: la primera pasada de `pnpm test` (`final-unit.out.txt`), lanzada **a la vez** que el verify completo,
+tuvo 2 timeouts de 5 s en `test/database/target-guard-wiring.spec.ts`, un archivo que este trabajo no tocó. Turbo detuvo además
+las tareas de `web` y `pg-verify`. Repetidas sin esa carga, `apps/api` dio 2000/2000 y `web` y `pg-verify` pasaron completas. Se
+interpreta como una sensibilidad a la carga `[INF]`, no como un fallo de código; queda anotada.
 
 **Correcciones encontradas por las propias pruebas** (para que conste): (1) en el Kardex y los movimientos, el código de la
 transferencia se decidía con el alcance **ya filtrado** por `locationId`, así que un lector que ve ambos extremos lo perdía al mirar
