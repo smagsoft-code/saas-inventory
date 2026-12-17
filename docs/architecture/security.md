@@ -306,6 +306,17 @@ instance — a shared (Redis) store is the documented follow-up for horizontal s
 > `register` en la exención de CSRF y en el límite por IP+identificador describen el comportamiento **actual**. La retirada de
 > `POST /auth/register` está aprobada como diseño y **no está implementada**; esta sección deberá ajustarse al retirarla. Mientras el
 > endpoint exista, el limitador por `ip:email` no limita la creación masiva de empresas con correos distintos.
+>
+> **Actualización (2026-12-16, RP-1):** `POST /auth/register` **está retirado** (404 de ruta inexistente); la creación masiva de
+> empresas por esa vía dejó de existir. El limitador por `ip:email` sigue en `login`, `select-tenant` y la aceptación de
+> invitaciones. **Límite conocido, diferido a `PREDEPLOY-01`:** la API no configura `trustProxy`, así que detrás de un proxy
+> inverso `request.ip` es la dirección del proxy y el límite pasa a ser, en la práctica, por correo; la configuración de proxy
+> se decide con el despliegue.
+>
+> **Rotación del refresh (D2-F1, corrección provisional del 2026-12-16).** La reclamación del refresh token del tenant es atómica
+> y condicional (`UPDATE … WHERE revoked_at IS NULL AND expires_at > now() RETURNING`): solo una solicitud concurrente gana; la
+> perdedora recibe el 401 genérico y se revocan todas las sesiones del usuario (diseño D / H-1, igual que el plano de plataforma).
+> La arquitectura A de D2-F1 (registro idempotente cifrado, coordinación entre pestañas) **no** está implementada; véase ADR-0043.
 
 ## Input validation, SQL injection, XSS
 

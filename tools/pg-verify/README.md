@@ -36,6 +36,10 @@ pnpm --filter @saas-inventory/pg-verify seed:qa --check   # inspect the QA tenan
   Nothing in `dev` ever deletes a directory, including after a failure. `--finish-init` and `--adopt` never delete or modify the data; they need the
   port free (stop the running server first, e.g. the one started by `dev:db`).
 - Ctrl+C stops the processes and PostgreSQL. **The data stays on disk**, as does the dev S3 shim data (`scratchpad/s3data`, product images).
+- **RP-1 (2026-12-16):** the public `POST /auth/register` is retired, so `dev` no longer creates the QA administrator over HTTP. On the
+  first start of a new, empty directory it **prints the out-of-band steps** instead: seed a platform admin
+  (`pnpm --filter @saas-inventory/database seed:platform-admin`), create the QA company at `/platform/tenants`, and accept the
+  invitation with `QA_ADMIN_PASSWORD`. Where the text below says the QA admin "is registered", read "its steps are printed".
 - The QA administrator is registered **only on the first start of a new, empty directory**. `QA_ADMIN_PASSWORD` (12–128 characters) is
   required in the environment or in the git-ignored root `.env`; there is no default, and it is never printed. `QA_ADMIN_EMAIL`
   defaults to `qa-admin@dev.local`. `seed:qa` reads the same variables and only logs in; it does not create or change the account.

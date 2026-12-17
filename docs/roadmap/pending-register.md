@@ -71,6 +71,8 @@ improvement or limitation.
 
 ---
 
+*Note (2026-12-16) — FASE 19 technical closure:* the owner's decision package of 2026-12-16 was implemented and verified on a disposable PostgreSQL 16.15. The status of every affected entry and its evidence are in **section L** (end of this register); where an entry below still says `open` for one of those items, section L supersedes it. FASE 19 formal closure (level F) is the owner's declaration.
+
 ## A. Security and robustness (FASE 19 candidates)
 
 ### GAP-F19-PARSE-UUID
@@ -158,6 +160,8 @@ improvement or limitation.
   route (needs PostgreSQL + a platform session) — add it to the `PG-VERIFY-FULL-RUN` pass.
 
 ### GAP-F19-RLS-IDOR-DEPTH
+
+*[Update 2026-12-16: F19-only RLS suites run in the isolated harness — see section L.]*
 
 - **Description:** the 5S isolation campaign covered 14 read and 10 mutate cross-tenant probes plus
   RLS checks, on `develop` at `1a50133` (2026-09-10). Everything added afterwards is **unprobed**:
@@ -843,6 +847,8 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 
 ### FINDING-APR-REQUEST-LOCATION-SCOPE *(new, 2026-12-03 — L-1 of the N-1 review; not reproduced)*
 
+*[Update 2026-12-16: corrected and verified — see section L.]*
+
 - **Found `[V]` by reading the code:** `PriceApprovalsService.request` applies the seller scope (ADR-0040) but does not call `LocationAuthorizationService`, while `OrdersService.confirm` does; no such call was seen in `OrdersService.cancel` either. The F6-H1 amendment of ADR-0040 lists the reads, `approve` and `reject`, not `POST /price-approvals`.
 - **Potential impact `[INF]`, `[NV]` in execution:** a holder of `pricing.discount.request` without the order's location among its assignments could file a request, or change the price with `newPrice` (now also up to `max_price` without approval), on an order it can see. ADR-0024 and ADR-0035 were not reviewed in depth.
 - **Options (proposed, none approved):** `request` requires access to the order's location; review `cancel` in the same decision; or record that these routes are governed by the seller scope only.
@@ -1140,6 +1146,8 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 
 ### WSR-H6-LOCATION-SCOPE *(new, 2026-12-08, policy approved by the owner `[C]`; implementation pending — nothing in this entry is implemented or verified at run time)*
 
+*[Update 2026-12-16: WSR-H6-D1 surfaces and P-A…P-D implemented and verified; WSR-H6-D2 and P-E out of FASE 19 — see section L.]*
+
 - **Status:** `open`. Policy approved by the owner `[C]`; implementation pending. Origin: `WSR-H6` (follow-up of `WEB-STALE-RESPONSES-20261207`, section D), which stays `open`. Normative text: [ADR-0044](../decisions/0044-stock-reads-respect-location-scope.md), committed in `5f107cb` together with its index row `[V]`. **The policy is approved, but the code does not implement it yet.**
 - **Decided by the owner `[C]`** (no primary evidence preserved; a `[C]` result is not a reproducible proof): stock reads with `inventory.view` respect the user's location scope (P1–P5 of the ADR); with zero assignments, lists without an explicit location answer 200 empty, an explicit unauthorized location answers 403 and a balance by id out of scope answers 404; only the founding Administrador is global; transfer visibility V-B and the label rule E2; write responses and the replay of `receive` follow the reader's current scope; `/locations` and `/warehouses` stay unscoped as an `ACCEPTED_RISK` (below).
 - **U3b owner decisions, 2026-12-08 `[C]`** (design only: nothing is implemented or verified): the owner approved D-U3B-1 (catalog without `inventory.view`), D-U3B-2 (`transfers-summary` with `groupBy=status`) and D-U3B-3 (uniform 403 for an explicit source or destination filter out of the assigned scope), and deferred D-U3B-4 (`groupBy=variant` for single-end readers) to **P-A, which stays `open`**. Normative text: the 2026-12-08 addendum of [ADR-0044](../decisions/0044-stock-reads-respect-location-scope.md). The delivery split `WSR-H6-D1` / `WSR-H6-D2` and the status of `WSR-H6` do not change.
@@ -1242,6 +1250,8 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 
 ### F19-PLATFORM-ADMIN-STATUS *(new, 2026-12-08 — `open`, `PENDIENTE`; separate from `WSR-H6-U1`; called "H1" in the WSR-H6 review sessions)*
 
+*[Update 2026-12-16: B1 ratified and verified — see section L.]*
+
 - **Naming note:** "H1" in those sessions is unrelated to `F6-H1` and `WSR-H1` of this register. Use this identifier.
 - **Status:** `open`. **No decision on a remedy**; nothing is implemented. The owner approved (2026-12-08 `[C]`) that this stays **independent** of `WSR-H6-U1`, that `ADR-0032` is not modified and that no fix is authorized yet.
 - **Observation — static reading by the review sessions, not reproduced** `[INF]`: the `@PlatformOnly()` branch of `TenantGuard` only requires a `platformPrincipal`; `JwtAuthGuard` only verifies signature and expiry and makes no database call; `platform_admins.status` is read only at platform login, refresh and `GET /platform/auth/me`. So an admin set to `disabled` while holding a still-valid platform access token (default 900 s) keeps access to the general `@PlatformOnly()` surfaces: `platform-tenants` (list, detail, create tenant, admin-invitation read/resend/revoke, suspend, activate) and `platform-summary`, until that token expires. After `WSR-H6-U1`, support session `start` is no longer in this set; `current` and `end` remain allowed by decision.
@@ -1252,6 +1262,8 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 - **Related:** `WSR-H6-U1`; [ADR-0032](../decisions/0032-platform-admin-authentication.md) (not edited); [ADR-0036](../decisions/0036-tenant-onboarding-and-support.md).
 
 ### H-UUID *(new, 2026-12-09 — `open`; `IMPLEMENTADO` · `COMMIT LOCAL`; tests run on identical content, not on this commit; closure not declared; security defect)*
+
+*[Update 2026-12-16: verified on the final tree — see section L.]*
 
 - **Status:** `open`. The fix is implemented and committed locally. **Not run in CI, not closed** (publication and closure are owner decisions). Severity: **not assigned** (pending the owner's decision; the review proposed high).
 - **Problem `[V]`:** two self-modification guards compared a client-supplied UUID as text. The same id written with different letter case was not recognised as the caller's own, while PostgreSQL matched the same row. The caller needed the permission of the route; no cross-tenant effect was found.
@@ -1488,6 +1500,8 @@ granted `sales.orders.view_all` (same consequence as order confirm/cancel); appr
 ## D. Verification gaps
 
 ### PG-VERIFY-FULL-RUN
+
+*[Update 2026-12-16: full run on the final tree — see section L.]*
 
 > **First full run on the current tree — 2026-10-26** (isolated instance on port 55433 by temporarily
 > editing the tool's `PORT`, reverted afterwards; the development database on :55432 was not touched).
@@ -2556,6 +2570,9 @@ propuestos. D2 **no** se cierra por este registro.
 | D2-T7 | Rotación atómica: exactamente una solicitud consume un refresh; reclamación atómica y condicional a vigente y no revocado. **Prerrequisito de implementación de D2** | `APPROVED` — `IMPLEMENTATION_PENDING` | Diseño técnico y arquitectura A aprobados (D2-F1); forma física de la reclamación y del registro sin decidir |
 | D2-F1 | Defecto actual de doble uso concurrente del refresh; hallazgo independiente, bloqueo de D2 | `OPEN` (no corregido) | Diseño técnico aprobado; falta implementación, corrección y pruebas |
 
+*[Actualización 2026-12-16: corrección **provisional** de D2-F1 implementada y verificada (reclamación atómica y condicional;
+véanse la sección L y la nota de ADR-0043 del 2026-12-16). La arquitectura A de abajo sigue `IMPLEMENTATION_PENDING` y pasa a FASE 20+.]*
+
 #### Diseño técnico aprobado de D2-F1 (rotación atómica e idempotente del refresh)
 
 Fuente normativa: ADR-0043, apartado «Diseño técnico aprobado de D2-F1». **Diseño aprobado por el
@@ -2773,6 +2790,12 @@ Fuente normativa: addenda de 2026-11-12 de [ADR-0030](../decisions/0030-authenti
 **Riesgo residual:** D1/C-1 (`ACCEPTED_RISK`), la rama de identidad activa del onboarding y la ausencia de verificación de propiedad de
 identificadores nuevos. No cambian FASE 19, que no está completa, ni F19-RBAC-001/003, que siguen abiertos.
 
+*[Actualización 2026-12-16: RP-1.P1, P2, P3 y P6 **implementados y verificados**. La ruta responde 404 (F5-4); el helper es
+`apps/api/test/provision-tenant.ts`; `dev-server.ts` imprime los pasos fuera de banda; el demo seed ya creaba su empresa fuera de
+HTTP y no cambia. El barrido de controladores no encontró otra ruta pública que cree empresas, usuarios o membresías (la
+aceptación de invitación solo fija la credencial). RP-1.P4: los documentos `f17-*` son instantáneas históricas y la página
+`/register` ya no existe. RP-1.P5 pierde objeto. F19-RBAC-001/003 quedan `fixed-verified`. Véase la sección L.]*
+
 ### Trabajo futuro — automatización de invitaciones por n8n (aplazada)
 
 **Decisión expresa del propietario, 2026-11-11:** la entrega de invitaciones es **manual por ahora**
@@ -2813,3 +2836,77 @@ FASE 19 sigue sin estar completa.
   - **P-C**, **P-D (integrity)** and **P-D (information exposure)** — see the owner risk acceptance of 2026-12-10 in `WSR-H6-LOCATION-SCOPE` and the note of that date in [ADR-0044](../decisions/0044-stock-reads-respect-location-scope.md): each stays `open` and not fixed, and ADR-0044 declares its correction (for the exposure aspect, correction or resolution) mandatory before any real deployment, including staging and pilot. The `ACCEPTED_RISK` of each covers **publication only**, never deployment.
   - **U-R2** — related: its technical closure criterion is met only within the limits recorded in `WSR-H6-LOCATION-SCOPE` (one local run, not CI, not the full suite). That closure is not a pre-deployment clearance and does not close this entry.
   - This link changes no status, extends no acceptance, closes nothing and lifts neither the restriction of [ADR-0036](../decisions/0036-tenant-onboarding-and-support.md) nor any FASE 19 or FASE 20 criterion.
+
+## L. Cierre técnico de FASE 19 (2026-12-16)
+
+**Decisión.** El 2026-12-16 el propietario aprobó en la sesión de trabajo `[C]` un paquete de decisiones para cerrar FASE 19 y
+autorizó implementarlo, probarlo en PostgreSQL desechable y hacer commit, **sin push**. Las decisiones normativas quedaron en
+[ADR-0044](../decisions/0044-stock-reads-respect-location-scope.md) (addendum 2026-12-16),
+[ADR-0032](../decisions/0032-platform-admin-authentication.md) (addendum 2026-12-16),
+[ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), [ADR-0036](../decisions/0036-tenant-onboarding-and-support.md)
+y [ADR-0040](../decisions/0040-seller-scope-for-order-derived-operations.md) (notas 2026-12-16). Esta sección es el hogar de su
+estado y de su evidencia. **Niveles** ([f19-closure-plan.md](f19-closure-plan.md) §2): C, P y E se cumplen para lo que aquí figura
+como `fixed-verified`. **F, el cierre formal de FASE 19, es una declaración del propietario y no se infiere de esta sección.**
+
+### L.1 Estado de cada pendiente
+
+| Pendiente | Decisión 2026-12-16 | Estado |
+| --- | --- | --- |
+| `F19-PLATFORM-ADMIN-STATUS` y baja de administradores (B1) | Se ratifica el remedio ya comprometido (`f27ab35..afaab5f`, addenda de ADR-0032 del 2026-12-15) | `fixed-verified` |
+| `P-C`, su subhallazgo de replay previo a la autorización y el hash de `receive` (B2) | Opción A de idempotencia; el hash incluye transferencia y actor; replay solo tras autorizar y reconstruido; filas heredadas nunca se reproducen (409 hasta caducar); claves caducadas ignoradas | `fixed-verified`; el `ACCEPTED_RISK` de publicación pierde objeto |
+| 409 previo a la autorización en `prepare`, `dispatch`, `receive` (B2) | Autorizar antes de cualquier comprobación de estado | `fixed-verified` |
+| `P-D` integridad y exposición, `approve` y `cancel` (B3) | Exigen acceso al origen; si no, 404 | `fixed-verified`; el `ACCEPTED_RISK` pierde objeto |
+| `P-B` | Extremo equivocado o invisible → 404 | `fixed-verified` |
+| `P-A` | Id del extremo invisible → `null`; se conserva `items[]`; código, actores y notas solo con el origen visible | `fixed-verified` |
+| `WSR-H6-LOCATION-SCOPE`, superficies `WSR-H6-D1` (B7) | Superficies 1, 2, 3, 4, 5, 8, 10 y 11 (inventario en el addendum de ADR-0044) | `fixed-verified` para D1. `WSR-H6-D2` y `P-E` **fuera de FASE 19**, sin cambios |
+| `D2-F1` / `D2-T7` (B4) | Corrección provisional: reclamación atómica y condicional; la perdedora se rechaza y revoca las sesiones del usuario | corrección provisional `fixed-verified`; la arquitectura A sigue `IMPLEMENTATION_PENDING` (FASE 20+) |
+| `RP-1` (`POST /auth/register`), `F19-RBAC-001`, `F19-RBAC-003` | Retirada ahora; helper de pruebas; arranque QA sin registro público | `fixed-verified` (F5-4: 404). La suite `register-abuse-characterization` se eliminó, como exigía su propia nota de ciclo de vida, y F5 volvió al perfil base |
+| `FINDING-APR-REQUEST-LOCATION-SCOPE` | `request` (incluido `newPrice`) y `cancel` de pedidos exigen la ubicación del pedido; 404 | `fixed-verified` |
+| `FINDING-APR-NEWPRICE-ROLLBACK`, `FINDING-APR-RESOLVE-ORDER-STATUS` | Su corrección del 2026-12-03 se valida dentro de la ejecución completa | `fixed-verified` (las suites de ventas y aprobaciones pasan en la ejecución completa) |
+| F6-APR H3 (sin suelo duro por defecto), H4 (auditoría *best-effort*), H6 (permiso `.approve` plano) | **Diferidos con decisión escrita**: son endurecimiento de diseño, no rupturas de aislamiento. H1 ya limita las aprobaciones por ubicación. H4 es una convención compartida por unos diez servicios que corresponde a la política de auditoría, aún abierta | `deferred` (FASE 20+) |
+| `IMG-H3…H6`, `H11` | **Descartados con nota**: no tienen origen, texto ni alcance en ningún documento; si reaparece su definición, se registran como nuevos | `discarded` |
+| ADR-0043 `D2`, `D3`, `D4` | Fuera de FASE 19 | `deferred` (FASE 20+) |
+| `H-UUID` (B5) | Verificación sobre el árbol final | `fixed-verified` (`isolation-self-modification-uuid-case`, `platform-support-uuid`) |
+| `GAP-F19-RLS-IDOR-DEPTH`, suites `rls-update-check` / `rls-select-delete-check` (B6) | Ejecutadas en el arnés aislado (emulación: login `f19_admin` creado solo en el clúster desechable del arnés, no en el servidor F19) | `fixed-verified` dentro de esos límites |
+| `PG-VERIFY-FULL-RUN` | Ejecución completa sobre el árbol final | véase L.2; la ejecución sobre el commit final se anota en L.3 |
+
+### L.2 Observaciones de la sección 3.5 de `f19-closure-plan.md` — clasificadas
+
+| Área | Resultado | Decisión |
+| --- | --- | --- |
+| Autorización de la asignación de ubicaciones | Exige `core.users.locations.manage` (plantilla Administrador), valida que cada ubicación sea del tenant y se audita. Quien tiene el permiso puede asignarse ubicaciones a sí mismo: el permiso **es** el control del alcance | por diseño; sin cambio |
+| Limitación de intentos y proxy | Limitador por `ip:email` en login, `select-tenant` y aceptación de invitaciones; el alta pública ya no existe. Sin `trustProxy` | límite de despliegue → `PREDEPLOY-01` |
+| CSRF en rutas con cookie | Guard global; solo están exentas las rutas marcadas `@SkipCsrf()` | sin hallazgo |
+| Guard de permisos en rutas sin decorador | Barrido de los controladores: solo `GET /auth/me`, `GET /tenant`, `GET /tenant/logo` y `GET /qr-codes/resolve/:code` no declaran permiso; todos son lecturas propias del usuario o del tenant | sin hallazgo |
+| Atributos del rol de aplicación frente a RLS | Comprobado en ejecución: `app_tenant` tiene `rolbypassrls = false` (`transfers-location-authorization`) | sin hallazgo |
+| Concurrencia de `receive` con la misma clave | Bloqueo antes de buscar la clave; prueba concurrente con un solo recibo | corregido (`fixed-verified`) |
+
+### L.3 Evidencia
+
+Todas las ejecuciones son del asistente, en Windows, contra PostgreSQL **16.15 desechable** (`pg-verify verify` en modo externo,
+puerto 55491; arnés RLS en su propio clúster, puerto 55481). **Nunca contra la base protegida.** La salida completa está fuera del
+repositorio, en `C:/saas-inventory-f19-evidence-closure/`.
+
+| Ejecución | Árbol | Resultado |
+| --- | --- | --- |
+| `full-rp1-b4-1.out.txt` (verify completo) | `1bf9837` + cambios sin commitear (todo menos el arreglo de pedidos y aprobaciones) | paralelo **84/84 archivos, 1583/1583 pruebas**; serie **4/4, 32/32**; `COMPLETED`, `Failures recorded: 0`, exit 0 |
+| `iter-apr-loc-1.out.txt` (filtrado: ventas, aprobaciones, alcance de pedidos) | ídem + arreglo de pedidos y aprobaciones | **11/11, 136/136**, exit 0 |
+| `iter-d1-fix-1/2.out.txt` | arreglos de D1 | 6 archivos y 50 pruebas, más ISO-SUP 3/3 |
+| `rls-baseline-final-1/` (arnés, `--baseline-only`) | ídem | suites base **664/664**; F19-only **184 pasadas, 48 omitidas por sus propias condiciones, 0 fallos**; limpieza `verified` |
+| Unitarias, lint y typecheck (`apps/api`, `apps/web`, `tools/pg-verify`) | ídem | API: `src/auth` 102/102, `src/sales` 159/159, `src/reports` 157/157, transferencias 42/42; web: 138 archivos, 1040/1040; `pg-verify`: 615/615; lint y typecheck con exit 0 |
+
+**Commits** (locales, sin push): `e2806a6` (documentación B0 y decisiones del 2026-12-10/11/15), `3503697` (ADR-0044 P-A…P-D,
+idempotencia de `receive` y superficies `WSR-H6-D1`), `8e1f548` (web: campos enmascarados), `eeab8aa` (D2-F1 provisional),
+`5885c8a` (RP-1), `284f037` (prueba de concurrencia del refresh), `2afcc7d` (alcance de ubicación en escrituras de pedidos) y el
+commit documental que registra esta sección.
+
+**Ejecución sobre el commit final:** se anota abajo, después de los commits.
+
+**Correcciones encontradas por las propias pruebas** (para que conste): (1) en el Kardex y los movimientos, el código de la
+transferencia se decidía con el alcance **ya filtrado** por `locationId`, así que un lector que ve ambos extremos lo perdía al mirar
+el destino. Se decide ahora con el alcance completo del lector. (2) Tres pruebas de caracterización fijaban el comportamiento
+anterior a P4 (ISO-LED-19, ISO-SUP-30, ISO-LED-21) y se actualizaron al contrato aprobado.
+
+**Límites:** no es CI ni GitHub Actions; es una sola ejecución por suite. La interfaz web no se probó en un navegador. La
+arquitectura A de D2-F1, `WSR-H6-D2`, P-E y los pendientes diferidos de L.1 siguen abiertos fuera de FASE 19. `PREDEPLOY-01`
+sigue abierto.

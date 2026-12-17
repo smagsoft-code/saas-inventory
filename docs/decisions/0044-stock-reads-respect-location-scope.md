@@ -518,3 +518,45 @@ Sustituye, como histórico (no se edita), el «U-R2 no está completa» y el «`
 El 2026-12-10 se registró la aceptación de riesgo de P-C y de los dos aspectos de P-D, solo para publicación; para ello se reformularon las filas P-C y P-D de la tabla de cuestiones pendientes (P-D se dividió en dos filas) y se añadió una nota fechada. El resto del texto de este ADR se conserva sin editar.
 
 **Secuencia local ya realizada** (leída del registro local de Git `[V]`; solo en local, sin publicar; no se hizo `fetch`): el 2026-12-09 la rama local `develop` se renombró a una referencia local que no se publica; se creó una nueva `develop` local en `b6d63c5`; se aplicó a ella un único cherry-pick, cuyo resultado es `6b82ba2`; y después se añadieron `b34bec3` y `b0f7a3e` (2026-12-10). **La reconstrucción definitiva del rango no publicado** (commits posteriores a `e059f7d`, con commits nuevos) **sigue pendiente y no se ha ejecutado:** esos commits conservan sus hashes originales. Cuando se ejecute, **solo los hashes de ese rango** se resolverán con el [mapa de la reescritura](../security/history-rewrite-map-2026-12-10.md); la actualización integral de ese mapa se difiere hasta entonces.
+
+## Addendum (2026-12-16) — Decisiones P-A…P-D y superficies `WSR-H6-D1` — `APROBADO` `[C]` · `IMPLEMENTADO` · `VERIFICADO` (límites abajo)
+
+**Origen.** Paquete de decisiones para cerrar FASE 19, aprobado por el propietario el 2026-12-16 en la sesión de trabajo `[C]`
+(sin evidencia primaria preservada de la aprobación; la implementación y las pruebas sí tienen evidencia, véase el
+[registro de pendientes](../roadmap/pending-register.md), sección «Cierre técnico de FASE 19 (2026-12-16)»). Este addendum
+**sustituye** el estado `PENDIENTE` de P-A, P-B, P-C y P-D de la tabla de cuestiones pendientes (que se conserva como historia).
+P-E y `WSR-H6-D2` **quedan fuera** de FASE 19 y conservan su estado.
+
+### Decisiones
+
+| ID | Decisión |
+| --- | --- |
+| **P-A** | Un lector que solo ve un extremo de una transferencia recibe `null` en el id del extremo que no ve. `items[]` se conserva. El código de la transferencia, los actores (`requestedBy`, `approvedBy`, `dispatchedBy`) y las notas solo se devuelven cuando el **origen** es visible (E2). |
+| **P-B** | `prepare`, `dispatch` (origen) y `receive` (destino): un llamante que no ve el extremo que la operación exige recibe **404**, igual que una transferencia inexistente. La autorización se decide **antes** de cualquier comprobación de estado, así que no hay `409` previo a la autorización. |
+| **P-C** | Idempotencia de `receive`, opción A: el hash incluye el id de la transferencia, el actor y el cuerpo (formato `receive.v2`). El replay solo ocurre **después** de la autorización (con un destino denegado, 404 sin cuerpo almacenado), y la respuesta se **reconstruye** con el alcance actual del llamante en lugar de repetirse. Otro actor u otra transferencia con la misma clave reciben 409. Una fila heredada (formato anterior) **nunca** se reproduce: recibe 409 hasta que caduque (48 h). Una clave caducada se ignora y se procesa como nueva. |
+| **P-D** | `approve` y `cancel` exigen acceso a la ubicación **origen**; sin él, 404 antes de cualquier estado. Cierra el aspecto de integridad (una cancelación ajena ya no libera reservas) y el de exposición (200/404/409). |
+
+Las aceptaciones de riesgo de P-C y P-D del 2026-12-10 (solo para publicación) **pierden objeto**: los riesgos están corregidos.
+`create` mantiene `assertAccess` (403) sobre ambos extremos, sin cambios.
+
+### Superficies `WSR-H6-D1` resueltas (inventario de B7)
+
+| Superficie | Ruta(s) | Regla aplicada |
+| --- | --- | --- |
+| 1 | `GET /inventory/transfers` (lista, detalle, export) | V-B: solo transferencias con un extremo visible, P-A en la respuesta; un filtro explícito de extremo fuera del alcance da 403 (P4) |
+| 2 | `GET /inventory/products-in-stock`, búsqueda de variantes | alcance del lector; `locationId` fuera del alcance → 403 |
+| 3 | `GET /inventory/movements` | ledger restringido a las ubicaciones del lector; etiqueta E2 de las transferencias |
+| 4 | `GET /reports/kardex` y su export | `locationId` fuera del alcance → 403; `stockByLocation` solo con ubicaciones visibles; código de transferencia según el **alcance completo** del lector, no el filtro de la consulta |
+| 5 | `GET /reports/inventory-summary` | agregado restringido al alcance (sustituye el «tenant-wide» de ADR-0024 para lectores restringidos) |
+| 8 y 10 | `GET /reports/product-catalog` y su export | columna de stock según el alcance; sin `inventory.view`, alcance vacío y `locationId` → 403 (D-U3B-1) |
+| 11 | `GET /reports/transfers-summary` | solo transferencias con un extremo visible; los destinos ocultos se agrupan como «Destino no visible» |
+
+Semántica P4 en todas: una ubicación explícita fuera del alcance (o inexistente, o de otro tenant) da un 403 uniforme; cero
+asignaciones dan un resultado vacío o ceros. El administrador (sin restricción) y la sesión de soporte (excepción del addendum
+del 2026-12-08) conservan su alcance `all`.
+
+### Límites
+
+- `WSR-H6-D2` y P-E (`GET /cart`, `availableAtLocation`) **no** se tocan.
+- La interfaz web muestra «No visible» para los ids enmascarados y «Transferencia» cuando falta el código. No se probó en un navegador.
+- La evidencia es una ejecución local sobre PostgreSQL 16.15 desechable (no CI); cifras y archivos de salida solo en el registro.

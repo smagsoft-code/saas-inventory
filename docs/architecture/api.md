@@ -225,6 +225,12 @@ A small, explicit set of routes don't require the normal auth/tenant guard chain
 > (`POST /auth/accept-invitation`) es una ruta pública que **no crea empresas, usuarios ni membresías**: solo establece la
 > credencial de una identidad pendiente cuya membresía se creó previamente.
 
+> **Implementación (2026-12-16, RP-1; paquete de decisiones del propietario para el cierre de FASE 19).** `POST /auth/register`
+> **está retirado**: la ruta no existe y responde el 404 genérico de una ruta inexistente (prueba F5-4 de
+> `f5-identity-membership.integration.test.ts`). Ya **no** forma parte de las rutas públicas de arriba; las empresas solo las crea
+> un administrador de plataforma (`POST /platform/tenants`) y su administrador entra por invitación. Las notas anteriores se
+> conservan como historia.
+
 Every other route requires the full guard chain shown in [Request flow](#request-flow).
 
 ## OpenAPI

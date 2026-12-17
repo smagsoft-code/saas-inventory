@@ -18,7 +18,7 @@ the owner made it public (2026-10-29); not verified from the local repository.
 | Where | What it does | When |
 |---|---|---|
 | `tools/pg-verify/qa-credentials.ts` (`loadQaAdmin`) | Requires it (12–128 chars, no default); error messages name the variable, never the value | Whenever a tool builds the QA admin |
-| `tools/pg-verify/dev-server.ts` (`registerQaAdmin`) | `POST /api/v1/auth/register` with `QA_ADMIN_EMAIL` / `QA_ADMIN_PASSWORD` | **Only on the first start of a new, empty data directory** (`action === 'initialize'`); never on later starts; the value is not printed |
+| `tools/pg-verify/dev-server.ts` (`printQaAdminSteps`; until 2026-12-16 `registerQaAdmin`, which called the now retired `POST /api/v1/auth/register`) | Validates the variable and prints the out-of-band provisioning steps (platform admin seed, company creation, invitation accepted with `QA_ADMIN_PASSWORD`); sends nothing (RP-1) | **Only on the first start of a new, empty data directory** (`action === 'initialize'`); never on later starts; the value is not printed |
 | `tools/pg-verify/seed-qa-data.ts` (via `readToolEnv`) | Logs in as that user through the API before seeding | **Every** seed run (`--check`, `--create`, normal) |
 | `tools/pg-verify/README.md`, `docs/architecture/environments.md`, `.env.example` (`QA_ADMIN_PASSWORD=` empty), `CLAUDE.md` | Documentation only | — |
 

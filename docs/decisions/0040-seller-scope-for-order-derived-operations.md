@@ -98,3 +98,12 @@ Verified: `apps/api/test/security/f6-h1-approval-location-scope.integration.test
 Implementation: `PriceApprovalsService.list` / `getById` / `resolve` (`apps/api/src/sales/pricing/price-approvals.service.ts`) — `resolve`
 checks the location on the order row it has just locked. Earlier in the same phase the reads were already location-scoped and the
 resolution was not (finding H1); a brief interim version made the queue global for every approver, which this rule replaces.
+
+
+## Amendment (2026-12-16, owner decision package for the FASE 19 closure `[C]`) — order writes follow the order's location
+
+`FINDING-APR-REQUEST-LOCATION-SCOPE` is corrected. `POST /price-approvals` (including a `newPrice` edit, `PriceApprovalsService.request`)
+and `POST /orders/:id/cancel` (`OrdersService.cancel`) now require access to the **order's location**, like `confirm` and every read of
+the order. An order outside the actor's assignments is the same 404 as an unknown one. It is decided after the seller scope and
+before any status-dependent answer, and nothing is written. The integration test is
+`order-location-scope-writes.integration.test.ts`; evidence is in the pending register.

@@ -1099,3 +1099,22 @@ Ninguna de estas observaciones es un hecho implementado.
 - Cambios al canal comercial de Telegram.
 - La automatización de invitaciones por correo mediante n8n (aplazada por decisión expresa del
   propietario, 2026-11-11; ver D4, «Trabajo futuro»).
+
+## Nota (2026-12-16) — D2-F1: corrección provisional de la rotación; D2, D3 y D4 fuera de FASE 19 — `APROBADO` `[C]`
+
+Paquete de decisiones de cierre de FASE 19 aprobado por el propietario el 2026-12-16 `[C]`:
+
+- **D2-F1 / D2-T7 — corrección provisional `IMPLEMENTADO` · `VERIFICADO` (límites en el registro).** La reclamación del refresh
+  token del tenant es **atómica y condicional**: `UPDATE … SET revoked_at = now() WHERE tenant_id = ? AND id = ? AND revoked_at IS
+  NULL AND expires_at > now() RETURNING id` (`RefreshTokensRepository.claimForRotation`). La base de datos decide el único ganador.
+  La perdedora (solicitud concurrente o replay posterior) recibe el 401 genérico, y se revocan todas las sesiones del usuario
+  (diseño D / H-1, «replay ambiguo → rechazo y revocación»), igual que el plano de plataforma. Prueba de integración con 4
+  refrescos simultáneos en 5 rondas: exactamente una sesión emitida por ronda.
+- **Lo que no se implementó** (sigue `APPROVED` — `IMPLEMENTATION_PENDING`): la arquitectura A completa, es decir, el plano de
+  plataforma, el registro idempotente cifrado (B, F), la recuperación idempotente que distinguiría dos pestañas legítimas de un
+  replay (D2-T6), la coordinación entre pestañas (E) y la auditoría G. **Riesgo residual:** dos pestañas que refrescan en el
+  mismo instante cierran la sesión del usuario (fallo seguro). El cliente web ya hace un único refresco por pestaña. La
+  corrección provisional no impide la arquitectura A.
+- **D2 (restablecimiento global), D3 y D4 salen de FASE 19** y pasan a FASE 20 o posterior, con su estado actual. D2 sigue
+  bloqueado por la arquitectura A de D2-F1. RP-1.d queda satisfecho en sus condiciones (a) y (b), porque `POST /auth/register` está
+  retirado y verificado; eso no desbloquea D2 por sí solo.

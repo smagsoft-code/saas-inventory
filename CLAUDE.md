@@ -166,6 +166,10 @@ and get it agreed before implementing.
 FASE 20–24 are not started, and **FASE 20 is not eligible to start** until FASE 19 is complete and reviewed and its own
 acceptance criteria exist. Much of the work done after FASE 18 is implemented but **not validated**.
 
+**FASE 19 technical closure (2026-12-16).** The owner's closure decision package `[C]` was implemented and verified on a disposable
+PostgreSQL 16.15 (B1–B8 of [f19-closure-plan.md](docs/roadmap/f19-closure-plan.md); status and evidence only in the register, **section L**).
+FASE 19 stays **IN PROGRESS until the owner formally declares its closure (level F)**; until then FASE 20 is not eligible.
+
 **Where each kind of information lives** (one home each; the other documents link, they do not copy):
 
 | Information | Normative home |
@@ -183,10 +187,10 @@ Read, in this order: the roadmap's "Current status", then the register, then the
 inference, `[NV]` not verified) apply to every status claim; a `[C]` result is not a reproducible proof and never closes a
 security control by itself.**
 
-**Still true and easy to miss:** `POST /auth/register` still exists and is still public. Its definitive retirement was
-approved on 2026-11-12 as a **design decision only**; implementation is neither authorised nor done and D2 stays blocked (conditions in the register; see the 2026-11-12 addenda of
-[ADR-0030](docs/decisions/0030-authentication-foundation.md) and
-[ADR-0036](docs/decisions/0036-tenant-onboarding-and-support.md), and the register).
+**Still true and easy to miss:** `POST /auth/register` is **retired** since 2026-12-16 (RP-1; it answers 404). Companies are created
+only by a platform admin (`POST /platform/tenants`) and their administrator joins through an invitation; tests use
+`apps/api/test/provision-tenant.ts`. ADR-0043 D2 stays blocked by the architecture A of D2-F1 (only its interim atomic-claim fix is
+implemented; see the 2026-12-16 note of [ADR-0043](docs/decisions/0043-global-identity-and-tenant-memberships.md)).
 
 > The historical narrative that used to follow here (Prompts 03–11, FASE 11–18, the post-FASE 18 blocks, the F19 evidence
 > paragraphs) was moved **without changes** to [PROJECT-HISTORY.md](PROJECT-HISTORY.md) on 2026-11-25. Its statements are

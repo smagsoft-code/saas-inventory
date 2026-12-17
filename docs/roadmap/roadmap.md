@@ -393,6 +393,21 @@ explicit review/commit.
 
 ### Estado vigente — 2026-12-03 (repositorio) / 2026-11-25 (fases)
 
+> **Actualización (2026-12-16) — cierre técnico de FASE 19 completado; falta el cierre formal del propietario.** Se implementó y
+> verificó, en PostgreSQL 16.15 desechable, el paquete de decisiones del propietario del 2026-12-16 `[C]`. Comprende B1 a B8 de
+> [f19-closure-plan.md](f19-closure-plan.md):
+>
+> - superficies `WSR-H6-D1` y P-A…P-D;
+> - idempotencia de `receive`;
+> - rotación atómica del refresh (corrección provisional de D2-F1);
+> - retirada de `POST /auth/register`;
+> - alcance de ubicación en las escrituras de pedidos.
+>
+> Estado y evidencia: [registro](pending-register.md), **sección L**. Quedan **fuera de FASE 19, diferidos a FASE 20+:**
+> `WSR-H6-D2`, P-E, ADR-0043 D2/D3/D4, la arquitectura A de D2-F1 y F6-APR H3/H4/H6. IMG-H3…H6 y H11 se descartaron con nota.
+> **FASE 19 sigue «EN CURSO» hasta que el propietario declare su cierre formal (nivel F)**, a la vista de la evidencia. FASE 20
+> sigue **NO APTA** hasta esa declaración. Las líneas de abajo son la instantánea del 2026-12-03 y se conservan.
+
 *Etiquetas de evidencia (definidas en [pending-register.md](pending-register.md), "Leyenda de procedencia"):* `[V]` verificado
 en archivo/Git, `[X]` confirmado por revisión cruzada, `[C]` comunicado por el propietario sin evidencia primaria conservada,
 `[INF]` inferencia, `[NV]` no verificado. Este documento **no** copia cifras de pruebas: la evidencia vive en el registro.

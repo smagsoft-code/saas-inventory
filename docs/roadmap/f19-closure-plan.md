@@ -236,3 +236,31 @@ La auditoría final solo podría recomendar el cierre si se cumplen todos:
    no cubrió quedan revisadas o excluidas expresamente.
 7. La documentación (roadmap, `CLAUDE.md`, registro, ADR) es coherente.
 8. El cierre lo declara el propietario de forma expresa. FASE 20 sigue bloqueada hasta entonces.
+
+## 8. Ejecución (2026-12-16) — bloques B1–B8 completados; B9 y F pendientes del propietario
+
+El 2026-12-16 el propietario aprobó en la sesión de trabajo `[C]` un **paquete de decisiones** que responde a los asuntos de la
+sección 6, y autorizó implementarlo y probarlo en PostgreSQL desechable, con commit y sin push. Las respuestas:
+
+- **6.1 a 6.5:** el remedio de B1 se ratifica; el hash de `receive` forma parte de P-C (opción A); P-D se resuelve exigiendo el
+  origen; P-A…P-D quedan decididos (P-E fuera); y las superficies D1 están inventariadas en el addendum de ADR-0044.
+- **6.7:** F6-APR H3, H4 y H6 se difieren con decisión escrita; IMG-H3…H6 y H11 se descartan con nota.
+- **6.8:** ADR-0043 D2, D3 y D4 pasan a FASE 20+; la retirada de `POST /auth/register` se hace ahora.
+- **6.9:** toda la evidencia se rehace sobre el árbol final.
+- **6.10:** las observaciones de 3.5 quedan clasificadas.
+- **6.6:** MIG-OWNERSHIP-AUDIT y MIG-RLS-CONTRACT conservan su estado del registro y no se reabren aquí.
+
+| Bloque | Resultado |
+| --- | --- |
+| B1 | remedio ratificado; suites de estado y ciclo de vida del administrador de plataforma en verde |
+| B2, B3 | P-C (con replay y hash), 409 previo, P-B, P-D: corregidos y probados (`transfers-location-authorization`) |
+| B4 | D2-F1 provisional (reclamación atómica) probado con concurrencia real; RP-1 retirado y probado (F5-4) |
+| B5 | H-UUID en verde sobre el árbol final |
+| B6 | `rls-update-check` y `rls-select-delete-check` en el arnés aislado (emulación `f19_admin`); verify completo en verde |
+| B7 | superficies `WSR-H6-D1` resueltas, una prueba por superficie (`wsr-h6-d1-surfaces`) |
+| B8 | ADR-0044, 0032, 0036, 0040 y 0043, registro (sección L), roadmap y `CLAUDE.md` reconciliados |
+
+Estado, cifras y archivos de evidencia: **solo** en el [registro](pending-register.md), sección L. Las matrices 3.1 a 3.5 de arriba
+se conservan como estaban el 2026-12-15 (historia del plan); donde difieran, prevalece la sección L del registro. **B9, la auditoría
+final, y F, el cierre formal, son del propietario:** este documento no declara FASE 19 cerrada y FASE 20 sigue no apta hasta esa
+declaración.

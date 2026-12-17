@@ -551,3 +551,13 @@ Decisión comunicada por el propietario el 2026-12-10, sin evidencia primaria pr
 El 2026-12-10 se añadió una nota fechada sobre la restricción de publicación y despliegue; el texto anterior de este ADR se conserva sin editar.
 
 **Secuencia local ya realizada** (leída del registro local de Git `[V]`; solo en local, sin publicar; no se hizo `fetch`): el 2026-12-09 la rama local `develop` se renombró a una referencia local que no se publica; se creó una nueva `develop` local en `b6d63c5`; se aplicó a ella un único cherry-pick, cuyo resultado es `6b82ba2`; y después se añadieron `b34bec3` y `b0f7a3e` (2026-12-10). **La reconstrucción definitiva del rango no publicado** (commits posteriores a `e059f7d`, con commits nuevos) **sigue pendiente y no se ha ejecutado:** esos commits conservan sus hashes originales. Cuando se ejecute, **solo los hashes de ese rango** se resolverán con el [mapa de la reescritura](../security/history-rewrite-map-2026-12-10.md); la actualización integral de ese mapa se difiere hasta entonces. Nada de esto autoriza publicar: la restricción de esta nota sigue vigente.
+
+
+## Nota (2026-12-16) — RP-1 implementado: `POST /auth/register` retirado — `IMPLEMENTADO` · `VERIFICADO`
+
+La retirada aprobada como diseño el 2026-11-12 se implementó el 2026-12-16 (paquete de cierre de FASE 19, `[C]`). La ruta ya no
+existe (404 genérico; prueba F5-4), la página web `/register` y su ruta pública del middleware se eliminaron, y las pruebas
+crean empresas con un helper de pruebas que usa los mismos servicios de aprovisionamiento (`apps/api/test/provision-tenant.ts`),
+nunca una ruta HTTP. El arranque de desarrollo (`tools/pg-verify/dev-server.ts`) imprime los pasos fuera de banda (seed del
+administrador de plataforma, creación de la empresa e invitación) en lugar de llamar a la ruta. La única vía de alta de empresas
+es la de este ADR: el administrador de plataforma crea la empresa y su administrador entra por invitación.
