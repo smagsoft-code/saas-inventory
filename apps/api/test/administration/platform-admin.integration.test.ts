@@ -5,6 +5,7 @@ import type { HTTPMethods, InjectOptions, LightMyRequestResponse } from 'fastify
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as schema from '../../src/database/schema';
 import { appPlatformIntegrationTestsEnabled, getAppPlatformDatabaseUrl, getAppPublicResolverDatabaseUrl, getMigratorDb } from '../database/helpers';
+import { provisionTenantSession } from '../provision-tenant';
 
 /**
  * FASE 11's system-level administration surface — SuperAdmin session endpoints
@@ -116,12 +117,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('administration: platform-a
   }
 
   async function registerTenant(companyName: string, email: string): Promise<TenantSession> {
-    const response = await inject({
-      method: 'POST',
-      url: '/api/v1/auth/register',
-      payload: { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' },
-    });
-    expect(response.statusCode).toBe(201);
+    const response = await provisionTenantSession(app, { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' });
+    expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body) as { user: TenantSession['user'] };
     return {
       user: body.user,

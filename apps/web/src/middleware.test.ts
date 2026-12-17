@@ -18,9 +18,11 @@ function isPassThrough(res: Response): boolean {
 
 describe('middleware — route protection (UX only)', () => {
   describe('tenant context', () => {
-    it('lets /login and /register through unauthenticated', () => {
+    it('lets /login through unauthenticated; /register is retired (RP-1) and is no longer a public path', () => {
       expect(isPassThrough(middleware(req('/login')))).toBe(true);
-      expect(isPassThrough(middleware(req('/register')))).toBe(true);
+      const retired = middleware(req('/register'));
+      expect(isPassThrough(retired)).toBe(false);
+      expect(new URL(retired.headers.get('location')!).pathname).toBe('/login');
     });
 
     it('redirects an authenticated tenant route to /login with returnTo when no access_token', () => {

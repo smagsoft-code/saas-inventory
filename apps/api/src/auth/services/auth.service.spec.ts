@@ -51,8 +51,6 @@ const ACTIVE_USER_A = {
 };
 
 function buildService() {
-  const tenantProvisioningService = { provision: vi.fn() };
-  const identityProvisioningService = { provisionMembership: vi.fn().mockResolvedValue({ identityId: 'identity-1' }) };
   const identitiesRepository = {
     findByEmail: vi.fn(),
     findById: vi.fn(),
@@ -112,8 +110,6 @@ function buildService() {
   };
 
   const service = new AuthService(
-    tenantProvisioningService as never,
-    identityProvisioningService as never,
     identitiesRepository as never,
     tenantMembershipsRepository as never,
     usersRepository as never,
@@ -136,8 +132,6 @@ function buildService() {
 
   return {
     service,
-    tenantProvisioningService,
-    identityProvisioningService,
     identitiesRepository,
     tenantMembershipsRepository,
     usersRepository,
@@ -162,28 +156,6 @@ function buildService() {
 
 describe('AuthService (016-C)', () => {
   beforeEach(() => vi.clearAllMocks());
-
-  describe('register', () => {
-    it('provisions tenant + identity + membership and issues a session', async () => {
-      const m = buildService();
-      m.tenantProvisioningService.provision.mockResolvedValue({ tenantId: 'tenant-a', tenantSlug: 'muebles', userId: 'user-a' });
-
-      const session = await m.service.register(
-        { companyName: 'Muebles', email: 'Person@Example.com', password: 'a-long-password', fullName: 'Person' },
-        {},
-      );
-
-      expect(m.passwordService.hash).toHaveBeenCalledWith('a-long-password');
-      expect(m.identityProvisioningService.provisionMembership).toHaveBeenCalledWith(
-        expect.objectContaining({ tenantId: 'tenant-a', userId: 'user-a', email: 'person@example.com' }),
-      );
-      expect(session.kind).toBe('session');
-      expect(session.accessToken).toBe('access-token');
-      expect(session.user).toMatchObject({ tenantId: 'tenant-a', tenantSlug: 'muebles', identityId: 'identity-1' });
-      expect(session.user).not.toHaveProperty('passwordHash');
-      expect(m.accessTokenService.issue).toHaveBeenCalledWith('user-a', 'identity-1', 'tenant-a', 'muebles');
-    });
-  });
 
   describe('login', () => {
     it('rejects an unknown email with the generic message (+ dummy hash for timing)', async () => {

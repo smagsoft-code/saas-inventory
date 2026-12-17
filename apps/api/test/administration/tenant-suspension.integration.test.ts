@@ -5,6 +5,7 @@ import type { HTTPMethods, InjectOptions, LightMyRequestResponse } from 'fastify
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as schema from '../../src/database/schema';
 import { appPlatformIntegrationTestsEnabled, getAppPlatformDatabaseUrl, getAppPublicResolverDatabaseUrl, getMigratorDb } from '../database/helpers';
+import { provisionTenantSession } from '../provision-tenant';
 
 /**
  * PROMPT 011-A — the mandatory T1-T9 closure evidence: a tenant suspended via
@@ -121,12 +122,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('administration: tenant sus
   }
 
   async function registerTenant(companyName: string, email: string): Promise<TenantSession> {
-    const response = await inject({
-      method: 'POST',
-      url: '/api/v1/auth/register',
-      payload: { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' },
-    });
-    expect(response.statusCode).toBe(201);
+    const response = await provisionTenantSession(app, { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' });
+    expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body) as { user: TenantSession['user'] };
     return {
       user: body.user,

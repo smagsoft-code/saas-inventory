@@ -6,6 +6,7 @@ import type { HTTPMethods, InjectOptions, LightMyRequestResponse } from 'fastify
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as schema from '../../src/database/schema';
 import { appPlatformIntegrationTestsEnabled, getAppPlatformDatabaseUrl, getAppPublicResolverDatabaseUrl, getMigratorDb } from '../database/helpers';
+import { provisionTenantSession } from '../provision-tenant';
 
 /**
  * ADR-0036 (Tenant Onboarding) — `POST /platform/tenants` (create tenant + admin, no password),
@@ -151,13 +152,9 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('administration: platform t
       const admin = await loginPlatformAdmin();
       const sharedEmail = `shared-${generateId()}@example.com`;
 
-      // First tenant via self-service register — a real active identity with a real password.
-      const registerResponse = await inject({
-        method: 'POST',
-        url: '/api/v1/auth/register',
-        payload: { companyName: 'Original Co', email: sharedEmail, password: 'original-password-123', fullName: 'Original Admin' },
-      });
-      expect(registerResponse.statusCode).toBe(201);
+      // First tenant provisioned directly (RP-1: the public register route is retired) — a real active identity with a real password.
+      const registerResponse = await provisionTenantSession(app, { companyName: 'Original Co', email: sharedEmail, password: 'original-password-123', fullName: 'Original Admin' });
+      expect(registerResponse.statusCode).toBe(200);
 
       // SuperAdmin provisions a SECOND tenant for the same email.
       const response = await createTenant(admin, 'Second Co', sharedEmail, 'Second Admin');

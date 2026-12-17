@@ -23,8 +23,6 @@ import { UsersRepository } from '../repositories/users.repository';
 import { AccessTokenService } from '../tokens/access-token.service';
 import { InvitationTokenService } from '../tokens/invitation-token.service';
 import { RefreshTokenService } from '../tokens/refresh-token.service';
-import { IdentityProvisioningService } from './identity-provisioning.service';
-import { TenantProvisioningService } from './tenant-provisioning.service';
 import { normalizeEmail } from '../util/normalize';
 
 /** A fixed, valid Argon2id hash of a value nobody can log in with — verified against on a
@@ -74,13 +72,6 @@ export interface TenantSelectionRequired {
   availableTenants: { tenantId: string; name: string }[];
 }
 
-export interface RegisterInput {
-  companyName: string;
-  email: string;
-  password: string;
-  fullName: string;
-}
-
 export interface LoginInput {
   email: string;
   password: string;
@@ -106,8 +97,6 @@ function invalidSession(): UnauthorizedException {
 @Injectable()
 export class AuthService {
   constructor(
-    private readonly tenantProvisioningService: TenantProvisioningService,
-    private readonly identityProvisioningService: IdentityProvisioningService,
     private readonly identitiesRepository: IdentitiesRepository,
     private readonly tenantMembershipsRepository: TenantMembershipsRepository,
     private readonly usersRepository: UsersRepository,
@@ -138,47 +127,6 @@ export class AuthService {
   private async resolveTenantTimezone(tx: TenantTransaction, tenantId: string): Promise<string> {
     const row = await this.tenantSettingsRepository.find(tx, tenantId);
     return row?.timezone ?? DEFAULT_TIMEZONE;
-  }
-
-  /**
-   * Self-service registration = a brand-new tenant + its first admin `users` row (unchanged) +
-   * the global `identities` row and `tenant_memberships` link (016-C). If the email already has
-   * an identity (the person is registering a second company), that identity keeps its existing
-   * credential — the password supplied here provisions the new `users` row and is only used as
-   * the identity credential when the identity is new.
-   */
-  async register(input: RegisterInput, meta: SessionRequestMeta): Promise<IssuedSession> {
-    const email = normalizeEmail(input.email);
-    const passwordHash = await this.passwordService.hash(input.password);
-
-    const { tenantId, tenantSlug, userId } = await this.tenantProvisioningService.provision({
-      companyName: input.companyName,
-      adminEmail: email,
-      adminPasswordHash: passwordHash,
-      adminFullName: input.fullName,
-    });
-
-    const { identityId } = await this.identityProvisioningService.provisionMembership({
-      tenantId,
-      userId,
-      email,
-      passwordHash,
-      fullName: input.fullName,
-    });
-
-    const membership: ActiveMembership = {
-      membershipId: '',
-      identityId,
-      tenantId,
-      tenantName: input.companyName,
-      tenantSlug,
-      userId,
-    };
-    const session = await this.issueTenantSession(membership, meta);
-    if (!session) {
-      throw invalidSession();
-    }
-    return session;
   }
 
   /**

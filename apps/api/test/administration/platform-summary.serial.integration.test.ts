@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as schema from '../../src/database/schema';
 import { appPlatformIntegrationTestsEnabled, getAppPlatformDatabaseUrl, getAppPublicResolverDatabaseUrl, getMigratorDb } from '../database/helpers';
+import { provisionTenantSession } from '../provision-tenant';
 
 /**
  * F18-10 — `GET /api/v1/platform/summary` end to end against real PostgreSQL, through the real
@@ -18,7 +19,7 @@ import { appPlatformIntegrationTestsEnabled, getAppPlatformDatabaseUrl, getAppPu
  * `platform_admins` has no self-service registration, so the suite seeds its own row via the
  * migrator connection (same convention as test/administration/platform-admin.integration.test.ts).
  * `tenants.created_at` is backdated via a direct UPDATE on the disposable pg-verify database only —
- * the HTTP contract has no way to set it (a tenant's `created_at` is `now()` at `POST /auth/register`).
+ * the HTTP contract has no way to set it (a tenant's `created_at` is `now()` when it is provisioned).
  *
  * SERIAL on purpose (`*.serial.integration.test.ts`, run by `test:integration:serial`, after and apart from the parallel phase): the suite asserts EXACT
  * deltas of platform-wide tenant counts (e.g. suspending one tenant moves `byStatus.active` by exactly -1 and `byStatus.suspended` by +1). In the parallel
@@ -64,8 +65,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('administration: platform s
   });
 
   async function registerTenant(companyName: string, email: string): Promise<TenantSession> {
-    const res = await inject({ method: 'POST', url: '/api/v1/auth/register', payload: { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' } });
-    expect(res.statusCode, res.body).toBe(201);
+    const res = await provisionTenantSession(app, { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' });
+    expect(res.statusCode, res.body).toBe(200);
     const body = JSON.parse(res.body) as { user: TenantSession['user'] };
     return { user: body.user, accessToken: cookieValue(res, 'access_token')!, csrfToken: cookieValue(res, 'csrf_token')! };
   }

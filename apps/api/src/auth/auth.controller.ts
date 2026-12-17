@@ -12,7 +12,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AUTH_CONFIG, type AuthConfig } from '../common/config/auth-config';
 import { Public } from '../common/decorators/public.decorator';
@@ -32,7 +32,6 @@ import {
 import { InvitationInfoResponseDto } from './dto/invitation-info-response.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
-import { RegisterDto } from './dto/register.dto';
 import { SelectTenantDto } from './dto/select-tenant.dto';
 import { AuthThrottlerGuard } from './guards/auth-throttler.guard';
 import { AuthService, type IssuedSession, type SessionRequestMeta } from './services/auth.service';
@@ -60,21 +59,9 @@ export class AuthController {
     @Inject(AUTH_CONFIG) private readonly authConfig: AuthConfig,
   ) {}
 
-  @Public()
-  @SkipCsrf()
-  @UseGuards(AuthThrottlerGuard)
-  @Post('register')
-  @HttpCode(HttpStatus.CREATED)
-  @ApiCreatedResponse({ type: AuthSessionResponseDto, description: 'Registers a new company + its first (Administrador) user and issues a session.' })
-  async register(
-    @Body() dto: RegisterDto,
-    @Req() request: FastifyRequest,
-    @Res({ passthrough: true }) reply: FastifyReply,
-  ): Promise<AuthSessionResponseDto> {
-    const session = await this.authService.register(dto, requestMeta(request));
-    setSessionCookies(reply, session, this.authConfig);
-    return toResponse(session);
-  }
+  // RP-1 (2026-12-16): the public `POST /auth/register` (self-service company creation) is RETIRED — it answers the generic 404 of a
+  // route that does not exist. Companies are created by a platform admin (`POST /platform/tenants`) and their administrator joins
+  // through the invitation below (ADR-0036; ADR-0030 / ADR-0036 addenda of 2026-11-12).
 
   /** ADR-0036 §5/§23 — public, no auth. Never leaks whether an unknown token \"exists\" beyond the
    * fixed `reason` the service already returns (not_found/expired/revoked/accepted). */

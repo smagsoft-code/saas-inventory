@@ -4,6 +4,7 @@ import type { HTTPMethods, InjectOptions, LightMyRequestResponse } from 'fastify
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appPlatformIntegrationTestsEnabled, getAppPlatformDatabaseUrl, getAppPublicResolverDatabaseUrl } from '../database/helpers';
 import { buildMultipartUpload } from './multipart';
+import { provisionTenantSession } from '../provision-tenant';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -90,8 +91,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('import: staged Excel onboa
   }
 
   async function registerTenant(companyName: string, email: string): Promise<Session> {
-    const response = await inject({ method: 'POST', url: '/api/v1/auth/register', payload: { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' } });
-    expect(response.statusCode).toBe(201);
+    const response = await provisionTenantSession(app, { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' });
+    expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body) as { user: Session['user'] };
     return { user: body.user, accessToken: cookieValue(response, 'access_token')!, csrfToken: cookieValue(response, 'csrf_token')! };
   }

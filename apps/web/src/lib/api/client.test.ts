@@ -64,7 +64,7 @@ describe('apiFetch', () => {
     const [, getInit] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(getInit).not.toHaveProperty('body');
 
-    await apiFetch('/api/v1/auth/register', { method: 'POST', body: { email: 'a@b.com' } });
+    await apiFetch('/api/v1/auth/login', { method: 'POST', body: { email: 'a@b.com' } });
     const [, postInit] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(postInit.body).toBe(JSON.stringify({ email: 'a@b.com' }));
     expect(postInit.credentials).toBe('include');

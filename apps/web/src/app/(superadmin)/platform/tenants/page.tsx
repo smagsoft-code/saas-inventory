@@ -45,7 +45,7 @@ export default async function PlatformTenantsPage(): Promise<React.JSX.Element> 
       {tenants.length === 0 ? (
         <EmptyState
           title="Aún no hay empresas"
-          description="Crea la primera empresa, o espera a que alguien se registre por su cuenta."
+          description="Crea la primera empresa e invita a su administrador."
           action={
             <Link href="/platform/tenants/new" className="text-sm font-medium text-slate-900 underline">
               Crear la primera empresa

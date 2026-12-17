@@ -22,7 +22,9 @@ import { NextResponse, type NextRequest } from 'next/server';
  * session actually exists for that tenant is decided server-side (`TenantGuard`), same as every
  * other check this file only approximates for UX.
  */
-const TENANT_PUBLIC_PATHS = new Set(['/login', '/register']);
+// RP-1 (2026-12-16): public company registration is retired — `/register` is no longer a public path; companies are created by a
+// platform admin and their administrator joins through `/accept-invitation/:token` (ADR-0036).
+const TENANT_PUBLIC_PATHS = new Set(['/login']);
 const TENANT_PUBLIC_PREFIXES = ['/accept-invitation/'];
 const PLATFORM_LOGIN_PATH = '/platform/login';
 

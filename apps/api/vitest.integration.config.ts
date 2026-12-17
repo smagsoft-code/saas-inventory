@@ -25,26 +25,19 @@ import { defineConfig } from 'vitest/config';
  */
 /**
  * Suites that only make sense under the `f19` destination profile (H-1 of the 2026-11-13 review). They are excluded from discovery under the baseline profile
- * — pg-verify, CI, a plain `pnpm test:integration` — for one of three different reasons:
- *  1. `rls-update-check` / `rls-select-delete-check` stop in `beforeAll` unless the migrator connection is literally the superuser `f19_admin` (they use
- *     `session_replication_role = replica` / `SET LOCAL ROLE`), and the baseline profile connects as `postgres`.
- *  2. `f5-identity-membership` is a characterization suite: its F5-4 scenario expects `POST /auth/register` to answer 404, but that route stays public until
- *     RP-1.P1 (retirement approved as design, implementation not authorized), and F5-1..F5-3 provision their tenants through `registerTenant`, which calls that
- *     same route (RP-1.P2). Under the baseline profile it would turn the mandatory pg-verify job red. Its expectations are NOT changed. F5 may be
- *     brought back into the baseline profile only after RP-1.P1/RP-1.P2 are implemented and verified, through an explicit review and edit of this configuration.
- *  3. `register-abuse-characterization` (B1-03) is a characterization of the CURRENT behaviour of the public `POST /auth/register` (20 registrations with
- *     distinct emails from one IP are all accepted, each creating a tenant). It stops holding when RP-1.P1 retires the route, so it is not part of the
- *     mandatory baseline. It stays in the `f19` profile, where it still runs while the route exists, and it must be removed or replaced in the same change
- *     that retires the route (U4), because after that change it would fail in the `f19` profile too.
- * They run under the `f19` profile only: through `test:integration:f19` (this config merged by vitest.integration.f19.config.ts, whole parallel phase) or
- * through their own dedicated configs `vitest.integration.f19.noreset.rls-update.config.ts` / `…rls-select-delete.config.ts` / `…noreset.config.ts` (F5 only).
+ * — pg-verify, CI, a plain `pnpm test:integration`: `rls-update-check` / `rls-select-delete-check` stop in `beforeAll` unless the migrator connection is
+ * literally the superuser `f19_admin` (they use `session_replication_role = replica` / `SET LOCAL ROLE`), and the baseline profile connects as `postgres`.
+ * RP-1 (2026-12-16): `POST /auth/register` is retired. `f5-identity-membership` (F5-4 expects that 404; F5-1..F5-3 provision through
+ * test/provision-tenant.ts) is back in the baseline profile, and the `register-abuse-characterization` suite (B1-03), which characterized the public route, was
+ * removed in the same change, as its own lifecycle note required.
+ * The two RLS suites run under the `f19` profile only: through `test:integration:f19` (this config merged by vitest.integration.f19.config.ts, whole parallel
+ * phase) or through their own dedicated configs `vitest.integration.f19.noreset.rls-update.config.ts` / `…rls-select-delete.config.ts`
+ * (`…noreset.config.ts` still runs F5 alone, without the reset).
  * The guards inside the suites are unchanged. Basename patterns: each name is unique in the repository, so nothing else can be excluded by them.
  */
 const F19_ONLY_SUITES = [
   '**/rls-update-check.integration.test.ts',
   '**/rls-select-delete-check.integration.test.ts',
-  '**/f5-identity-membership.integration.test.ts',
-  '**/register-abuse-characterization.integration.test.ts',
 ];
 const BASE_EXCLUDE = ['**/node_modules/**', '**/dist/**', '**/*.serial.integration.test.ts'];
 

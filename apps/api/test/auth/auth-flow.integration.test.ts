@@ -2,6 +2,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { HTTPMethods, InjectOptions, LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { appPlatformIntegrationTestsEnabled, getAppPlatformDatabaseUrl, getAppPublicResolverDatabaseUrl } from '../database/helpers';
+import { provisionTenantSession } from '../provision-tenant';
 
 /**
  * Full HTTP-level auth flow, exercised through the real guard chain (JwtAuthGuard -> TenantGuard
@@ -82,12 +83,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('auth flow (integration)', 
   }
 
   async function registerTenant(companyName: string, email: string) {
-    const response = await inject({
-      method: 'POST',
-      url: '/api/v1/auth/register',
-      payload: { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' },
-    });
-    expect(response.statusCode).toBe(201);
+    const response = await provisionTenantSession(app, { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' });
+    expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body) as { user: { id: string; tenantId: string; tenantSlug: string } };
     return {
       user: body.user,
@@ -97,7 +94,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('auth flow (integration)', 
     };
   }
 
-  it('registers a new tenant + admin user, never exposing the password hash', async () => {
+  it('a provisioned tenant + admin user signs in without ever exposing the password hash', async () => {
     const session = await registerTenant('Acme Corp', 'admin@acme-flow-test.example');
     expect(session.user.tenantSlug).toMatch(/^acme-corp/);
     expect(session.user).not.toHaveProperty('passwordHash');

@@ -1,6 +1,7 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { HTTPMethods, InjectOptions, LightMyRequestResponse } from 'fastify';
 import { expect } from 'vitest';
+import { provisionTenantSession } from '../provision-tenant';
 
 /**
  * Shared HTTP/session/seed helpers for the SALES integration suite (test/sales/*.integration.test.ts).
@@ -59,12 +60,8 @@ export function makeClient(app: NestFastifyApplication) {
   });
 
   async function registerTenant(companyName: string, email: string): Promise<Session> {
-    const response = await inject({
-      method: 'POST',
-      url: '/api/v1/auth/register',
-      payload: { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' },
-    });
-    expect(response.statusCode, response.body).toBe(201);
+    const response = await provisionTenantSession(app, { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' });
+    expect(response.statusCode, response.body).toBe(200);
     const body = JSON.parse(response.body) as { user: Session['user'] };
     return { user: body.user, accessToken: cookieValue(response, 'access_token')!, csrfToken: cookieValue(response, 'csrf_token')! };
   }

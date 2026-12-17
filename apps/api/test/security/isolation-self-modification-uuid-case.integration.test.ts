@@ -8,6 +8,7 @@ import {
   getAppTenantClient,
   withTenantSql,
 } from '../database/helpers';
+import { provisionTenantSession } from '../provision-tenant';
 
 /**
  * H-UUID: the self-modification guards must not depend on the letter case of a UUID in the URL. `ParseUUIDPipe` accepts upper
@@ -75,12 +76,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('security: self-modificatio
   }
 
   async function buildTenant(label: string): Promise<Tenant> {
-    const registered = await inject({
-      method: 'POST',
-      url: '/api/v1/auth/register',
-      payload: { companyName: `Uuid Case ${label} Co`, email: `admin@uuid-case-${label}.example`, password: PASSWORD, fullName: 'Test Admin' },
-    });
-    expect(registered.statusCode).toBe(201);
+    const registered = await provisionTenantSession(app, { companyName: `Uuid Case ${label} Co`, email: `admin@uuid-case-${label}.example`, password: PASSWORD, fullName: 'Test Admin' });
+    expect(registered.statusCode).toBe(200);
     const admin = sessionFrom(registered);
 
     const listed = await inject({ method: 'GET', url: '/api/v1/roles', headers: { cookie: `access_token=${admin.accessToken}` } });

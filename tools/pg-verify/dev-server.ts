@@ -14,9 +14,9 @@
  *   - Ctrl+C stops every child process and PostgreSQL; the data stays on disk. The dev S3 shim data
  *     (`scratchpad/s3data`, product images) is kept too.
  *
- * The QA admin is registered ONLY on the first start of a new, empty data directory, and its password comes from
- * QA_ADMIN_PASSWORD (environment or the git-ignored .env) — it is required before anything is created, has no default and is
- * never printed. To rotate or recreate it, see tools/pg-verify/README.md.
+ * On the first start of a new, empty data directory the out-of-band provisioning steps of the QA admin are printed (RP-1: there is
+ * no public register route); its password, QA_ADMIN_PASSWORD (environment or the git-ignored .env), is required before anything is
+ * created, has no default and is never printed. To rotate or recreate it, see tools/pg-verify/README.md.
  *
  * To throw the development data away you must delete the directory yourself, on purpose, after a backup.
  *
@@ -78,26 +78,19 @@ async function waitForHealth(url: string, timeoutMs: number): Promise<boolean> {
   return false;
 }
 
-async function registerQaAdmin(apiUrl: string, qaAdmin: QaAdmin): Promise<void> {
-  section('Provisioning the QA admin login of a NEW development database (real POST /api/v1/auth/register)');
-  try {
-    const response = await fetch(`${apiUrl}/api/v1/auth/register`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(qaAdmin),
-    });
-    if (!response.ok) {
-      // The response body is not echoed: it could repeat what was sent.
-      console.log(`  [WARN] register returned ${response.status}.`);
-      console.log('  You can still register manually at http://localhost:3000/register');
-      return;
-    }
-    // The password is never printed: it is the one you set in QA_ADMIN_PASSWORD.
-    console.log(`  QA admin ready — log in at http://localhost:3000/login as ${qaAdmin.email} (password: your QA_ADMIN_PASSWORD).`);
-  } catch (error) {
-    console.log(`  [WARN] could not reach the API to register a QA admin: ${String(error)}`);
-    console.log('  You can still register manually at http://localhost:3000/register');
-  }
+/**
+ * RP-1 (2026-12-16): the public `POST /auth/register` is retired, so the QA company is no longer created automatically over HTTP. A new
+ * development database gets it through the same out-of-band path as any environment (ADR-0032 / ADR-0036): a platform admin seeded by the
+ * operator creates the company and invites its administrator, who accepts with QA_ADMIN_PASSWORD. Nothing is sent from here and no
+ * password is printed.
+ */
+function printQaAdminSteps(qaAdmin: QaAdmin): void {
+  section('QA admin of a NEW development database — out-of-band provisioning (the public register route is retired, RP-1)');
+  console.log('  1. Provision a platform admin once (operator step; choose your own password and never commit it):');
+  console.log('       pnpm --filter @saas-inventory/database seed:platform-admin   (needs PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD, APP_PLATFORM_DATABASE_URL)');
+  console.log(`  2. Log in at http://localhost:3000/platform/login and create the company "${qaAdmin.companyName}" with administrator ${qaAdmin.email}.`);
+  console.log('  3. Open the invitation link it shows and set the password to your QA_ADMIN_PASSWORD.');
+  console.log('  Then seed:qa can log in as that administrator (see tools/pg-verify/README.md).');
 }
 
 let shuttingDown = false;
@@ -179,7 +172,7 @@ async function main(): Promise<void> {
     console.log('  [WARN] API did not report healthy within 90s — check its logs above.');
   } else {
     console.log('  API is healthy.');
-    if (cluster.created && qaAdmin) await registerQaAdmin('http://127.0.0.1:4000', qaAdmin);
+    if (cluster.created && qaAdmin) printQaAdminSteps(qaAdmin);
   }
 
   section('READY');

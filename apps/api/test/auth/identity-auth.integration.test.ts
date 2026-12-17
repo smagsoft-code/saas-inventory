@@ -8,6 +8,7 @@ import {
   getAppPublicResolverDatabaseUrl,
   getMigratorDb,
 } from '../database/helpers';
+import { provisionTenantSession } from '../provision-tenant';
 
 /**
  * 016-C / ADR-0033 — the new email+password authentication flow, end to end through the real
@@ -75,12 +76,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('identity auth flow (016-C)
   }
 
   async function register(companyName: string, email: string): Promise<Admin> {
-    const r = await inject({
-      method: 'POST',
-      url: '/api/v1/auth/register',
-      payload: { companyName, email, password: PW, fullName: 'Admin' },
-    });
-    expect(r.statusCode, r.body).toBe(201);
+    const r = await provisionTenantSession(app, { companyName, email, password: PW, fullName: 'Admin' });
+    expect(r.statusCode, r.body).toBe(200);
     const body = JSON.parse(r.body) as { user: { id: string; tenantId: string } };
     return {
       tenantId: body.user.tenantId,

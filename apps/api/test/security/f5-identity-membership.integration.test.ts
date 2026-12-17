@@ -16,8 +16,8 @@ import { uniq, withDb } from './iso-helpers';
  *  F5-2 different passwords: the password sent when creating a membership for an EXISTING identity — ignored or applied?
  *  F5-3 no consent: does the holder see a new ACTIVE membership without having performed any acceptance?
  *  F5-4 retired route (RP-1.a/RP-1.c, design approved 2026-11-12): `POST /auth/register` must answer the generic 404 of a route that does
- *       not exist. It replaces the earlier characterization of registering over an existing identity. It stays RED until the retirement
- *       itself (RP-1.P1, not yet authorized) is implemented; it does not create a company, a user or a membership.
+ *       not exist. It replaces the earlier characterization of registering over an existing identity. The retirement was implemented on
+ *       2026-12-16 (RP-1.P1); F5-1..F5-3 provision their companies through test/provision-tenant.ts (RP-1.P2). It creates nothing.
  *
  * Everything goes over HTTP through the real guard chain; the only direct database access is the migrator connection, used to READ
  * identity / membership state. Hashes, passwords and tokens are never logged: credential changes are detected by comparing digests
@@ -32,7 +32,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('F5 — global identity reu
   const PW_FIRST = 'f5-first-password-123'; // P1 / P_ATACANTE-style: the password the identity holder knows
   const PW_SECOND = 'f5-second-password-456'; // P2
   const PW_ADMIN = 'f5-admin-chosen-789'; // what a tenant admin types when creating the user
-  const REGISTER_DEFAULT_PW = 'a-very-long-password'; // the fixed password makeClient.registerTenant uses
+  const REGISTER_DEFAULT_PW = 'a-very-long-password'; // the fixed password makeClient.registerTenant (test/provision-tenant.ts) uses
 
   const json = <T>(res: LightMyRequestResponse): T => JSON.parse(res.body) as T;
   const digest = (value: string | null | undefined): string => createHash('sha256').update(value ?? '<null>').digest('hex');

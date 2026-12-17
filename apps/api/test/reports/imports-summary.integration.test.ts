@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { importJobs } from '../../src/database/schema';
 import { appPlatformIntegrationTestsEnabled, getAppPlatformDatabaseUrl, getAppPublicResolverDatabaseUrl, getMigratorDb } from '../database/helpers';
 import { buildMultipartUpload } from '../import/multipart';
+import { provisionTenantSession } from '../provision-tenant';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const MAPPING = JSON.stringify({ SKU: 'sku', Nombre: 'name', 'Precio Max': 'maxPrice', 'Precio Base': 'basePrice', 'Precio Min': 'minPrice', Cantidad: 'quantity', Ubicacion: 'location' });
@@ -67,8 +68,8 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports: imports summary (
   });
 
   async function registerTenant(companyName: string, email: string): Promise<Session> {
-    const res = await inject({ method: 'POST', url: '/api/v1/auth/register', payload: { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' } });
-    expect(res.statusCode, res.body).toBe(201);
+    const res = await provisionTenantSession(app, { companyName, email, password: 'a-very-long-password', fullName: 'Test Admin' });
+    expect(res.statusCode, res.body).toBe(200);
     const body = JSON.parse(res.body) as { user: Session['user'] };
     return { user: body.user, accessToken: cookieValue(res, 'access_token')!, csrfToken: cookieValue(res, 'csrf_token')! };
   }
