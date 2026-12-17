@@ -1882,8 +1882,8 @@ describe.skipIf(SKIP)('migration wrapper on a disposable PostgreSQL cluster', ()
     const roleState = async (): Promise<string> =>
       String(await scalar('postgres', `SELECT rolcanlogin::text || '/' || (rolpassword IS NULL)::text || '/' || (rolvaliduntil IS NULL)::text || '/' || rolsuper::text || rolcreatedb::text || rolcreaterole::text || rolreplication::text || rolbypassrls::text FROM pg_authid WHERE rolname = 'app_qa_readonly'`));
 
-    it('A. bootstrap of the full folder by the wrapper (53 migrations) -> the 51-test suite, incl. verifyQaPolicies, on the database the wrapper made', async () => {
-      expect(FULL_TOTAL).toBe(53);
+    it('A. bootstrap of the full folder by the wrapper (54 migrations) -> the 51-test suite, incl. verifyQaPolicies, on the database the wrapper made', async () => {
+      expect(FULL_TOTAL).toBe(54); // 0053 (platform admin credentials epoch) joined the journal after 0052
       await cluster.createDatabase('qa_ro_wrap_full');
       await markAsThisRun('qa_ro_wrap_full');
       const run = await wrap(bootstrapEnv('qa_ro_wrap_full'), { migrationsDir: REAL_FULL });
@@ -1917,7 +1917,7 @@ describe.skipIf(SKIP)('migration wrapper on a disposable PostgreSQL cluster', ()
       const before = await snapshot();
 
       const inc = await wrap(incrementalEnv('qa_ro_wrap_inc'), { migrationsDir: REAL_FULL });
-      expect([inc.exitCode, inc.stage, inc.applied.length], inc.text).toEqual([0, 'done', 1]);
+      expect([inc.exitCode, inc.stage, inc.applied.length], inc.text).toEqual([0, 'done', FULL_TOTAL - (FROZEN_COUNT + 1)]); // 0052 and 0053
       expect(await registryCount('qa_ro_wrap_inc')).toBe(FULL_TOTAL);
       const after = await snapshot();
       expect(after).toEqual(before); // both views were REPLACED (same OID) and the policies (same OIDs) were not touched
