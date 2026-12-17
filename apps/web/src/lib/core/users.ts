@@ -16,13 +16,14 @@ export async function listUsers(params: { page?: number; pageSize?: number; q?: 
 export interface UserIndex {
   /** Resolves an actor id to their full name, falling back to a short id when the caller lacks
    * `core.users.read` or the id isn't found (e.g. a since-removed user). */
-  userName: (id: string) => string;
+  /** `null` = an actor the API withheld for this caller (ADR-0044 V-B) → "No visible". */
+  userName: (id: string | null) => string;
 }
 
 export async function buildUserIndex(canViewUsers: boolean): Promise<UserIndex> {
   const users = canViewUsers ? await listUsers({ pageSize: 100 }).catch(() => null) : null;
   const nameById = new Map((users?.data ?? []).map((u) => [u.id, u.fullName]));
   return {
-    userName: (id) => nameById.get(id) ?? (id.length > 8 ? `${id.slice(0, 8)}…` : id),
+    userName: (id) => (id === null ? 'No visible' : (nameById.get(id) ?? (id.length > 8 ? `${id.slice(0, 8)}…` : id))),
   };
 }

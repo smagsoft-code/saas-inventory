@@ -283,12 +283,15 @@ export interface Transfer {
   id: string;
   /** Human-readable sequence — `${sourceWarehouse.code}-${sourceLocation.code}-NNN`, e.g.
    * "MATR-ALM-001" — computed server-side at create() (F17-TRANSFERS-AUDIT, GAP-TRANSFER-CODE
-   * resolved). Shown in place of the raw id everywhere a transfer is listed or referenced. */
-  code: string;
-  sourceLocationId: string;
-  destinationLocationId: string;
+   * resolved). Shown in place of the raw id everywhere a transfer is listed or referenced.
+   * `null` when the caller cannot see the source location (ADR-0044 V-B/E2: the code embeds it). */
+  code: string | null;
+  /** ADR-0044 V-B / P-A: `null` when the caller cannot see this end — the counterpart is masked by the API. */
+  sourceLocationId: string | null;
+  destinationLocationId: string | null;
   status: string;
-  requestedBy: string;
+  /** `null` for a destination-only reader (ADR-0044 V-B). */
+  requestedBy: string | null;
   approvedBy?: string;
   dispatchedBy?: string;
   notes?: string;

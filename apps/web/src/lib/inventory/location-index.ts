@@ -11,9 +11,13 @@ import type { Location } from '../types/inventory';
  * `locations` is the raw list this fetched, so a page that also needs it for a filter selector
  * reuses it instead of issuing a second `GET /locations` (F17-AUDIT-01: no duplicate fetch).
  */
+/** Label shown for an end the API masked (ADR-0044 V-B: the id comes back as `null`). */
+export const HIDDEN_LOCATION_LABEL = 'No visible';
+
 export interface LocationIndex {
-  locationName: (id: string) => string;
-  warehouseName: (locationId: string) => string;
+  /** `null` = an end the API masked for this caller → `HIDDEN_LOCATION_LABEL`. */
+  locationName: (id: string | null) => string;
+  warehouseName: (locationId: string | null) => string;
   /** Every location the index could see (all statuses), for a page's own location filter. */
   locations: Location[];
 }
@@ -27,8 +31,11 @@ export async function buildLocationIndex(canViewWarehouses: boolean): Promise<Lo
   const locationById = new Map(locationList.map((l) => [l.id, l]));
   const warehouseById = new Map((warehouses?.data ?? []).map((w) => [w.id, w.name]));
   return {
-    locationName: (id) => locationById.get(id)?.name ?? shortId(id),
+    locationName: (id) => (id === null ? HIDDEN_LOCATION_LABEL : (locationById.get(id)?.name ?? shortId(id))),
     warehouseName: (locationId) => {
+      if (locationId === null) {
+        return '—';
+      }
       const warehouseId = locationById.get(locationId)?.warehouseId;
       return (warehouseId && warehouseById.get(warehouseId)) || '—';
     },

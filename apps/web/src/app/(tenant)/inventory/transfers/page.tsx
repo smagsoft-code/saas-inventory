@@ -153,7 +153,7 @@ export default async function TransfersPage({
 
   const mobileTransfers: MobileTransfer[] = result.data.map((transfer: Transfer) => ({
     id: transfer.id,
-    code: transfer.code,
+    code: transfer.code ?? 'Transferencia',
     status: transfer.status,
     statusLabel: TRANSFER_STATUS_LABELS[transfer.status as TransferStatus] ?? transfer.status,
     statusTone: transferStatusTone(transfer.status),
@@ -309,7 +309,7 @@ export default async function TransfersPage({
                   return (
                     <TR key={transfer.id}>
                       <TD>
-                        <span className="font-mono text-xs text-slate-700">{transfer.code}</span>
+                        <span className="font-mono text-xs text-slate-700">{transfer.code ?? 'Transferencia'}</span>
                       </TD>
                       <TD>
                         <Badge tone={transferStatusTone(transfer.status)}>

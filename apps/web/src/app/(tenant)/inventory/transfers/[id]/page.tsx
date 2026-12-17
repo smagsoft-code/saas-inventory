@@ -76,7 +76,7 @@ export default async function TransferDetailPage({
   ];
 
   const mobileDetail: MobileTransferDetail = {
-    code: transfer.code,
+    code: transfer.code ?? 'Transferencia',
     status: transfer.status,
     statusLabel: TRANSFER_STATUS_LABELS[status] ?? transfer.status,
     statusTone: transferStatusTone(transfer.status),
@@ -120,7 +120,7 @@ export default async function TransferDetailPage({
     <PageContainer>
       <div className="hidden md:block">
         <PageHeader
-          title={`Transferencia ${transfer.code}`}
+          title={transfer.code ? `Transferencia ${transfer.code}` : 'Transferencia'}
           description={`${index.locationName(transfer.sourceLocationId)} → ${index.locationName(transfer.destinationLocationId)}`}
           actions={
             <Badge tone={transferStatusTone(transfer.status)}>
