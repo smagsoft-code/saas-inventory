@@ -534,3 +534,20 @@ Se conserva el texto anterior como histórico. Estado de implementación, solo p
 - **`NO VERIFICADO`:** PostgreSQL y RLS, aislamiento real entre dos tenants, filtros por tenant en agregados y paginación, integración HTTP y de inyección (incluido que el
   colector leído por el interceptor es el escrito por el resolutor).
 - **Sigue abierto:** U-R2 no está completa; las demás superficies de `WSR-H6-D1` no están migradas; las decisiones P-A–P-E no se resuelven. No se publica ni despliega `develop`.
+
+### Nota (2026-12-10) — restricción de publicación y despliegue: vigente — `APROBADO` `[C]`
+
+Decisión comunicada por el propietario el 2026-12-10, sin evidencia primaria preservada. Se conserva sin editar el texto anterior.
+
+- «No se publica ni despliega `develop`» **sigue vigente**.
+- Se aplica **también a la historia reconstruida**, en cualquier rama o pull request.
+- Haber cumplido el criterio de cierre técnico de U-R2 **no la levanta**.
+- **Solo una decisión posterior y expresa del propietario** puede levantarla.
+- El «U-R2 no está completa» del apartado anterior es histórico: el cierre técnico de U-R2, con sus límites, está en
+  [ADR-0044](0044-stock-reads-respect-location-scope.md) y en el [registro de pendientes](../roadmap/pending-register.md).
+
+## Nota de redacción (2026-12-10)
+
+El 2026-12-10 se añadió una nota fechada sobre la restricción de publicación y despliegue; el texto anterior de este ADR se conserva sin editar.
+
+**Secuencia local ya realizada** (leída del registro local de Git `[V]`; solo en local, sin publicar; no se hizo `fetch`): el 2026-12-09 la rama local `develop` se renombró a una referencia local que no se publica; se creó una nueva `develop` local en `b6d63c5`; se aplicó a ella un único cherry-pick, cuyo resultado es `6b82ba2`; y después se añadieron `b34bec3` y `b0f7a3e` (2026-12-10). **La reconstrucción definitiva del rango no publicado** (commits posteriores a `e059f7d`, con commits nuevos) **sigue pendiente y no se ha ejecutado:** esos commits conservan sus hashes originales. Cuando se ejecute, **solo los hashes de ese rango** se resolverán con el [mapa de la reescritura](../security/history-rewrite-map-2026-12-10.md); la actualización integral de ese mapa se difiere hasta entonces. Nada de esto autoriza publicar: la restricción de esta nota sigue vigente.

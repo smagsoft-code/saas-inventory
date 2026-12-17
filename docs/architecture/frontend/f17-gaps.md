@@ -508,6 +508,10 @@ under the temporary accepted window until U-R2. `/inventory/movements`, transfer
 surfaces of `WSR-H6-D1` remain pending. Status and evidence:
 [`WSR-H6-LOCATION-SCOPE`](../../roadmap/pending-register.md).
 
+*Update (U-R2 closure, 2026-12-09):* the temporary support window mentioned above no longer applies to `GET /inventory/balances` (list and `/:id`): a
+valid support session reads them with scope `all` inside the session tenant, `VERIFICADO` only within the limits recorded in `WSR-H6-LOCATION-SCOPE`.
+The gap stays `OPEN`.
+
 **F17-07 (2026-09) — OPEN, unchanged.** `TransfersService.list`/`getById` take no actor —
 `inventory.view` sees every tenant transfer. Only the write transitions check
 `LocationAuthorizationService` (`prepare`/`dispatch` → source, `receive` → destination). The
@@ -683,8 +687,9 @@ extension" section for the guard-level detail.
 **Note (2026-12-08, WSR-H6 / U1e).** "Exactly as an internal user would" predates the location-scope policy of
 [ADR-0044](../../decisions/0044-stock-reads-respect-location-scope.md) and must not be read as covering stock reads that respect the user's
 locations. The approved policy (owner `[C]`; addenda of ADR-0036 and ADR-0044) gives a valid support session scope `all` **inside the session's
-tenant**, `GET` only, separate from the founding Administrador; it is **not implemented**, and until it is those reads would return an empty result to a
-support session (static reading, not run). What is implemented since U1 (`IMPLEMENTADO`, **not verified** beyond unit tests with mocks) is a live
+tenant**, `GET` only, separate from the founding Administrador; it was **not implemented** when this note was written (2026-12-08). *Update 2026-12-09:* it is
+`IMPLEMENTADO` only for `GET /inventory/balances` (list and `/:id`) and `GET /reports/movements-summary`, and `VERIFICADO` for those routes within the
+limits recorded in `WSR-H6-LOCATION-SCOPE`; no other surface is covered. U1 implemented (`IMPLEMENTADO`, **not verified** beyond unit tests with mocks) a live
 `platform_admins.status` check on every support-associated request. State and evidence: `WSR-H6-U1` in
 [the pending register](../../roadmap/pending-register.md). Disabled-admin access to the other `@PlatformOnly()` routes is a separate, open item
 (`F19-PLATFORM-ADMIN-STATUS`).

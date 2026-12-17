@@ -258,6 +258,10 @@ had been started; the sentence that said so was replaced by this paragraph. Pre-
 `/health` route, `docker-compose.prod.yml`, `docs/security/threat-model.md`, a demo seed script) predate the
 phases and do not count as phase work (see the phase execution rule below).
 
+**Pre-deployment condition** (2026-12-10, owner `[C]`): before planning or performing **any real deployment, including
+staging and pilot**, in these phases or outside them, check `PREDEPLOY-01` in the
+[pending register](pending-register.md). Its closing rule is recorded there.
+
 - **FASE 19 — Security Hardening & Testing** — application-wide security review, threat-model
   validation, RLS verification, tenant-isolation testing, RBAC/authorization review, IDOR and
   mass-assignment testing, concurrency/security regression, dependency review and remediation of
@@ -416,6 +420,10 @@ de cierre están en [pending-register.md](pending-register.md) (entre otros: `GA
 `F19-RESET-GUARD`, F6 H3–H6, IMG-H3…H6 sin definir, las auditorías pendientes). Que alguno no sea un prerrequisito *técnico* de la
 observabilidad es una inferencia `[INF]` y **no** levanta el bloqueo. **Hoy no existe ninguna dispensa**; una dispensa futura solo podría darla una decisión explícita del propietario,
 registrada como tal y con el riesgo aceptado nombrado (`ACCEPTED_RISK`), y, según la regla de evidencia del registro, un resultado `[C]` no cierra por sí solo un control de seguridad abierto.
+
+**Alcance obligatorio y matriz de cierre (B0, 2026-12-15).** El propietario ratificó `[C]` el alcance conservador de
+cierre de FASE 19; la decisión, la matriz maestra y los bloques B1–B9 están en [f19-closure-plan.md](f19-closure-plan.md).
+Registrar esa decisión no cierra ningún hallazgo, no es una dispensa y no cambia FASE 20 (no apta).
 
 *[SUPERADO el 2026-12-03 en cuanto al estado: `PRIVACY-GUARD` quedó cerrada por decisión del propietario, con límites aceptados; véase el párrafo siguiente. El que sigue se conserva como historia.]* **Clasificado por el propietario como BLOQUEANTE para cerrar FASE 19** (comunicado el 2026-12-02 `[C]`): la guardia local `pre-push` `PRIVACY-GUARD` (implementada en `4874f43`, hoy `eaf7984` tras la [reescritura del 2026-12-03](../security/history-rewrite-map-2026-12-03.md); **no cerrada**). Sigue bloqueando hasta cumplir **todos** sus criterios de aceptación, que el [registro](pending-register.md) tabula. Estado al 2026-12-02: suite reproducida (U-A); motor y shim del hook comprobados con los patrones reales en modo de solo lectura, sin publicar (U-B, auditoría y descripción de un push por stdin: no fue un push); y un `git push` real, pero solo a un remoto bare desechable y con patrones sintéticos, en un entorno desechable (U-C) —ejecuciones realizadas en la sesión de Claude Code con autorización del propietario, con evidencia fuera del repositorio, una ejecución por caso y en Windows—; **el job de CI no se ha ejecutado nunca**. El propietario fijó el alcance de una limpieza futura del historial (D6: solo commits locales no publicados, sin `push --force`, con el remoto verificado antes de U3), lo que **no** autoriza ninguna reescritura. Esta clasificación no completa FASE 19 ni habilita FASE 20. *[Actualización 2026-12-03 `[V]`: «el job de CI no se ha ejecutado nunca» describe el 2026-12-02; desde entonces se ejecutó con `success` en cuatro ejecuciones de CI. Los criterios siguen sin declararse cumplidos por el propietario y la guardia **sigue sin cerrar** y bloqueante: [registro](pending-register.md), `PRIVACY-GUARD`.]*
 
