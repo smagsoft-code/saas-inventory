@@ -162,13 +162,13 @@ and get it agreed before implementing.
 > Real embedded runs of `verify` against a disposable PostgreSQL are also recorded (**2026-11-30 `FAIL`**, **2026-12-01 `PASS`**, **2026-12-03 `PASS`**); `PGV-HARDEN-A` and `PG-VERIFY-FULL-RUN` **keep their status**. Figures, evidence, limits and open items: only in the
 > register. Whether the update that records this snapshot is committed: see `git status` / `git log`.
 
-**Phases.** FASE 0–18 are implemented. **FASE 19 (Security Hardening & Testing) is IN PROGRESS and NOT complete.**
-FASE 20–24 are not started, and **FASE 20 is not eligible to start** until FASE 19 is complete and reviewed and its own
-acceptance criteria exist. Much of the work done after FASE 18 is implemented but **not validated**.
+**Phases.** FASE 0–18 are implemented. **FASE 19 (Security Hardening & Testing) was formally declared CLOSED by the owner on 2026-12-17 `[C]`** (level F).
+FASE 20–24 are not started. FASE 20 stays **not started** until its own acceptance criteria exist and the owner decides to begin it.
+Items deferred out of FASE 19 (register, section L.1) remain open for FASE 20+; `PREDEPLOY-01` and the ADR-0036 publication restriction stay in force.
 
 **FASE 19 technical closure (2026-12-16).** The owner's closure decision package `[C]` was implemented and verified on a disposable
 PostgreSQL 16.15 (B1–B8 of [f19-closure-plan.md](docs/roadmap/f19-closure-plan.md); status and evidence only in the register, **section L**).
-FASE 19 stays **IN PROGRESS until the owner formally declares its closure (level F)**; until then FASE 20 is not eligible.
+The owner formally declared FASE 19 closed (level F) on 2026-12-17 `[C]`; that declaration is the owner's decision, not a test result.
 
 **Where each kind of information lives** (one home each; the other documents link, they do not copy):
 

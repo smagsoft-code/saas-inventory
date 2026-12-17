@@ -2846,7 +2846,7 @@ autorizó implementarlo, probarlo en PostgreSQL desechable y hacer commit, **sin
 [ADR-0043](../decisions/0043-global-identity-and-tenant-memberships.md), [ADR-0036](../decisions/0036-tenant-onboarding-and-support.md)
 y [ADR-0040](../decisions/0040-seller-scope-for-order-derived-operations.md) (notas 2026-12-16). Esta sección es el hogar de su
 estado y de su evidencia. **Niveles** ([f19-closure-plan.md](f19-closure-plan.md) §2): C, P y E se cumplen para lo que aquí figura
-como `fixed-verified`. **F, el cierre formal de FASE 19, es una declaración del propietario y no se infiere de esta sección.**
+como `fixed-verified`. **F, el cierre formal de FASE 19, es una declaración del propietario y no se infiere de esta sección: el propietario la declaró el 2026-12-17 `[C]`, sin comunicar condiciones adicionales.** Los pendientes `deferred` de L.1 siguen abiertos para FASE 20+.
 
 ### L.1 Estado de cada pendiente
 
