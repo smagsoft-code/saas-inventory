@@ -7,9 +7,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ADMIN, API, APP_ROLES, HERE, PG_BIN, PORT_DENY, PORT_MAX, PORT_MIN, REPO, fingerprint, now, portIsFree, postgres, rand, runNode, samePathOrInside, sha256, writeJson } from './lib.mjs';
+import { ADMIN, API, cleanupVerdict, countPostgresProcesses, exitCodeFor, killActiveChildren, APP_ROLES, HERE, PG_BIN, PORT_DENY, PORT_MAX, PORT_MIN, REPO, fingerprint, now, portIsFree, postgres, rand, runNode, samePathOrInside, sha256, writeJson } from './lib.mjs';
 import { INSTANCES, PREDICTIONS, ORACLE_TABLES } from './mutations.mjs';
-import { classifyRun, evaluateGates } from './analyze.mjs';
+import { buildSummary, evaluateGates, readRun } from './analyze.mjs';
 
 const args = process.argv.slice(2);
 const evidence = path.resolve(args[0] ?? '');
@@ -145,7 +145,13 @@ async function runInstance(inst, rep, tplFp) {
     rec.stages[name] = now();
   };
   stage('start');
-  await cloneDb(db);
+  try {
+    await cloneDb(db);
+  } catch (e) {
+    rec.error = String(e.message ?? e);
+    e.rec = rec; // an instance that fails before anything ran must still appear in the results and the summary
+    throw e;
+  }
   const sql = await admin(db);
   let mutated = false;
   let restoreSql = null;
@@ -222,7 +228,10 @@ async function runInstance(inst, rep, tplFp) {
     stage('done');
     writeJson(path.join(dir, 'record.json'), rec);
   }
-  if (error !== null) throw error;
+  if (error !== null) {
+    error.rec = rec; // the caller still records the instance (with its error) so that it appears in the summary
+    throw error;
+  }
   return rec;
 }
 
@@ -234,20 +243,103 @@ async function baselineGate(tplFp) {
   await cloneDb(db);
   try {
     const o = await runOracle(db, dir, ORACLE_TABLES, 'oracle-baseline');
-    const oracleJson = fs.existsSync(o.outFile) ? JSON.parse(fs.readFileSync(o.outFile, 'utf8')) : null;
+    let oracleJson = null;
+    try {
+      oracleJson = fs.existsSync(o.outFile) ? JSON.parse(fs.readFileSync(o.outFile, 'utf8')) : null;
+    } catch {
+      oracleJson = null; // truncated/unreadable oracle output: evaluateGates turns null into a HARD failure
+    }
     const gates = evaluateGates(oracleJson, ORACLE_TABLES);
     gates.oracle_exit = o.code;
     writeJson(path.join(dir, 'oracle-gates.json'), gates);
-    log(`baseline gate: hard_failures=${String(gates.hard.length)} vacuous_probes=${String(gates.vacuous.length)} notes=${String(gates.notes.length)}`);
+    // the two vitest groups ALSO run once on the unmutated clone: a base that does not pass cannot be a reference, and its counters become the expectation
+    const s = await runSuites(db, dir, 'suites-baseline');
+    const run = readRun(dir, 'suites-baseline');
+    gates.suites = run?.groups ?? null;
+    gates.suites_exit = { base: s.code, f19only: s.f19only.code };
+    if (run === null) gates.hard.push('baseline suites produced no output');
+    else {
+      if (s.code !== 0 || s.f19only.code !== 0) gates.hard.push(`baseline suites exit codes base=${String(s.code)} f19only=${String(s.f19only.code)}`);
+      if (run.counters.failed !== 0 || run.failing.length > 0 || run.fileFailures.length > 0 || run.infra.length > 0) gates.hard.push(`baseline suites are not clean (failed=${String(run.counters.failed)}, file failures=${String(run.fileFailures.length)}, infra=${String(run.infra.length)})`);
+      if (!(run.groups.base?.discovered > 0) || !(run.groups.f19only?.discovered > 0)) gates.hard.push('a baseline suite group discovered no tests');
+    }
+    writeJson(path.join(dir, 'oracle-gates.json'), gates);
+    log(`baseline gate: hard_failures=${String(gates.hard.length)} vacuous_probes=${String(gates.vacuous.length)} notes=${String(gates.notes.length)} suites=${JSON.stringify(gates.suites)}`);
     if (o.code !== 0 || gates.hard.length > 0) throw new Error(`baseline gate failed (hard=${gates.hard.slice(0, 3).join(' | ')}): no mutation is run on a base that does not show the expected isolation`);
   } finally {
     await dropDb(db);
   }
 }
 
+let fatal = null;
+let analysisFailed = false;
+// ---- cleanup: ONLY what this run created (its cluster, identified by the data directory and the postmaster.pid it created); idempotent ----
+let cleanupPromise = null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** True only if `pid` is a live postgres.exe whose command line points into THIS run's data root. Anything else is never killed. */
+function isOurPostgres(pid) {
+  if (!(pid > 0)) return false;
+  const ps = spawnSync('powershell', ['-NoProfile', '-Command', `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${String(pid)}"; if ($p -and $p.Name -eq 'postgres.exe') { $p.CommandLine }`], { encoding: 'utf8' });
+  const cmd = (ps.stdout ?? '').replace(/\\/g, '/').toLowerCase();
+  return cmd.includes(dataRoot.toLowerCase());
+}
+const cleanupAll = () => (cleanupPromise ??= doCleanup());
+async function doCleanup() {
+  const cleanup = { stop_exit_code: null, stop_mode: null, killed_by_pid: false, kill_skipped: null, removed: null, port_free: null, processes_left: null, errors: [] };
+  const step = async (name, fn) => {
+    try {
+      return await fn();
+    } catch (e) {
+      cleanup.errors.push(`${name}: ${String(e.message ?? e)}`);
+      return null;
+    }
+  };
+  const mine = started || fs.existsSync(`${pgdata}/postmaster.pid`);
+  if (mine) {
+    cleanup.stop_mode = 'fast';
+    cleanup.stop_exit_code = await step('stop-fast', () => pgctl(['-D', pgdata, '-m', 'fast', '-w', 'stop'], 'pg_ctl-stop'));
+    if (cleanup.stop_exit_code !== 0) {
+      cleanup.stop_mode = 'immediate';
+      cleanup.stop_exit_code = await step('stop-immediate', () => pgctl(['-D', pgdata, '-m', 'immediate', '-w', 'stop'], 'pg_ctl-stop-immediate'));
+    }
+    if (cleanup.stop_exit_code !== 0) {
+      const pid = Number((fs.existsSync(`${pgdata}/postmaster.pid`) ? fs.readFileSync(`${pgdata}/postmaster.pid`, 'utf8').split('\n')[0] : state.postmaster_pid) ?? 0);
+      if (isOurPostgres(pid)) await step('kill-pid', () => { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); cleanup.killed_by_pid = true; });
+      else cleanup.kill_skipped = `pid ${String(pid)} is not a live postgres.exe of this run's data root (stale or foreign): not killed`;
+    }
+  }
+  await sleep(1500);
+  if (dataRoot.startsWith('C:/saas-inventory-rlsmut-data-') && pgdata === `${dataRoot}/pgdata`) {
+    for (let i = 0; i < 4 && fs.existsSync(dataRoot); i++) {
+      await step('remove-data-root', () => fs.rmSync(dataRoot, { recursive: true, force: true }));
+      if (fs.existsSync(dataRoot)) await sleep(1000);
+    }
+    cleanup.removed = !fs.existsSync(dataRoot);
+  }
+  cleanup.port_free = await portIsFree(port);
+  // protected step: if the query cannot run, processes_left stays null (NOT 0), the error is recorded and the cleanup is "unverifiable", never "verified"
+  const q = await step('process-query', () => {
+    const r = countPostgresProcesses(dataRoot);
+    if (r.error) throw new Error(r.error);
+    return r;
+  });
+  cleanup.processes_left = q === null ? null : q.count;
+  Object.assign(cleanup, (({ complete, state }) => ({ complete, cleanup_state: state }))(cleanupVerdict(cleanup)));
+  writeJson(path.join(evidence, 'cleanup.json'), { ...cleanup, finished_utc: now(), fatal });
+  log(`cleanup ${JSON.stringify(cleanup)}`);
+  return cleanup;
+}
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, async () => {
+    fatal = fatal ?? `interrupted by ${sig}`;
+    killActiveChildren(); // the vitest/oracle children first, then the cluster
+    await cleanupAll();
+    process.exit(1);
+  });
+}
+
 // ---- main -----------------------------------------------------------------------------------------------------------------------
 const results = { started_utc: now(), port, instances: [] };
-let fatal = null;
 try {
   log(`harness start; port=${String(port)}; dataRoot=${dataRoot}; binaries="${ver}"`);
   fs.mkdirSync(dataRoot, { recursive: true });
@@ -335,6 +427,7 @@ try {
         results.instances.push(rec);
         log(`instance ${j.inst.id} rep ${String(j.rep)} done exit=${String(rec.suites?.code)} restored=${String(rec.restoration_exact)}`);
       } catch (e) {
+        if (e.rec) results.instances.push({ ...e.rec, error: e.rec.error ?? String(e.message ?? e) });
         fatal = `${j.inst.id} r${String(j.rep)}: ${String(e.message ?? e)}`;
         log(`FATAL ${fatal}`);
       }
@@ -342,25 +435,18 @@ try {
   };
   await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
   results.finished_utc = now();
-  const analysis = classifyRun(evidence, results);
-  writeJson(path.join(evidence, 'results.json'), { ...results, analysis, fatal });
-  fs.writeFileSync(path.join(evidence, 'summary.txt'), analysis.summaryText);
+  writeJson(path.join(evidence, 'results-raw.json'), { ...results, fatal }); // raw first: an analysis failure must not lose the campaign data
+  const sum = buildSummary(evidence, results, jobs, fatal);
+  analysisFailed = sum.analysisFailed;
+  if (analysisFailed) fatal = fatal ?? 'analysis failed (see summary.txt)';
+  writeJson(path.join(evidence, 'results.json'), { ...results, analysis: sum.analysis, fatal, not_executed: sum.notRun });
+  fs.writeFileSync(path.join(evidence, 'summary.txt'), sum.text);
 } catch (e) {
   fatal = fatal ?? String(e.message ?? e);
   log(`FATAL ${fatal}`);
+  if (!fs.existsSync(path.join(evidence, 'summary.txt'))) fs.writeFileSync(path.join(evidence, 'summary.txt'), `FATAL: ${fatal}\n`);
 } finally {
-  // cleanup: ONLY what this run created (its cluster, identified by the data directory it created)
-  const cleanup = { stopped: null, removed: null, port_free: null, processes_left: null };
-  if (started) cleanup.stopped = pgctl(['-D', pgdata, '-m', 'fast', '-w', 'stop'], 'pg_ctl-stop');
-  await new Promise((r) => setTimeout(r, 1500));
-  if (fs.existsSync(dataRoot) && dataRoot.startsWith('C:/saas-inventory-rlsmut-data-') && pgdata === `${dataRoot}/pgdata`) {
-    fs.rmSync(dataRoot, { recursive: true, force: true });
-    cleanup.removed = !fs.existsSync(dataRoot);
-  }
-  cleanup.port_free = await portIsFree(port);
-  const ps = spawnSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='postgres.exe'" | Where-Object { $_.CommandLine -like '*${dataRoot.replace(/\//g, '*')}*' } | Select-Object -ExpandProperty ProcessId`], { encoding: 'utf8' });
-  cleanup.processes_left = ps.stdout.trim() === '' ? 0 : ps.stdout.trim().split(/\s+/).length;
-  writeJson(path.join(evidence, 'cleanup.json'), { ...cleanup, finished_utc: now(), fatal });
-  log(`cleanup ${JSON.stringify(cleanup)}`);
-  process.exitCode = fatal === null ? 0 : 1;
+  const c = await cleanupAll();
+  // a campaign whose cleanup did not leave the port free, the data removed and 0 processes is NOT a success
+  process.exitCode = exitCodeFor({ fatal, analysisFailed, cleanupComplete: c.complete });
 }
