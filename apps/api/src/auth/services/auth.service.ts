@@ -311,9 +311,15 @@ export class AuthService {
     const result = await withTenantTransaction(existing.tenantId, async (tx) => {
       const user = await this.usersRepository.findById(tx, existing.tenantId, existing.userId);
       if (!user || user.status !== 'active') {
-        return undefined;
+        return { kind: 'invalid' as const };
       }
-      await this.refreshTokensRepository.revoke(tx, existing.tenantId, existing.id);
+      // D2-F1 / D2-T7 (interim, 2026-12-16): the token is CLAIMED atomically and conditionally (still live, not revoked); only the
+      // request that flips it wins the rotation. A concurrent request with the same token loses and is treated like the reuse above
+      // (ambiguous replay: reject and revoke — design D / H-1), mirroring the platform plane (PlatformAuthService.refresh).
+      const claimed = await this.refreshTokensRepository.claimForRotation(tx, existing.tenantId, existing.id);
+      if (!claimed) {
+        return { kind: 'reuse' as const };
+      }
       const permissions = await this.rolesRepository.effectivePermissionsForUser(tx, user.id);
       const timezone = await this.resolveTenantTimezone(tx, existing.tenantId);
       const view: AuthenticatedUserView = {
@@ -327,12 +333,17 @@ export class AuthService {
         permissions,
         timezone,
       };
-      return this.issueSessionTokens(tx, view, meta, existing.id);
+      return { kind: 'ok' as const, session: await this.issueSessionTokens(tx, view, meta, existing.id) };
     });
-    if (!result) {
+    if (result.kind === 'reuse') {
+      await withTenantTransaction(existing.tenantId, (tx) =>
+        this.refreshTokensRepository.revokeAllForUser(tx, existing.tenantId, existing.userId),
+      );
+    }
+    if (result.kind !== 'ok') {
       throw invalidSession();
     }
-    return result;
+    return result.session;
   }
 
   /** Idempotent by design — logging out with an already-invalid/missing token still succeeds and

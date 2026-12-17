@@ -71,7 +71,7 @@ function buildService() {
     effectivePermissionsForUser: vi.fn().mockResolvedValue(['products.view']),
     listCatalog: vi.fn().mockResolvedValue([{ code: 'products.view', module: 'catalog', description: '' }]),
   };
-  const refreshTokensRepository = { create: vi.fn(), revoke: vi.fn(), revokeAllForUser: vi.fn() };
+  const refreshTokensRepository = { create: vi.fn(), revoke: vi.fn(), claimForRotation: vi.fn().mockResolvedValue(true), revokeAllForUser: vi.fn() };
   const refreshTokensPlatformRepository = { findByHash: vi.fn() };
   const passwordService = { hash: vi.fn().mockResolvedValue('hashed'), verify: vi.fn() };
   const accessTokenService = {
@@ -349,6 +349,19 @@ describe('AuthService (016-C)', () => {
       m.tenantMembershipsRepository.findActiveForTenantAndUser.mockResolvedValue(undefined);
       await expect(m.service.refresh('valid', {})).rejects.toThrow('Invalid or expired session.');
       expect(m.refreshTokensRepository.revoke).not.toHaveBeenCalled();
+      expect(m.refreshTokensRepository.claimForRotation).not.toHaveBeenCalled();
+    });
+
+    it('D2-F1: the loser of the conditional claim (a concurrent rotation of the same token) gets no session and every session of the user is revoked', async () => {
+      const m = buildService();
+      m.refreshTokensPlatformRepository.findByHash.mockResolvedValue(REFRESH_ROW);
+      m.tenantMembershipsRepository.findActiveForTenantAndUser.mockResolvedValue(MEMBERSHIP_A);
+      m.usersRepository.findById.mockResolvedValue(ACTIVE_USER_A);
+      m.refreshTokensRepository.claimForRotation.mockResolvedValueOnce(false);
+      await expect(m.service.refresh('valid', {})).rejects.toThrow('Invalid or expired session.');
+      expect(m.refreshTokensRepository.create).not.toHaveBeenCalled();
+      expect(m.accessTokenService.issue).not.toHaveBeenCalled();
+      expect(m.refreshTokensRepository.revokeAllForUser).toHaveBeenCalledWith(expect.anything(), 'tenant-a', 'user-a');
     });
 
     it('rotates and re-issues an access token carrying the identity id', async () => {
@@ -359,7 +372,7 @@ describe('AuthService (016-C)', () => {
 
       const session = await m.service.refresh('valid', {});
 
-      expect(m.refreshTokensRepository.revoke).toHaveBeenCalledWith(expect.anything(), 'tenant-a', 'rt-1');
+      expect(m.refreshTokensRepository.claimForRotation).toHaveBeenCalledWith(expect.anything(), 'tenant-a', 'rt-1');
       expect(m.refreshTokensRepository.create).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ rotatedFromId: 'rt-1' }),
