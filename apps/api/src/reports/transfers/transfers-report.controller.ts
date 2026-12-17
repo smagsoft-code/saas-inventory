@@ -1,5 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import type { StockReader } from '../../common/context/stock-reader';
+import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { TransfersSummaryQueryDto } from './dto/transfers-summary-query.dto';
@@ -28,8 +30,9 @@ export class TransfersReportController {
   @ApiOkResponse({ type: TransfersSummaryResponseDto })
   async transfersSummary(
     @CurrentTenant() tenantId: string,
+    @CurrentStockReader() reader: StockReader,
     @Query() query: TransfersSummaryQueryDto,
   ): Promise<TransfersSummaryResponseDto> {
-    return this.transfersReportService.getTransfersSummary(tenantId, query);
+    return this.transfersReportService.getTransfersSummary(tenantId, reader, query);
   }
 }

@@ -3,7 +3,9 @@ import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { CurrentPermissions } from '../../common/decorators/current-permissions.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
+import type { StockReader } from '../../common/context/stock-reader';
 import { CurrentReaderId } from '../../common/decorators/current-reader-id.decorator';
+import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { KardexExportQueryDto } from './dto/kardex-export-query.dto';
 import { KardexQueryDto } from './dto/kardex-query.dto';
@@ -39,11 +41,12 @@ export class KardexReportController {
   async getKardex(
     @CurrentTenant() tenantId: string,
     @CurrentReaderId() readerId: string,
+    @CurrentStockReader() reader: StockReader,
     @Query() query: KardexQueryDto,
     @CurrentPermissions() permissions: string[],
   ): Promise<KardexResponseDto> {
     const canViewCost = permissions.includes('pricing.cost.view');
-    return this.kardexReportService.getKardex(tenantId, query, canViewCost, { userId: readerId, permissions });
+    return this.kardexReportService.getKardex(tenantId, reader, query, canViewCost, { userId: readerId, permissions });
   }
 
   @Get('kardex/export')
@@ -51,14 +54,15 @@ export class KardexReportController {
   async exportKardex(
     @CurrentTenant() tenantId: string,
     @CurrentReaderId() readerId: string,
+    @CurrentStockReader() reader: StockReader,
     @Query() query: KardexExportQueryDto,
     @CurrentPermissions() permissions: string[],
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<Buffer> {
     const canViewCost = permissions.includes('pricing.cost.view');
     const [data, context] = await Promise.all([
-      this.kardexReportService.getKardex(tenantId, query, canViewCost, { userId: readerId, permissions }),
-      this.kardexReportService.getExportContext(tenantId, query.productVariantId, query.locationId),
+      this.kardexReportService.getKardex(tenantId, reader, query, canViewCost, { userId: readerId, permissions }),
+      this.kardexReportService.getExportContext(tenantId, reader, query.productVariantId, query.locationId),
     ]);
     const exportContext = { ...context, from: query.from, to: query.to, canViewCost };
 

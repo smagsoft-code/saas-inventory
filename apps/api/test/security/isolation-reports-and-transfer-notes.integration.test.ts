@@ -308,14 +308,17 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('reports and transfer notes
   });
 
   it('ISO-LED-17 transfer notes: create-time notes are warehouse text served by the transfers list/detail (pinned), but never reach the export, the ledger or the aggregates; receive-time notes are persisted and returned by no route', async () => {
-    // pinned: whoever may read transfers reads the create-time notes
-    for (const [name, who] of [['s1', s1], ['Bodega', bodega], ['admin', A.admin]] as Array<[string, Session]>) {
+    // pinned: whoever may read transfers AND sees their source end reads the create-time notes (ADR-0044 V-B: a destination-only
+    // reader gets them masked). This Bodega has both ends assigned; the fixture's unassigned Bodega sees no transfer at all.
+    const bodegaScoped = await c.createAndLoginAs(A.admin, `${stamp()}-bodega-scoped@example.com`, 'Bodega');
+    await c.setUserLocations(A.admin, bodegaScoped.user.id, [A.locA, A.locB]);
+    for (const [name, who] of [['s1', s1], ['Bodega', bodegaScoped], ['admin', A.admin]] as Array<[string, Session]>) {
       const detail = ok(await get(who, `/api/v1/inventory/transfers/${transferOpen.id}`));
       expect(json<{ notes?: string }>(detail).notes, `${name}: detail notes`).toBe(NOTES_CREATE);
       expect(ok(await get(who, '/api/v1/inventory/transfers?pageSize=100')).body.includes(NOTES_CREATE), `${name}: list notes`).toBe(true);
     }
     // not in the downloads, not in the ledger
-    for (const [name, who] of [['s1', s1], ['Bodega', bodega], ['admin', A.admin]] as Array<[string, Session]>) {
+    for (const [name, who] of [['s1', s1], ['Bodega', bodegaScoped], ['admin', A.admin]] as Array<[string, Session]>) {
       const xl = ok(await get(who, '/api/v1/inventory/transfers/export?format=xlsx'));
       const text = await xlsxText(xl.rawPayload);
       expect(text.includes(transferOpen.code.toLowerCase()), `${name}: positive control, transfer code in the export`).toBe(true);

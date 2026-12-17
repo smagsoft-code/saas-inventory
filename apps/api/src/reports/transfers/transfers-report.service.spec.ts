@@ -16,17 +16,30 @@ function buildService() {
     destinationBuckets: vi.fn().mockResolvedValue([]),
     variantBuckets: vi.fn().mockResolvedValue([]),
   };
-  const service = new TransfersReportService(transfersReportRepository as never);
-  return { service, transfersReportRepository };
+  const locationAuthorizationService = { resolveStockScope: vi.fn().mockResolvedValue({ kind: 'all' }) };
+  const service = new TransfersReportService(transfersReportRepository as never, locationAuthorizationService as never);
+  return { service, transfersReportRepository, locationAuthorizationService };
 }
 
 const query = (overrides: Partial<TransfersSummaryQueryDto> = {}): TransfersSummaryQueryDto =>
   ({ groupBy: 'status', ...overrides }) as TransfersSummaryQueryDto;
 
+const READER = { kind: 'tenant-user', tenantId: 't1', userId: 'u1' } as const;
+
 describe('TransfersReportService.getTransfersSummary', () => {
+  it('WSR-H6-D1 surface 11: resolves the reader scope once and passes the same scope to the totals and the buckets', async () => {
+    const { service, transfersReportRepository, locationAuthorizationService } = buildService();
+    const scope = { kind: 'locations', ids: ['l1'] };
+    locationAuthorizationService.resolveStockScope.mockResolvedValue(scope);
+    await service.getTransfersSummary('t1', READER, query({ groupBy: 'destination' }));
+    expect(locationAuthorizationService.resolveStockScope).toHaveBeenCalledTimes(1);
+    expect(transfersReportRepository.totals).toHaveBeenCalledWith(expect.anything(), 't1', scope);
+    expect(transfersReportRepository.destinationBuckets).toHaveBeenCalledWith(expect.anything(), 't1', scope);
+  });
+
   it('defaults to the status rollup and never touches the item-grain bucket queries', async () => {
     const { service, transfersReportRepository } = buildService();
-    await service.getTransfersSummary('t1', query());
+    await service.getTransfersSummary('t1', READER, query());
     expect(transfersReportRepository.statusBuckets).toHaveBeenCalledTimes(1);
     expect(transfersReportRepository.destinationBuckets).not.toHaveBeenCalled();
     expect(transfersReportRepository.variantBuckets).not.toHaveBeenCalled();
@@ -34,7 +47,7 @@ describe('TransfersReportService.getTransfersSummary', () => {
 
   it('dispatches groupBy=destination to destinationBuckets only', async () => {
     const { service, transfersReportRepository } = buildService();
-    await service.getTransfersSummary('t1', query({ groupBy: 'destination' }));
+    await service.getTransfersSummary('t1', READER, query({ groupBy: 'destination' }));
     expect(transfersReportRepository.destinationBuckets).toHaveBeenCalledTimes(1);
     expect(transfersReportRepository.statusBuckets).not.toHaveBeenCalled();
     expect(transfersReportRepository.variantBuckets).not.toHaveBeenCalled();
@@ -42,7 +55,7 @@ describe('TransfersReportService.getTransfersSummary', () => {
 
   it('dispatches groupBy=variant to variantBuckets only', async () => {
     const { service, transfersReportRepository } = buildService();
-    await service.getTransfersSummary('t1', query({ groupBy: 'variant' }));
+    await service.getTransfersSummary('t1', READER, query({ groupBy: 'variant' }));
     expect(transfersReportRepository.variantBuckets).toHaveBeenCalledTimes(1);
     expect(transfersReportRepository.statusBuckets).not.toHaveBeenCalled();
   });
@@ -51,7 +64,7 @@ describe('TransfersReportService.getTransfersSummary', () => {
     const { service, transfersReportRepository } = buildService();
     for (const groupBy of ['status', 'destination', 'variant'] as const) {
       transfersReportRepository.totals.mockClear();
-      await service.getTransfersSummary('t1', query({ groupBy }));
+      await service.getTransfersSummary('t1', READER, query({ groupBy }));
       expect(transfersReportRepository.totals).toHaveBeenCalledTimes(1);
     }
   });
@@ -59,7 +72,7 @@ describe('TransfersReportService.getTransfersSummary', () => {
   it('converts numeric-string totals to numbers', async () => {
     const { service, transfersReportRepository } = buildService();
     transfersReportRepository.totals.mockResolvedValue({ inTransitQuantity: '42', openTransferCount: '3' });
-    const result = await service.getTransfersSummary('t1', query());
+    const result = await service.getTransfersSummary('t1', READER, query());
     expect(result.totals).toEqual({ inTransitQuantity: 42, openTransferCount: 3 });
     expect(result.groupBy).toBe('status');
     expect(typeof result.generatedAt).toBe('string');
@@ -71,7 +84,7 @@ describe('TransfersReportService.getTransfersSummary', () => {
       { key: 'draft', transferCount: '2' },
       { key: 'dispatched', transferCount: '1' },
     ]);
-    const result = await service.getTransfersSummary('t1', query());
+    const result = await service.getTransfersSummary('t1', READER, query());
     expect(result.buckets).toEqual([
       { key: 'draft', transferCount: 2 },
       { key: 'dispatched', transferCount: 1 },
@@ -83,7 +96,7 @@ describe('TransfersReportService.getTransfersSummary', () => {
     transfersReportRepository.destinationBuckets.mockResolvedValue([
       { key: 'loc-1', destinationName: 'Store A', inTransitQuantity: '15', openTransferCount: '2' },
     ]);
-    const result = await service.getTransfersSummary('t1', query({ groupBy: 'destination' }));
+    const result = await service.getTransfersSummary('t1', READER, query({ groupBy: 'destination' }));
     expect(result.buckets).toEqual([
       { key: 'loc-1', destinationName: 'Store A', inTransitQuantity: 15, openTransferCount: 2 },
     ]);
@@ -94,13 +107,13 @@ describe('TransfersReportService.getTransfersSummary', () => {
     transfersReportRepository.variantBuckets.mockResolvedValue([
       { key: 'var-1', sku: 'SKU-1', productName: 'Widget', inTransitQuantity: '7' },
     ]);
-    const result = await service.getTransfersSummary('t1', query({ groupBy: 'variant' }));
+    const result = await service.getTransfersSummary('t1', READER, query({ groupBy: 'variant' }));
     expect(result.buckets).toEqual([{ key: 'var-1', sku: 'SKU-1', productName: 'Widget', inTransitQuantity: 7 }]);
   });
 
   it('returns an empty buckets array (never an error) when nothing is open', async () => {
     const { service } = buildService();
-    const result = await service.getTransfersSummary('t1', query({ groupBy: 'destination' }));
+    const result = await service.getTransfersSummary('t1', READER, query({ groupBy: 'destination' }));
     expect(result.buckets).toEqual([]);
     expect(result).not.toHaveProperty('currency');
   });

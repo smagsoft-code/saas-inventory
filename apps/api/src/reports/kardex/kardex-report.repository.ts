@@ -15,6 +15,7 @@ import {
   warehouses,
 } from '../../database/schema';
 import type { TenantTransaction } from '../../database/tenant-context';
+import { scopeToSql, type StockScope } from '../../inventory/stock-scope';
 
 export interface KardexMovementRow {
   id: string;
@@ -150,18 +151,22 @@ export class KardexReportRepository {
   /** `inventory_transfers.id` → its human-readable `code` (e.g. "SUC-PRIN-ALM-PRIN-005",
    * F17-TRANSFERS-AUDIT) — the Kardex label for TRANSFER_OUT/TRANSFER_IN shows this instead of a
    * truncated id. */
-  async resolveTransferCodes(tx: TenantTransaction, tenantId: string, transferIds: string[]): Promise<Map<string, string>> {
+  /** ADR-0044 E2: codes only for transfers whose SOURCE the reader can see; the others are absent and the label stays the bare
+   * `Transferencia (salida|entrada)` — the suffix comes from the movement type, never from the hidden counterpart. */
+  async resolveTransferCodes(tx: TenantTransaction, tenantId: string, transferIds: string[], scope: StockScope): Promise<Map<string, string>> {
     if (transferIds.length === 0) return new Map();
     const rows = await tx
-      .select({ id: inventoryTransfers.id, code: inventoryTransfers.code })
+      .select({ id: inventoryTransfers.id, code: inventoryTransfers.code, sourceLocationId: inventoryTransfers.sourceLocationId })
       .from(inventoryTransfers)
       .where(and(eq(inventoryTransfers.tenantId, tenantId), inArray(inventoryTransfers.id, transferIds)));
-    return new Map(rows.map((row) => [row.id, row.code]));
+    return new Map(rows.filter((row) => scope.kind === 'all' || scope.ids.includes(row.sourceLocationId)).map((row) => [row.id, row.code]));
   }
 
   /** "Stock por sucursal" — current balance for this variant at every location it has one,
    * joined with location/warehouse names for display. */
-  async listLocationBalances(tx: TenantTransaction, tenantId: string, productVariantId: string): Promise<LocationBalanceRow[]> {
+  async listLocationBalances(tx: TenantTransaction, tenantId: string, productVariantId: string, scope: StockScope): Promise<LocationBalanceRow[]> {
+    // WSR-H6-D1 surface 4 (`stockByLocation`): only the locations the reader may see, inside the query itself.
+    const scoped = scopeToSql(inventoryBalances.locationId, scope);
     return tx
       .select({
         locationId: inventoryBalances.locationId,
@@ -173,7 +178,7 @@ export class KardexReportRepository {
       .from(inventoryBalances)
       .innerJoin(locations, and(eq(locations.tenantId, inventoryBalances.tenantId), eq(locations.id, inventoryBalances.locationId)))
       .innerJoin(warehouses, and(eq(warehouses.tenantId, locations.tenantId), eq(warehouses.id, locations.warehouseId)))
-      .where(and(eq(inventoryBalances.tenantId, tenantId), eq(inventoryBalances.productVariantId, productVariantId)))
+      .where(and(eq(inventoryBalances.tenantId, tenantId), eq(inventoryBalances.productVariantId, productVariantId), ...(scoped.kind === 'restricted' ? [scoped.sql] : [])))
       .orderBy(asc(warehouses.name), asc(locations.name));
   }
 }

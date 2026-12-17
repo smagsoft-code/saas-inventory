@@ -92,7 +92,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('inventory-summary, product
   type Summary = { totals: { availableQuantity: number; totalCostValue?: number; missingCostCount?: number }; buckets: Array<{ key: string; warehouseName?: string; categoryName?: string; availableQuantity: number }> };
   const summaryUrl = (extra = '') => `/api/v1/reports/inventory-summary?${extra.replace(/^&/, '')}`;
 
-  it('ISO-LED-19 inventory-summary: exact per-tenant totals, tenant-wide for inventory.view holders (pinned), cost totals field-gated, foreign filters empty, errors clean', async () => {
+  it('ISO-LED-19 inventory-summary: exact per-tenant totals, location-scoped for inventory.view holders (ADR-0044 P4), cost totals field-gated, foreign filters empty, errors clean', async () => {
     const a = json<Summary>(ok(await get(A.admin, summaryUrl())));
     const b = json<Summary>(ok(await get(B.admin, summaryUrl())));
     expect(a.totals.availableQuantity, 'A: exactly its own stock').toBe(40);
@@ -102,9 +102,15 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('inventory-summary, product
     expectNoLeak(JSON.stringify(b), [A.warehouseId, A.locA, A.locB, A.tenantId, A.sku, A.categoryId], 'B inventory-summary');
     ok(await get(A.admin, summaryUrl('groupBy=category')));
 
-    // tenant-wide by design (ADR-0024: reads are not location-scoped): every inventory.view holder gets the same aggregate
-    for (const [name, who] of [['seller', seller], ['Supervisor', supervisor], ['Bodega', bodega], ['inventory-only', invOnly]] as Array<[string, Session]>) {
-      expect(json<Summary>(ok(await get(who, summaryUrl()))).totals.availableQuantity, `${name} sees the tenant's stock`).toBe(40);
+    // ADR-0044 (WSR-H6-D1 surface 5; supersedes the ADR-0024 tenant-wide pin): the aggregate follows the reader's location assignments.
+    // seller / inventory-only are assigned both locations and see the whole stock; Supervisor / Bodega have NO assignment and see zeros (P4).
+    for (const [name, who] of [['seller', seller], ['inventory-only', invOnly]] as Array<[string, Session]>) {
+      expect(json<Summary>(ok(await get(who, summaryUrl()))).totals.availableQuantity, `${name} (both locations) sees the tenant's stock`).toBe(40);
+    }
+    for (const [name, who] of [['Supervisor', supervisor], ['Bodega', bodega]] as Array<[string, Session]>) {
+      const unassigned = json<Summary>(ok(await get(who, summaryUrl())));
+      expect(unassigned.totals.availableQuantity, `${name} (no assignment) sees zeros`).toBe(0);
+      expectNoLeak(JSON.stringify(unassigned), [A.sku], `${name} unassigned inventory-summary`);
     }
     // field gating (ADR-0028): the cost totals need pricing.cost.view, which the admin has and an inventory-only role does not
     // the total is Σ product_variants.cost × physical (current-cost valuation); the fixture variant has no cost, so it is 0 with one variant missing a cost
@@ -219,8 +225,17 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('inventory-summary, product
     const canCancel = (role: 'Supervisor' | 'Bodega'): boolean => DEFAULT_ROLE_TEMPLATES[role].permissionCodes.includes('inventory.transfers.approve');
     const bodegaTry = await post(bodega, `/api/v1/inventory/transfers/${await newTransfer(A)}/cancel`);
     expect(bodegaTry.statusCode === 200, `Bodega cancel -> ${bodegaTry.statusCode}`).toBe(canCancel('Bodega'));
+    // ADR-0044 P-D (2026-12-16): the permission is not enough — cancelling also requires operating access to the SOURCE
+    // location. This supervisor has no location assignment, so the answer is 404 (P-B), before any state is revealed.
     const supTry = await post(supervisor, `/api/v1/inventory/transfers/${await newTransfer(A)}/cancel`);
-    expect(supTry.statusCode === 200, `Supervisor cancel -> ${supTry.statusCode}`).toBe(canCancel('Supervisor'));
+    expect(supTry.statusCode, `Supervisor without the source location cancel -> ${supTry.statusCode}`).toBe(canCancel('Supervisor') ? 404 : 403);
+    if (canCancel('Supervisor')) {
+      const scoped = await c.createAndLoginAs(A.admin, `${stamp()}-supervisor-src@example.com`, 'Supervisor');
+      const assign = await c.inject({ method: 'PUT', url: `/api/v1/users/${scoped.user.id}/locations`, headers: c.writeHeaders(A.admin), payload: { locationIds: [A.locA] } });
+      expect(assign.statusCode, assign.body).toBe(200);
+      const scopedTry = await post(scoped, `/api/v1/inventory/transfers/${await newTransfer(A)}/cancel`);
+      expect(scopedTry.statusCode, `Supervisor with the source location cancel -> ${scopedTry.statusCode}`).toBe(200);
+    }
 
     // the contract has no body: extra fields are ignored (200), never stored
     const cancelled = await post(A.admin, `/api/v1/inventory/transfers/${id}/cancel`, { notes: CANCEL_NOTES, status: 'received', sourceLocationId: B.locA, cancelledAt: '2000-01-01T00:00:00Z' });

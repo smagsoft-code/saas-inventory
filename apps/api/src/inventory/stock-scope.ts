@@ -59,3 +59,21 @@ export function scopeToSql(column: AnyColumn, scope: StockScope): ScopePredicate
   }
   throw new StockScopeUnresolvedError();
 }
+
+/**
+ * The same rule as `scopeToSql`, for raw `sql` queries (CTEs, aggregate subqueries) where `column` is a SQL fragment such as
+ * `sql\`ib.location_id\``: `all` → `true`, `locations []` → `false`, otherwise `column IN (...)` with every id bound. An unresolved or
+ * malformed scope throws `StockScopeUnresolvedError` (fail closed).
+ */
+export function rawScopePredicate(column: SQL, scope: StockScope): SQL {
+  if (scope === null || typeof scope !== 'object') {
+    throw new StockScopeUnresolvedError();
+  }
+  if (scope.kind === 'all') {
+    return sql`true`;
+  }
+  if (scope.kind === 'locations' && Array.isArray(scope.ids)) {
+    return scope.ids.length === 0 ? sql`false` : sql`${column} IN (${sql.join(scope.ids.map((id) => sql`${id}`), sql`, `)})`;
+  }
+  throw new StockScopeUnresolvedError();
+}

@@ -31,6 +31,13 @@ export class IdempotencyKeysRepository {
     return row;
   }
 
+  /** Removes one key row by its own id — used only to clear an EXPIRED row before the same key is reused
+   * (the unique (tenant, scope, key) constraint would otherwise refuse the new row). `app_tenant` holds
+   * DELETE on this table since migration 0011. */
+  async deleteById(tx: TenantTransaction, tenantId: string, id: string): Promise<void> {
+    await tx.delete(idempotencyKeys).where(and(eq(idempotencyKeys.tenantId, tenantId), eq(idempotencyKeys.id, id)));
+  }
+
   async create(
     tx: TenantTransaction,
     values: {

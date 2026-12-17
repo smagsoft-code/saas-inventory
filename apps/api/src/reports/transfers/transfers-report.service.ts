@@ -1,5 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { withTenantTransaction, type TenantTransaction } from '../../database/tenant-context';
+import type { StockReader } from '../../common/context/stock-reader';
+import { LocationAuthorizationService } from '../../inventory/location-authorization.service';
+import type { StockScope } from '../../inventory/stock-scope';
 import type {
   TransfersDestinationBucketDto,
   TransfersStatusBucketDto,
@@ -35,13 +38,18 @@ function toNumber(value: string): number {
  */
 @Injectable()
 export class TransfersReportService {
-  constructor(private readonly transfersReportRepository: TransfersReportRepository) {}
+  constructor(
+    private readonly transfersReportRepository: TransfersReportRepository,
+    private readonly locationAuthorizationService: LocationAuthorizationService,
+  ) {}
 
-  async getTransfersSummary(tenantId: string, query: TransfersSummaryQueryDto): Promise<TransfersSummaryResponseDto> {
+  /** WSR-H6-D1 surface 11: every figure is computed over the transfers the reader can see (V-B), resolved once per request. */
+  async getTransfersSummary(tenantId: string, reader: StockReader, query: TransfersSummaryQueryDto): Promise<TransfersSummaryResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader);
       const [totalsRow, buckets] = await Promise.all([
-        this.transfersReportRepository.totals(tx, tenantId),
-        this.loadBuckets(tx, tenantId, query.groupBy),
+        this.transfersReportRepository.totals(tx, tenantId, scope),
+        this.loadBuckets(tx, tenantId, query.groupBy, scope),
       ]);
 
       return {
@@ -57,16 +65,17 @@ export class TransfersReportService {
     tx: TenantTransaction,
     tenantId: string,
     groupBy: TransfersSummaryQueryDto['groupBy'],
+    scope: StockScope,
   ): Promise<TransfersSummaryResponseDto['buckets']> {
     if (groupBy === 'destination') {
-      const rows = await this.transfersReportRepository.destinationBuckets(tx, tenantId);
+      const rows = await this.transfersReportRepository.destinationBuckets(tx, tenantId, scope);
       return rows.map(toDestinationBucket);
     }
     if (groupBy === 'variant') {
-      const rows = await this.transfersReportRepository.variantBuckets(tx, tenantId);
+      const rows = await this.transfersReportRepository.variantBuckets(tx, tenantId, scope);
       return rows.map(toVariantBucket);
     }
-    const rows = await this.transfersReportRepository.statusBuckets(tx, tenantId);
+    const rows = await this.transfersReportRepository.statusBuckets(tx, tenantId, scope);
     return rows.map(toStatusBucket);
   }
 }

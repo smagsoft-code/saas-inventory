@@ -2,6 +2,9 @@ import { Controller, Get, Query, Res } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { PaginatedResult } from '@saas-inventory/types';
 import type { FastifyReply } from 'fastify';
+import type { StockReader } from '../../common/context/stock-reader';
+import { CurrentPermissions } from '../../common/decorators/current-permissions.decorator';
+import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { ProductCatalogExportQueryDto } from './dto/product-catalog-export-query.dto';
@@ -28,9 +31,11 @@ export class ProductsReportController {
   @ApiOkResponse({ type: ProductCatalogRowDto, isArray: true })
   async productCatalog(
     @CurrentTenant() tenantId: string,
+    @CurrentStockReader() reader: StockReader,
+    @CurrentPermissions() permissions: string[],
     @Query() query: ProductCatalogQueryDto,
   ): Promise<PaginatedResult<ProductCatalogRowDto>> {
-    return this.productsReportService.listCatalog(tenantId, query);
+    return this.productsReportService.listCatalog(tenantId, reader, permissions, query);
   }
 
   /** Excel/PDF of the filtered product list — same filters, one row per variant, like the screen. */
@@ -38,10 +43,12 @@ export class ProductsReportController {
   @RequirePermissions('products.view')
   async exportProductCatalog(
     @CurrentTenant() tenantId: string,
+    @CurrentStockReader() reader: StockReader,
+    @CurrentPermissions() permissions: string[],
     @Query() query: ProductCatalogExportQueryDto,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<Buffer> {
-    const file = await this.productsExportService.build(tenantId, query);
+    const file = await this.productsExportService.build(tenantId, reader, permissions, query);
     void reply.header('Content-Type', file.contentType);
     void reply.header('Content-Disposition', `attachment; filename="${file.filename}"`);
     return file.buffer;

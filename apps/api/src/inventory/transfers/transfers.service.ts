@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { generateId } from '@saas-inventory/shared';
 import type { PaginatedResult } from '@saas-inventory/types';
 import { AuditLogService } from '../../common/audit/audit-log.service';
+import { tenantUserReader, type StockReader } from '../../common/context/stock-reader';
 import { withTenantTransaction, type TenantTransaction } from '../../database/tenant-context';
 import type { AuditMeta } from '../inventory-audit-meta';
 import { MovingAverageCostService } from '../kardex/moving-average-cost.service';
@@ -20,6 +21,7 @@ import { ProductVariantsLookupRepository } from '../repositories/product-variant
 import { TransferWorkflowConfigRepository } from '../repositories/transfer-workflow-config.repository';
 import { WarehousesRepository } from '../repositories/warehouses.repository';
 import { InsufficientStockError, StockLedgerService } from '../stock-ledger.service';
+import type { StockScope } from '../stock-scope';
 import type { CreateTransferDto } from './dto/create-transfer.dto';
 import type { DispatchTransferDto } from './dto/dispatch-transfer.dto';
 import type { ListTransfersQueryDto } from './dto/list-transfers-query.dto';
@@ -30,8 +32,34 @@ const OPEN_STATUSES = ['draft', 'approved', 'preparing'] as const;
 const RECEIVABLE_STATUSES = ['dispatched', 'partially_received'] as const;
 const IDEMPOTENCY_TTL_MS = 48 * 60 * 60 * 1000;
 
-function hashRequest(body: unknown): string {
-  return createHash('sha256').update(JSON.stringify(body)).digest('hex');
+/** Format marker of the `transfer.receive` idempotency rows written since ADR-0044 option A (2026-12-16). Rows without it
+ * are legacy rows (full response body, body-only hash): they are never replayed (P-C decision, 2026-12-16). */
+const RECEIVE_IDEMPOTENCY_FORMAT = 'receive.v2';
+const TRANSFER_NOT_FOUND = 'Transfer not found.';
+const KEY_REUSED = 'Idempotency-Key was already used for a different request.';
+
+/** ADR-0044 option A: the hash binds the key to the transfer, the actor and the body — the same key and body sent for
+ * another transfer, or by another user, never match. */
+function hashReceiveRequest(transferId: string, actorId: string, body: unknown): string {
+  return createHash('sha256').update(JSON.stringify({ format: RECEIVE_IDEMPOTENCY_FORMAT, transferId, actorId, body })).digest('hex');
+}
+
+interface ReceiveIdempotencyRecord {
+  format: typeof RECEIVE_IDEMPOTENCY_FORMAT;
+  transferId: string;
+  receiptId: string;
+}
+
+function isReceiveRecord(value: unknown): value is ReceiveIdempotencyRecord {
+  return typeof value === 'object' && value !== null && (value as { format?: unknown }).format === RECEIVE_IDEMPOTENCY_FORMAT;
+}
+
+/** ADR-0044 V-B: which ends of a transfer the reader can see under an already-resolved scope. */
+function visibleEnds(scope: StockScope, transfer: Pick<InventoryTransferRow, 'sourceLocationId' | 'destinationLocationId'>): { source: boolean; destination: boolean } {
+  if (scope.kind === 'all') {
+    return { source: true, destination: true };
+  }
+  return { source: scope.ids.includes(transfer.sourceLocationId), destination: scope.ids.includes(transfer.destinationLocationId) };
 }
 
 /**
@@ -73,18 +101,34 @@ export class TransfersService {
     private readonly movementsRepository: InventoryMovementsRepository,
   ) {}
 
-  async list(tenantId: string, query: ListTransfersQueryDto): Promise<PaginatedResult<TransferResponseDto>> {
+  /**
+   * ADR-0044 V-B (WSR-H6-D1 surfaces 7 and 9): only transfers with at least one visible end are listed, and the
+   * counterpart is masked. An explicit `sourceLocationId`/`destinationLocationId` filter outside the reader's scope is a
+   * uniform 403 (P4) — otherwise filtering by a hidden location would reveal which transfers came from or went to it.
+   */
+  async list(tenantId: string, reader: StockReader, query: ListTransfersQueryDto): Promise<PaginatedResult<TransferResponseDto>> {
     return withTenantTransaction(tenantId, async (tx) => {
-      const { rows, total } = await this.transfersRepository.listByTenant(tx, tenantId, {
-        page: query.page,
-        pageSize: query.pageSize,
-        status: query.status,
-        sourceLocationId: query.sourceLocationId,
-        destinationLocationId: query.destinationLocationId,
-        createdFrom: query.createdFrom,
-        createdTo: query.createdTo,
-      });
-      const data = await Promise.all(rows.map((row) => this.toResponse(tx, tenantId, row)));
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader);
+      for (const filter of [query.sourceLocationId, query.destinationLocationId]) {
+        if (filter && scope.kind === 'locations' && !scope.ids.includes(filter)) {
+          throw new ForbiddenException('You are not authorized to view data of this location.');
+        }
+      }
+      const { rows, total } = await this.transfersRepository.listByTenant(
+        tx,
+        tenantId,
+        {
+          page: query.page,
+          pageSize: query.pageSize,
+          status: query.status,
+          sourceLocationId: query.sourceLocationId,
+          destinationLocationId: query.destinationLocationId,
+          createdFrom: query.createdFrom,
+          createdTo: query.createdTo,
+        },
+        scope,
+      );
+      const data = await Promise.all(rows.map((row) => this.toResponse(tx, tenantId, row, scope)));
       return {
         data,
         meta: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.max(1, Math.ceil(total / query.pageSize)) },
@@ -92,14 +136,48 @@ export class TransfersService {
     });
   }
 
-  async getById(tenantId: string, id: string): Promise<TransferResponseDto> {
+  /** ADR-0044 V-B: 404 when the reader sees neither end (existence is not revealed); counterpart masked otherwise. */
+  async getById(tenantId: string, reader: StockReader, id: string): Promise<TransferResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader);
       const transfer = await this.transfersRepository.findById(tx, tenantId, id);
       if (!transfer) {
-        throw new NotFoundException('Transfer not found.');
+        throw new NotFoundException(TRANSFER_NOT_FOUND);
       }
-      return this.toResponse(tx, tenantId, transfer);
+      const ends = visibleEnds(scope, transfer);
+      if (!ends.source && !ends.destination) {
+        throw new NotFoundException(TRANSFER_NOT_FOUND);
+      }
+      return this.toResponse(tx, tenantId, transfer, scope);
     });
+  }
+
+  /** The actor's CURRENT scope, resolved once per write (extension 7b: write responses use it like a read). */
+  private actorScope(tx: TenantTransaction, tenantId: string, actorId: string): Promise<StockScope> {
+    return this.locationAuthorizationService.resolveStockScope(tx, tenantId, tenantUserReader(tenantId, actorId));
+  }
+
+  /**
+   * Locks the transfer and checks that the actor may operate on `end` BEFORE anything about its state is revealed
+   * (ADR-0044 design rule: no 409 before authorization; P-B: the wrong/invisible end answers 404, like a missing transfer).
+   */
+  private async lockAuthorized(
+    tx: TenantTransaction,
+    tenantId: string,
+    actorId: string,
+    id: string,
+    end: 'source' | 'destination',
+  ): Promise<{ transfer: InventoryTransferRow; scope: StockScope }> {
+    const transfer = await this.transfersRepository.lockById(tx, tenantId, id);
+    if (!transfer) {
+      throw new NotFoundException(TRANSFER_NOT_FOUND);
+    }
+    const scope = await this.actorScope(tx, tenantId, actorId);
+    const ends = visibleEnds(scope, transfer);
+    if (!(end === 'source' ? ends.source : ends.destination)) {
+      throw new NotFoundException(TRANSFER_NOT_FOUND);
+    }
+    return { transfer, scope };
   }
 
   async create(tenantId: string, actorId: string, dto: CreateTransferDto, meta: AuditMeta): Promise<TransferResponseDto> {
@@ -190,16 +268,15 @@ export class TransfersService {
       const workflow = await this.workflowConfigRepository.get(tx, tenantId);
       const advanced = await this.advanceThroughDisabledStages(tx, tenantId, actorId, created, meta, workflow);
 
-      return this.toResponse(tx, tenantId, advanced);
+      return this.toResponse(tx, tenantId, advanced, await this.actorScope(tx, tenantId, actorId));
     });
   }
 
+  /** P-D (2026-12-16): approving requires operating access to the SOURCE location (the side whose stock the transfer
+   * will reserve); without it the answer is 404, before any state is revealed. */
   async approve(tenantId: string, actorId: string, id: string, meta: AuditMeta): Promise<TransferResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
-      const transfer = await this.transfersRepository.lockById(tx, tenantId, id);
-      if (!transfer) {
-        throw new NotFoundException('Transfer not found.');
-      }
+      const { transfer, scope } = await this.lockAuthorized(tx, tenantId, actorId, id, 'source');
       if (transfer.status !== 'draft') {
         throw new ConflictException(`Transfer must be in "draft" status to approve (currently "${transfer.status}").`);
       }
@@ -214,23 +291,20 @@ export class TransfersService {
       const workflow = await this.workflowConfigRepository.get(tx, tenantId);
       const advanced = await this.advanceThroughDisabledStages(tx, tenantId, actorId, approved, meta, workflow);
 
-      return this.toResponse(tx, tenantId, advanced);
+      return this.toResponse(tx, tenantId, advanced, scope);
     });
   }
 
   /** approved -> preparing: reserves stock at source for every item's full quantityRequested. */
   async prepare(tenantId: string, actorId: string, id: string, meta: AuditMeta): Promise<TransferResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
-      const transfer = await this.transfersRepository.lockById(tx, tenantId, id);
-      if (!transfer) {
-        throw new NotFoundException('Transfer not found.');
-      }
+      const { transfer, scope } = await this.lockAuthorized(tx, tenantId, actorId, id, 'source');
       if (transfer.status !== 'approved') {
         throw new ConflictException(`Transfer must be in "approved" status to prepare (currently "${transfer.status}").`);
       }
 
       const updated = await this.doPrepare(tx, tenantId, actorId, transfer, meta);
-      return this.toResponse(tx, tenantId, updated);
+      return this.toResponse(tx, tenantId, updated, scope);
     });
   }
 
@@ -294,15 +368,10 @@ export class TransfersService {
    * at source by whatever was actually dispatched (which may be less than requested). */
   async dispatch(tenantId: string, actorId: string, id: string, dto: DispatchTransferDto, meta: AuditMeta): Promise<TransferResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
-      const transfer = await this.transfersRepository.lockById(tx, tenantId, id);
-      if (!transfer) {
-        throw new NotFoundException('Transfer not found.');
-      }
+      const { transfer, scope } = await this.lockAuthorized(tx, tenantId, actorId, id, 'source');
       if (transfer.status !== 'preparing') {
         throw new ConflictException(`Transfer must be in "preparing" status to dispatch (currently "${transfer.status}").`);
       }
-
-      await this.locationAuthorizationService.assertAccess(tx, tenantId, actorId, transfer.sourceLocationId);
 
       const items = await this.itemsRepository.listByTransfer(tx, tenantId, id);
       const overrides = new Map((dto.items ?? []).map((item) => [item.transferItemId, item.quantityDispatched]));
@@ -387,7 +456,7 @@ export class TransfersService {
       }
 
       await this.writeAudit(tx, { tenantId, actorId, actionCode: 'inventory_transfer.dispatched', entityId: id, meta });
-      return this.toResponse(tx, tenantId, updated);
+      return this.toResponse(tx, tenantId, updated, scope);
     });
   }
 
@@ -410,24 +479,31 @@ export class TransfersService {
       if (!idempotencyKey) {
         throw new BadRequestException('Idempotency-Key header is required to receive a transfer.');
       }
-      const requestHash = hashRequest(dto);
+      // ADR-0044 option A + P-C decisions (2026-12-16), in this order:
+      //  1. lock the transfer and check DESTINATION access first — nothing (replay, key conflict, state) is answered to a
+      //     caller who may not operate on the destination (404, P-B). The lock also serializes two concurrent requests
+      //     with the same key: the second one waits and then finds the first one's key row.
+      //  2. an expired key row is removed and the key is treated as new;
+      //  3. a legacy row (stored before option A: full body, body-only hash) is NEVER replayed — 409 until it expires;
+      //  4. a v2 row replays only when transfer, actor and body all match, and the response is REBUILT with the
+      //     caller's current scope (never a stored body);
+      //  5. only then the state check (409).
+      const { transfer, scope } = await this.lockAuthorized(tx, tenantId, actorId, id, 'destination');
+      const requestHash = hashReceiveRequest(id, actorId, dto);
       const existingKey = await this.idempotencyKeysRepository.find(tx, tenantId, 'transfer.receive', idempotencyKey);
-      if (existingKey) {
-        if (existingKey.requestHash !== requestHash) {
-          throw new ConflictException('Idempotency-Key was already used for a different request body.');
+      if (existingKey && existingKey.expiresAt.getTime() <= Date.now()) {
+        await this.idempotencyKeysRepository.deleteById(tx, tenantId, existingKey.id);
+      } else if (existingKey) {
+        const record = existingKey.responseBody;
+        if (!isReceiveRecord(record) || existingKey.requestHash !== requestHash || record.transferId !== id) {
+          throw new ConflictException(KEY_REUSED);
         }
-        return existingKey.responseBody as TransferResponseDto;
+        return this.toResponse(tx, tenantId, transfer, scope);
       }
 
-      const transfer = await this.transfersRepository.lockById(tx, tenantId, id);
-      if (!transfer) {
-        throw new NotFoundException('Transfer not found.');
-      }
       if (!RECEIVABLE_STATUSES.includes(transfer.status as (typeof RECEIVABLE_STATUSES)[number])) {
         throw new ConflictException(`Transfer must be "dispatched" or "partially_received" to receive (currently "${transfer.status}").`);
       }
-
-      await this.locationAuthorizationService.assertAccess(tx, tenantId, actorId, transfer.destinationLocationId);
 
       const items = await this.itemsRepository.listByTransfer(tx, tenantId, id);
       const itemsById = new Map(items.map((item) => [item.id, item]));
@@ -502,8 +578,8 @@ export class TransfersService {
       }
 
       await this.writeAudit(tx, { tenantId, actorId, actionCode: 'inventory_transfer.received', entityId: id, meta });
-      const response = await this.toResponse(tx, tenantId, updated);
 
+      const record: ReceiveIdempotencyRecord = { format: RECEIVE_IDEMPOTENCY_FORMAT, transferId: id, receiptId: receipt.id };
       await this.idempotencyKeysRepository.create(tx, {
         id: generateId(),
         tenantId,
@@ -511,11 +587,11 @@ export class TransfersService {
         idempotencyKey,
         requestHash,
         responseStatus: 200,
-        responseBody: response,
+        responseBody: record,
         expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
       });
 
-      return response;
+      return this.toResponse(tx, tenantId, updated, scope);
     });
   }
 
@@ -523,12 +599,11 @@ export class TransfersService {
    * nothing was ever dispatched at this point in the state machine, so there is nothing physical to
    * reverse. A transfer already dispatched cannot be cancelled at all (schema-level, per ADR-0020) —
    * the goods are already in motion; reversing that is a new, opposite-direction transfer. */
+  /** P-D (2026-12-16): cancelling requires operating access to the SOURCE location (a `preparing` cancel releases the
+   * source's reservations); without it the answer is 404, before any state is revealed. */
   async cancel(tenantId: string, actorId: string, id: string, meta: AuditMeta): Promise<TransferResponseDto> {
     return withTenantTransaction(tenantId, async (tx) => {
-      const transfer = await this.transfersRepository.lockById(tx, tenantId, id);
-      if (!transfer) {
-        throw new NotFoundException('Transfer not found.');
-      }
+      const { transfer, scope } = await this.lockAuthorized(tx, tenantId, actorId, id, 'source');
       if (!OPEN_STATUSES.includes(transfer.status as (typeof OPEN_STATUSES)[number])) {
         throw new ConflictException(`Transfer cannot be cancelled from status "${transfer.status}".`);
       }
@@ -560,7 +635,7 @@ export class TransfersService {
       }
 
       await this.writeAudit(tx, { tenantId, actorId, actionCode: 'inventory_transfer.cancelled', entityId: id, meta });
-      return this.toResponse(tx, tenantId, updated);
+      return this.toResponse(tx, tenantId, updated, scope);
     });
   }
 
@@ -584,21 +659,32 @@ export class TransfersService {
     }
   }
 
-  private async toResponse(tx: TenantTransaction, tenantId: string, transfer: InventoryTransferRow): Promise<TransferResponseDto> {
+  /**
+   * ADR-0044 V-B / P-A / E2 / extension 7b — the ONE place a transfer is rendered, for reads and write responses alike,
+   * always under the reader's current, already-resolved scope:
+   *  - both ends visible → full document;
+   *  - source only → `destinationLocationId = null`;
+   *  - destination only → `sourceLocationId = null`, `code = null` (it embeds the source codes), and the source-side
+   *    actors and notes (`requestedBy`, `approvedBy`, `dispatchedBy`, `notes`) are withheld; quantities are kept (P-A);
+   *  - neither end → a minimal document (id, status, dates and quantities only). Reads never reach this case (they
+   *    answer 404 / exclude the row); write paths only reach it if authorization changed mid-request.
+   */
+  private async toResponse(tx: TenantTransaction, tenantId: string, transfer: InventoryTransferRow, scope: StockScope): Promise<TransferResponseDto> {
+    const ends = visibleEnds(scope, transfer);
     const items = await this.itemsRepository.listByTransfer(tx, tenantId, transfer.id);
     const variantIds = [...new Set(items.map((item) => item.productVariantId))];
     const names = await this.productVariantsLookup.findByIds(tx, tenantId, variantIds);
     const nameById = new Map(names.map((row) => [row.id, row]));
     return {
       id: transfer.id,
-      code: transfer.code,
-      sourceLocationId: transfer.sourceLocationId,
-      destinationLocationId: transfer.destinationLocationId,
+      code: ends.source ? transfer.code : null,
+      sourceLocationId: ends.source ? transfer.sourceLocationId : null,
+      destinationLocationId: ends.destination ? transfer.destinationLocationId : null,
       status: transfer.status,
-      requestedBy: transfer.requestedBy,
-      ...(transfer.approvedBy ? { approvedBy: transfer.approvedBy } : {}),
-      ...(transfer.dispatchedBy ? { dispatchedBy: transfer.dispatchedBy } : {}),
-      ...(transfer.notes ? { notes: transfer.notes } : {}),
+      requestedBy: ends.source ? transfer.requestedBy : null,
+      ...(ends.source && transfer.approvedBy ? { approvedBy: transfer.approvedBy } : {}),
+      ...(ends.source && transfer.dispatchedBy ? { dispatchedBy: transfer.dispatchedBy } : {}),
+      ...(ends.source && transfer.notes ? { notes: transfer.notes } : {}),
       createdAt: transfer.createdAt.toISOString(),
       updatedAt: transfer.updatedAt.toISOString(),
       ...(transfer.approvedAt ? { approvedAt: transfer.approvedAt.toISOString() } : {}),

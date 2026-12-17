@@ -398,8 +398,9 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('inventory: transfers (inte
       const transferId = await createTransfer(admin, sourceLocationId, destinationLocationId, productVariantId, 10);
       await inject({ method: 'POST', url: `/api/v1/inventory/transfers/${transferId}/approve`, headers: writeHeaders(admin) });
 
+      // ADR-0044 P-B (2026-12-16): an actor who cannot operate on the relevant end gets 404, like a missing transfer.
       const prepareForbidden = await inject({ method: 'POST', url: `/api/v1/inventory/transfers/${transferId}/prepare`, headers: writeHeaders(bodega) });
-      expect(prepareForbidden.statusCode).toBe(403);
+      expect(prepareForbidden.statusCode).toBe(404);
 
       // Admin (unrestricted) prepares/dispatches so we can test receive's own location check independently.
       await inject({ method: 'POST', url: `/api/v1/inventory/transfers/${transferId}/prepare`, headers: writeHeaders(admin) });
@@ -412,7 +413,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('inventory: transfers (inte
         headers: writeHeaders(bodega, { 'idempotency-key': 'forbidden-attempt' }),
         payload: { items: [{ transferItemId: dispatched.items[0]!.id, quantityReceived: 10 }] },
       });
-      expect(receiveForbidden.statusCode).toBe(403);
+      expect(receiveForbidden.statusCode).toBe(404);
     });
 
     it('WAREHOUSE OPERATION SCOPE gap-closure: requesting (creating) a transfer also requires authorization on the source location, not just prepare/dispatch/receive', async () => {

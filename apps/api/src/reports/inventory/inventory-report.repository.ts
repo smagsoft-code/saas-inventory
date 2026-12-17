@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type { TenantTransaction } from '../../database/tenant-context';
+import { rawScopePredicate, type StockScope } from '../../inventory/stock-scope';
 
 /** A plain type alias (not `interface`) — `Database['execute']`'s generic bound requires
  * `Record<string, unknown>`, which only a type literal (not a named interface) is structurally
@@ -45,6 +46,14 @@ interface Filters {
   warehouseId?: string | undefined;
   locationId?: string | undefined;
   categoryId?: string | undefined;
+  /** WSR-H6-D1 surface 5 (ADR-0044): the reader's resolved scope, applied INSIDE `per_variant` (P2) so totals, buckets and
+   * `outOfStockCount` count only visible locations; `warehouseId` is thereby intersected with it (200 with zeros when empty). */
+  scope: StockScope;
+}
+
+/** The reader scope as an extra `AND` inside `per_variant` (shared rule: `rawScopePredicate`). */
+function scopeCondition(scope: StockScope): SQL {
+  return sql`AND ${rawScopePredicate(sql`ib.location_id`, scope)}`;
 }
 
 /**
@@ -62,6 +71,9 @@ interface Filters {
  * Raw parameterized `sql` (never string-interpolated) — the same precedent as
  * `EventClaimRepository`'s claim query — because this shape (aggregate-of-an-aggregate, `FILTER`)
  * has no natural expression in the Drizzle query builder used elsewhere in this codebase.
+ *
+ * Location scope (2026-12-16, WSR-H6-D1 surface 5): the paragraph below is HISTORICAL — every query now applies the reader's
+ * resolved `StockScope` inside `per_variant` (see `Filters.scope`).
  *
  * Tenant scope: **tenant-wide**, matching the real, current behaviour of `GET /inventory/balances`
  * and `GET /inventory/movements` — neither restricts its rows by `user_location_assignments`
@@ -95,6 +107,7 @@ export class InventoryReportRepository {
           ${filters.warehouseId ? sql`AND l.warehouse_id = ${filters.warehouseId}` : sql``}
           ${filters.locationId ? sql`AND ib.location_id = ${filters.locationId}` : sql``}
           ${filters.categoryId ? sql`AND p.category_id = ${filters.categoryId}` : sql``}
+          ${scopeCondition(filters.scope)}
         GROUP BY l.warehouse_id, ib.product_variant_id
       ),
       agg AS (
@@ -131,6 +144,7 @@ export class InventoryReportRepository {
           ${filters.warehouseId ? sql`AND l.warehouse_id = ${filters.warehouseId}` : sql``}
           ${filters.locationId ? sql`AND ib.location_id = ${filters.locationId}` : sql``}
           ${filters.categoryId ? sql`AND p.category_id = ${filters.categoryId}` : sql``}
+          ${scopeCondition(filters.scope)}
         GROUP BY p.category_id, ib.product_variant_id
       ),
       agg AS (
@@ -174,6 +188,7 @@ export class InventoryReportRepository {
           ${filters.warehouseId ? sql`AND l.warehouse_id = ${filters.warehouseId}` : sql``}
           ${filters.locationId ? sql`AND ib.location_id = ${filters.locationId}` : sql``}
           ${filters.categoryId ? sql`AND p.category_id = ${filters.categoryId}` : sql``}
+          ${scopeCondition(filters.scope)}
         GROUP BY ib.product_variant_id
       )
       SELECT

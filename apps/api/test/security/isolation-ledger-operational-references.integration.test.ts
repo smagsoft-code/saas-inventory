@@ -72,6 +72,10 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('ledger — transfer / impo
     await c.setUserLocations(admin, seller.user.id, [locA, locB]);
     supervisor = await c.createAndLoginAs(admin, `${stamp()}-supervisor@example.com`, 'Supervisor');
     bodega = await c.createAndLoginAs(admin, `${stamp()}-bodega@example.com`, 'Bodega');
+    // ADR-0044 (WSR-H6-D1): stock and transfer reads follow the reader's location assignments. These viewers see both ends,
+    // so the labels below are checked under full visibility (masking itself is covered by the location-scope suites).
+    await c.setUserLocations(admin, supervisor.user.id, [locA, locB]);
+    await c.setUserLocations(admin, bodega.user.id, [locA, locB]);
     await c.createRole(admin, 'Sin permisos ops', []);
     noPerm = await c.createAndLoginAs(admin, `${stamp()}-noperm@example.com`, 'Sin permisos ops');
     foreignAdmin = await c.registerTenant(`Iso Ops X ${stamp()}`, `iso-opsx-${stamp()}@example.com`);

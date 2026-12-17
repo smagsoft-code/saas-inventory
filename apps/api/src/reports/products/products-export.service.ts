@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { StockReader } from '../../common/context/stock-reader';
 import { sql } from 'drizzle-orm';
 import { EXPORT_MAX_ROWS, TRUNCATED_NOTE, TabularExportService, type TabularExportSpec } from '../../common/export/tabular-export.service';
 import { withTenantTransaction } from '../../database/tenant-context';
@@ -17,8 +18,8 @@ export class ProductsExportService {
     private readonly tabularExportService: TabularExportService,
   ) {}
 
-  async build(tenantId: string, query: ProductCatalogExportQueryDto): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
-    const result = await this.productsReportService.listCatalog(tenantId, { ...query, page: 1, pageSize: EXPORT_MAX_ROWS });
+  async build(tenantId: string, reader: StockReader, permissions: readonly string[], query: ProductCatalogExportQueryDto): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
+    const result = await this.productsReportService.listCatalog(tenantId, reader, permissions, { ...query, page: 1, pageSize: EXPORT_MAX_ROWS });
     const categoryIds = [...new Set(result.data.map((r) => r.categoryId).filter((id): id is string => Boolean(id)))];
     const categoryNames = new Map<string, string>();
     if (categoryIds.length > 0) {

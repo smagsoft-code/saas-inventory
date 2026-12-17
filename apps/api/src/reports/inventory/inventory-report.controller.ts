@@ -1,6 +1,8 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import type { StockReader } from '../../common/context/stock-reader';
 import { CurrentPermissions } from '../../common/decorators/current-permissions.decorator';
+import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { InventorySummaryQueryDto } from './dto/inventory-summary-query.dto';
@@ -28,6 +30,7 @@ export class InventoryReportController {
   @ApiOkResponse({ type: InventorySummaryResponseDto })
   async inventorySummary(
     @CurrentTenant() tenantId: string,
+    @CurrentStockReader() reader: StockReader,
     @Query() query: InventorySummaryQueryDto,
     @CurrentPermissions() permissions: string[],
   ): Promise<InventorySummaryResponseDto> {
@@ -36,6 +39,6 @@ export class InventoryReportController {
     // @RequirePermissions — a caller with inventory.view but not pricing.cost.view still gets the
     // rest of the response, just without those two fields.
     const canViewCost = permissions.includes('pricing.cost.view');
-    return this.inventoryReportService.getInventorySummary(tenantId, query, canViewCost);
+    return this.inventoryReportService.getInventorySummary(tenantId, reader, query, canViewCost);
   }
 }

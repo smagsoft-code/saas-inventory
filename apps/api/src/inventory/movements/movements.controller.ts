@@ -3,7 +3,9 @@ import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { PaginatedResult } from '@saas-inventory/types';
 import type { FastifyRequest } from 'fastify';
 import type { AuthPrincipal } from '../../common/context/request-context';
+import type { StockReader } from '../../common/context/stock-reader';
 import { CurrentPermissions } from '../../common/decorators/current-permissions.decorator';
+import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
 import { CurrentReaderId } from '../../common/decorators/current-reader-id.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -30,6 +32,7 @@ export class MovementsController {
   async list(
     @CurrentTenant() tenantId: string,
     @CurrentReaderId() readerId: string,
+    @CurrentStockReader() reader: StockReader,
     @Query() query: ListMovementsQueryDto,
     @CurrentPermissions() permissions: string[],
   ): Promise<PaginatedResult<MovementResponseDto>> {
@@ -37,7 +40,7 @@ export class MovementsController {
     // reports/inventory's totalCostValue — a caller with only inventory.view still gets every
     // other field.
     const canViewCost = permissions.includes('pricing.cost.view');
-    return this.movementsService.list(tenantId, readerId, permissions, query, canViewCost);
+    return this.movementsService.list(tenantId, reader, readerId, permissions, query, canViewCost);
   }
 
   @Post('adjustments')

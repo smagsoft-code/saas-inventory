@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { TenantTransaction } from '../../database/tenant-context';
+import { rawScopePredicate, type StockScope } from '../../inventory/stock-scope';
 import type { ProductCatalogStatus, ProductCatalogStockFilter } from './dto/product-catalog-query.dto';
 
 /** A plain type alias (not `interface`) — `Database['execute']`'s generic bound requires
@@ -36,6 +37,9 @@ export interface ProductCatalogFilters {
   locationId?: string | undefined;
   status?: ProductCatalogStatus | undefined;
   stock?: ProductCatalogStockFilter | undefined;
+  /** WSR-H6-D1 surfaces 8/10 (ADR-0044 P4 catalog exception, D-U3B-1): the stock rollup only sums visible locations; the
+   * products themselves are never filtered by it (a product with no visible stock shows `availableQuantity = 0`). */
+  scope: StockScope;
 }
 
 /**
@@ -48,6 +52,9 @@ export interface ProductCatalogFilters {
  * `reports/<domain>/` repository. Raw parameterized `sql` (never string-interpolated) because this
  * shape (join + aggregate subquery + substring search + pagination) has no natural single
  * expression in the Drizzle query builder, the same reasoning `InventoryReportRepository` documents.
+ *
+ * Location scope (2026-12-16): the stock rollup applies the reader's `StockScope` (`ProductCatalogFilters.scope`); the next
+ * paragraph is HISTORICAL.
  *
  * Tenant scope: **tenant-wide** — matching `GET /inventory/balances`'s real, current behaviour
  * (never restricted by `user_location_assignments`; ADR-0024's guard only ever gates a write-path
@@ -100,6 +107,7 @@ export class ProductsReportRepository {
         FROM inventory_balances
         WHERE tenant_id = ${tenantId}
           ${filters.locationId ? sql`AND location_id = ${filters.locationId}` : sql``}
+          AND ${rawScopePredicate(sql`location_id`, filters.scope)}
         GROUP BY product_variant_id
       ) stock ON stock.product_variant_id = pv.id
       LEFT JOIN LATERAL (

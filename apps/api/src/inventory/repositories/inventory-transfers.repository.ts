@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { and, count, desc, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, lt, or, sql } from 'drizzle-orm';
 import { inventoryTransfers } from '../../database/schema';
 import type { TenantTransaction } from '../../database/tenant-context';
+import { scopeToSql, type StockScope } from '../stock-scope';
 
 export interface InventoryTransferRow {
   id: string;
@@ -79,8 +80,16 @@ export class InventoryTransfersRepository {
       createdFrom?: string | undefined;
       createdTo?: string | undefined;
     },
+    scope: StockScope,
   ): Promise<{ rows: InventoryTransferRow[]; total: number }> {
     const conditions = [eq(inventoryTransfers.tenantId, tenantId)];
+    // ADR-0044 V-B: a transfer is listed when the reader sees at least ONE of its ends. The predicate is part of the
+    // same WHERE the count uses, so totals and pages never include transfers the reader cannot see.
+    const sourcePredicate = scopeToSql(inventoryTransfers.sourceLocationId, scope);
+    if (sourcePredicate.kind === 'restricted') {
+      const destinationPredicate = scopeToSql(inventoryTransfers.destinationLocationId, scope);
+      conditions.push(or(sourcePredicate.sql, destinationPredicate.kind === 'restricted' ? destinationPredicate.sql : sql`true`)!);
+    }
     if (params.status) {
       conditions.push(eq(inventoryTransfers.status, params.status));
     }

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { StockReader } from '../../common/context/stock-reader';
 import { loadLocationLabels } from '../../common/export/location-labels';
 import { EXPORT_MAX_ROWS, TRUNCATED_NOTE, TabularExportService, type TabularExportSpec } from '../../common/export/tabular-export.service';
 import type { ExportTransfersQueryDto } from './dto/export-transfers-query.dto';
@@ -23,11 +24,11 @@ export class TransfersExportService {
     private readonly tabularExportService: TabularExportService,
   ) {}
 
-  async build(tenantId: string, query: ExportTransfersQueryDto): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
-    const result = await this.transfersService.list(tenantId, { ...query, page: 1, pageSize: EXPORT_MAX_ROWS } as ListTransfersQueryDto);
+  async build(tenantId: string, reader: StockReader, query: ExportTransfersQueryDto): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
+    const result = await this.transfersService.list(tenantId, reader, { ...query, page: 1, pageSize: EXPORT_MAX_ROWS } as ListTransfersQueryDto);
     const labels = await loadLocationLabels(
       tenantId,
-      result.data.flatMap((t) => [t.sourceLocationId, t.destinationLocationId]),
+      result.data.flatMap((t) => [t.sourceLocationId, t.destinationLocationId]).filter((id): id is string => id !== null),
     );
     const truncated = result.meta.total > result.data.length;
     const filters = [
@@ -51,10 +52,10 @@ export class TransfersExportService {
         { header: 'Creada', weight: 1 },
       ],
       rows: result.data.map((t) => [
-        t.code,
+        t.code ?? 'Transferencia',
         STATUS_LABELS[t.status] ?? t.status,
-        labels.get(t.sourceLocationId) ?? '',
-        labels.get(t.destinationLocationId) ?? '',
+        t.sourceLocationId ? (labels.get(t.sourceLocationId) ?? '') : 'No visible',
+        t.destinationLocationId ? (labels.get(t.destinationLocationId) ?? '') : 'No visible',
         t.items.length,
         t.items.reduce((sum, item) => sum + item.quantityInTransit, 0),
         new Date(t.createdAt).toLocaleDateString('es'),

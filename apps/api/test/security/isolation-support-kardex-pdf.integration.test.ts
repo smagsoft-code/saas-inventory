@@ -135,7 +135,7 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('support session — Kardex
     }
   });
 
-  it('ISO-SUP-30 tenant and session boundaries: another tenant\'s variant/location yields an EMPTY PDF indistinguishable from an unknown id (nothing of B), and no session / an ended or expired session / anonymous get no PDF and no audit row', async () => {
+  it('ISO-SUP-30 tenant and session boundaries: another tenant\'s location is the same 403 as an unknown one and its variant the same EMPTY PDF as an unknown one (nothing of B), and no session / an ended or expired session / anonymous get no PDF and no audit row', async () => {
     const bControl = await c.inject({ method: 'GET', url: pdfUrl(B), headers: c.readHeaders(B.admin) });
     const bText = expectRealPdf(bControl, 'tenant B Administrador');
     expect(bText, 'control: tenant B\'s own PDF carries its SKU').toContain(B.sku.toLowerCase());
@@ -148,37 +148,44 @@ describe.skipIf(!appPlatformIntegrationTestsEnabled)('support session — Kardex
     expect(none.body.toLowerCase().includes(A.sku.toLowerCase()), 'the refusal carries no tenant data').toBe(false);
 
     const sessionId = await start(sup);
-    // A session on A cannot download B's Kardex. Observed contract (the same as the xlsx, ISO-EXP-07): the ids are not found under A's tenant, so the answer is an
-    // EMPTY placeholder PDF ("Producto ()", no rows) — and it must be indistinguishable from the answer for an id that exists nowhere, so it cannot confirm that B owns it.
+    // A session on A cannot download B's Kardex, and nothing distinguishes B's ids from ids that exist nowhere.
+    // ADR-0044 P4 (WSR-H6-D1, 2026-12-16; supersedes the earlier "empty PDF for every unknown id" pin): an explicit location that is not one of
+    // A's live locations is a uniform 403 — the same answer for B's location and for a location that exists nowhere. A variant that is not
+    // A's, asked at one of A's own locations, still yields the EMPTY placeholder PDF, identical to the one for a variant that exists nowhere.
     const normalise = (text: string): string => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'ID').replace(/generado:[^\n]*/g, 'generado:');
+    const denialShape = (res: LightMyRequestResponse): string => { const body = JSON.parse(res.body) as Record<string, unknown>; delete body.correlationId; return JSON.stringify(body); };
     const nowhere = randomUUID();
-    const unknown = await p.inject({ method: 'GET', url: `/api/v1/reports/kardex/export?format=pdf&productVariantId=${nowhere}&locationId=${nowhere}`, headers: p.headers(sup) });
-    const unknownText = normalise(expectRealPdf(unknown, 'unknown ids'));
+    const unknownLocation = await p.inject({ method: 'GET', url: `/api/v1/reports/kardex/export?format=pdf&productVariantId=${nowhere}&locationId=${nowhere}`, headers: p.headers(sup) });
+    expectDenied(unknownLocation, [403], 'unknown location');
+    expectNotAPdf(unknownLocation, 'unknown location');
     for (const [label, url] of [
       ['B variant @ B location', pdfUrl(B)],
-      ['B variant @ A location', `/api/v1/reports/kardex/export?format=pdf&productVariantId=${B.variantId}&locationId=${A.locationId}`],
+      ['A variant @ B location', `/api/v1/reports/kardex/export?format=pdf&productVariantId=${A.variantId}&locationId=${B.locationId}`],
     ] as const) {
       const res = await p.inject({ method: 'GET', url, headers: p.headers(sup) });
-      const text = normalise(expectRealPdf(res, label));
-      expect(text, `${label}: identical to the answer for an id that exists nowhere`).toBe(unknownText);
-      expect(text.includes(B.sku.toLowerCase()), `${label}: tenant B's SKU`).toBe(false);
-      expect(text.includes('venta'), `${label}: no sale row`).toBe(false);
-      expect(res.rawPayload.toString('latin1').includes(B.tenantId), `${label}: tenant B's id in the bytes`).toBe(false);
+      expectDenied(res, [403], label);
+      expectNotAPdf(res, label);
+      expect(denialShape(res), `${label}: identical to the answer for a location that exists nowhere`).toBe(denialShape(unknownLocation));
+      expect(res.body.toLowerCase().includes(B.sku.toLowerCase()) || res.body.includes(B.tenantId), `${label}: B data in the refusal`).toBe(false);
     }
-    // A's variant at B's location: A's own variant, a location A does not have — no B data either way
-    const mixed = await p.inject({ method: 'GET', url: `/api/v1/reports/kardex/export?format=pdf&productVariantId=${A.variantId}&locationId=${B.locationId}`, headers: p.headers(sup) });
-    expect([200, 400, 403, 404], `A variant @ B location -> ${mixed.statusCode}`).toContain(mixed.statusCode);
-    if (mixed.statusCode === 200) {
-      const text = pdfText(mixed.rawPayload);
-      expect(text.includes(B.sku.toLowerCase()) || text.includes('venta'), 'A variant @ B location: no B data and no sale rows').toBe(false);
-    }
+    const unknownVariant = await p.inject({ method: 'GET', url: `/api/v1/reports/kardex/export?format=pdf&productVariantId=${nowhere}&locationId=${A.locationId}`, headers: p.headers(sup) });
+    const unknownText = normalise(expectRealPdf(unknownVariant, 'unknown variant @ A location'));
+    const foreignVariant = await p.inject({ method: 'GET', url: `/api/v1/reports/kardex/export?format=pdf&productVariantId=${B.variantId}&locationId=${A.locationId}`, headers: p.headers(sup) });
+    const text = normalise(expectRealPdf(foreignVariant, 'B variant @ A location'));
+    expect(text, 'B variant @ A location: identical to the answer for a variant that exists nowhere').toBe(unknownText);
+    expect(text.includes(B.sku.toLowerCase()), 'B variant @ A location: tenant B\'s SKU').toBe(false);
+    expect(text.includes('venta'), 'B variant @ A location: no sale row').toBe(false);
+    expect(foreignVariant.rawPayload.toString('latin1').includes(B.tenantId), 'B variant @ A location: tenant B\'s id in the bytes').toBe(false);
     // malformed ids
     expectDenied(await p.inject({ method: 'GET', url: '/api/v1/reports/kardex/export?format=pdf&productVariantId=nope&locationId=nope', headers: p.headers(sup) }), [400], 'malformed ids');
-    // every attempt is an audited read of the session tenant (A) — the empty ones are 200 reads of nothing, the malformed one is a rejection; none is attributed to B
+    // every attempt is an audited read of the session tenant (A): the two empty PDFs are 200 reads of nothing, the three 403s are
+    // `denied` and the malformed 400 is `rejected` (support-read-audit outcome map); none is attributed to B
     const attempts = (await rows(sup.admin.id)).filter((r) => state(r).route === '/api/v1/reports/kardex/export');
-    expect(attempts.length).toBe(5);
+    expect(attempts.length).toBe(6);
     expect(attempts.every((r) => r.tenantId === A.tenantId && r.entityId === sessionId)).toBe(true);
+    expect(attempts.filter((r) => state(r).outcome === 'denied')).toHaveLength(3);
     expect(attempts.filter((r) => state(r).outcome === 'rejected')).toHaveLength(1);
+    expect(attempts.filter((r) => state(r).outcome === 'success')).toHaveLength(2);
 
     // expire the session in the database: the PDF is refused again, with no new row
     const countBeforeExpiry = (await rows(sup.admin.id)).length;

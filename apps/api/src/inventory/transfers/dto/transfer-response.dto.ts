@@ -35,21 +35,25 @@ export class TransferResponseDto {
   @ApiProperty({ type: String, format: 'uuid' })
   id!: string;
 
-  /** Human-readable sequence — `${sourceWarehouse.code}-${sourceLocation.code}-NNN`. */
-  @ApiProperty({ type: String })
-  code!: string;
+  /** Human-readable sequence — `${sourceWarehouse.code}-${sourceLocation.code}-NNN`. `null` when the reader cannot see the
+   * source location (ADR-0044 V-B/E2: the code embeds the source warehouse and location codes). */
+  @ApiProperty({ type: String, nullable: true })
+  code!: string | null;
 
-  @ApiProperty({ type: String, format: 'uuid' })
-  sourceLocationId!: string;
+  /** ADR-0044 V-B / P-A: `null` when the reader cannot see this end (the counterpart is masked, never revealed). */
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  sourceLocationId!: string | null;
 
-  @ApiProperty({ type: String, format: 'uuid' })
-  destinationLocationId!: string;
+  /** ADR-0044 V-B / P-A: `null` when the reader cannot see this end. */
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  destinationLocationId!: string | null;
 
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String, format: 'uuid' })
-  requestedBy!: string;
+  /** `null` for a destination-only reader (ADR-0044 V-B). */
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  requestedBy!: string | null;
 
   @ApiPropertyOptional({ type: String, format: 'uuid' })
   approvedBy?: string;

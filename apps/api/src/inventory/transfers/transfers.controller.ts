@@ -3,6 +3,8 @@ import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { PaginatedResult } from '@saas-inventory/types';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthPrincipal } from '../../common/context/request-context';
+import type { StockReader } from '../../common/context/stock-reader';
+import { CurrentStockReader } from '../../common/decorators/current-stock-reader.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
@@ -32,8 +34,12 @@ export class TransfersController {
   @Get()
   @RequirePermissions('inventory.view')
   @ApiOkResponse({ type: TransferResponseDto, isArray: true })
-  async list(@CurrentTenant() tenantId: string, @Query() query: ListTransfersQueryDto): Promise<PaginatedResult<TransferResponseDto>> {
-    return this.transfersService.list(tenantId, query);
+  async list(
+    @CurrentTenant() tenantId: string,
+    @CurrentStockReader() reader: StockReader,
+    @Query() query: ListTransfersQueryDto,
+  ): Promise<PaginatedResult<TransferResponseDto>> {
+    return this.transfersService.list(tenantId, reader, query);
   }
 
   /** Excel/PDF of the filtered list. Declared before `:id` so `export` is never read as an id. */
@@ -41,10 +47,11 @@ export class TransfersController {
   @RequirePermissions('inventory.view')
   async exportTransfers(
     @CurrentTenant() tenantId: string,
+    @CurrentStockReader() reader: StockReader,
     @Query() query: ExportTransfersQueryDto,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<Buffer> {
-    const file = await this.transfersExportService.build(tenantId, query);
+    const file = await this.transfersExportService.build(tenantId, reader, query);
     void reply.header('Content-Type', file.contentType);
     void reply.header('Content-Disposition', `attachment; filename="${file.filename}"`);
     return file.buffer;
@@ -53,8 +60,12 @@ export class TransfersController {
   @Get(':id')
   @RequirePermissions('inventory.view')
   @ApiOkResponse({ type: TransferResponseDto })
-  async getById(@CurrentTenant() tenantId: string, @Param('id', ParseUUIDPipe) id: string): Promise<TransferResponseDto> {
-    return this.transfersService.getById(tenantId, id);
+  async getById(
+    @CurrentTenant() tenantId: string,
+    @CurrentStockReader() reader: StockReader,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TransferResponseDto> {
+    return this.transfersService.getById(tenantId, reader, id);
   }
 
   @Post()

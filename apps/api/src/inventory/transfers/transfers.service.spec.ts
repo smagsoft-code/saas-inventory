@@ -15,6 +15,13 @@ const SOURCE_ID = 'source-1';
 const DEST_ID = 'dest-1';
 const VARIANT_ID = 'variant-1';
 const META = { correlationId: undefined, ipAddress: undefined };
+const FUTURE = new Date(Date.now() + 60 * 60 * 1000);
+const PAST = new Date(Date.now() - 60 * 1000);
+
+/** Same construction as the service (ADR-0044 option A): format, transfer, actor and body. */
+function v2Hash(transferId: string, actorId: string, body: unknown): string {
+  return createHash('sha256').update(JSON.stringify({ format: 'receive.v2', transferId, actorId, body })).digest('hex');
+}
 
 function transfer(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -62,9 +69,9 @@ function buildService() {
   const balancesRepository = { findByVariantAndLocation: vi.fn() };
   const productVariantsLookup = { exists: vi.fn(), findByIds: vi.fn().mockResolvedValue([]) };
   const workflowConfigRepository = { get: vi.fn().mockResolvedValue({ requireApproval: true, requirePreparation: true }) };
-  const locationAuthorizationService = { assertAccess: vi.fn() };
+  const locationAuthorizationService = { assertAccess: vi.fn(), resolveStockScope: vi.fn().mockResolvedValue({ kind: 'all' }) };
   const stockLedgerService = { applyMovement: vi.fn() };
-  const idempotencyKeysRepository = { find: vi.fn(), create: vi.fn() };
+  const idempotencyKeysRepository = { find: vi.fn(), create: vi.fn(), deleteById: vi.fn() };
   const auditLogService = { record: vi.fn() };
   const movingAverageCostService = { getCurrentAverageCost: vi.fn().mockResolvedValue({ stock: 0, averageCost: 0, estimated: false }) };
   const movementsRepository = { findOneByReference: vi.fn().mockResolvedValue(undefined) };
@@ -312,11 +319,11 @@ describe('TransfersService', () => {
       await expect(service.prepare(TENANT_ID, ACTOR_ID, TRANSFER_ID, META)).rejects.toThrow(ConflictException);
     });
 
-    it('propagates ForbiddenException from location authorization before reserving stock (ADR-0024)', async () => {
+    it('answers 404 before reserving stock when the actor cannot operate on the source (ADR-0024, P-B)', async () => {
       const { service, transfersRepository, locationAuthorizationService, stockLedgerService } = buildService();
       transfersRepository.lockById.mockResolvedValue(transfer({ status: 'approved' }));
-      locationAuthorizationService.assertAccess.mockRejectedValue(new ForbiddenException());
-      await expect(service.prepare(TENANT_ID, ACTOR_ID, TRANSFER_ID, META)).rejects.toThrow(ForbiddenException);
+      locationAuthorizationService.resolveStockScope.mockResolvedValue({ kind: 'locations', ids: [DEST_ID] });
+      await expect(service.prepare(TENANT_ID, ACTOR_ID, TRANSFER_ID, META)).rejects.toThrow(NotFoundException);
       expect(stockLedgerService.applyMovement).not.toHaveBeenCalled();
     });
 
@@ -399,24 +406,10 @@ describe('TransfersService', () => {
       await expect(service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, { items: [{ transferItemId: 'item-1', quantityReceived: 1 }] }, META, undefined)).rejects.toThrow(BadRequestException);
     });
 
-    it('returns the cached response on a retried key with the same request body', async () => {
-      const { service, idempotencyKeysRepository, transfersRepository } = buildService();
-      const dto = { items: [{ transferItemId: 'item-1', quantityReceived: 5 }] };
-      const cached = { id: TRANSFER_ID, status: 'received' };
-      idempotencyKeysRepository.find.mockResolvedValue({
-        requestHash: createHash('sha256').update(JSON.stringify(dto)).digest('hex'),
-        responseBody: cached,
-      });
-
-      const result = await service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, dto, META, 'idem-key-1');
-
-      expect(result).toEqual(cached);
-      expect(transfersRepository.lockById).not.toHaveBeenCalled();
-    });
-
     it('rejects key reuse with a different request body (409)', async () => {
-      const { service, idempotencyKeysRepository } = buildService();
-      idempotencyKeysRepository.find.mockResolvedValue({ requestHash: 'different-hash', responseBody: {} });
+      const { service, idempotencyKeysRepository, transfersRepository } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'dispatched' }));
+      idempotencyKeysRepository.find.mockResolvedValue({ id: 'k1', requestHash: 'different-hash', responseBody: { format: 'receive.v2', transferId: TRANSFER_ID, receiptId: 'r1' }, expiresAt: FUTURE });
       await expect(
         service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, { items: [{ transferItemId: 'item-1', quantityReceived: 5 }] }, META, 'idem-key-1'),
       ).rejects.toThrow(ConflictException);
@@ -517,6 +510,132 @@ describe('TransfersService', () => {
       await service.cancel(TENANT_ID, ACTOR_ID, TRANSFER_ID, META);
 
       expect(stockLedgerService.applyMovement).not.toHaveBeenCalled();
+    });
+  });
+describe('ADR-0044 V-B / P-A / P-B / P-C / P-D (decisions of 2026-12-16)', () => {
+    const DEST_ONLY = { kind: 'locations', ids: [DEST_ID] };
+    const SOURCE_ONLY = { kind: 'locations', ids: [SOURCE_ID] };
+    const NONE = { kind: 'locations', ids: [] };
+    const DTO = { items: [{ transferItemId: 'item-1', quantityReceived: 5 }] };
+
+    it('P-D: approve by an actor who cannot see the source answers 404 before revealing the status, and changes nothing', async () => {
+      const { service, transfersRepository, locationAuthorizationService } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'received' }));
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(DEST_ONLY);
+      await expect(service.approve(TENANT_ID, ACTOR_ID, TRANSFER_ID, META)).rejects.toThrow(NotFoundException);
+      expect(transfersRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('P-D: cancel by an actor who cannot see the source answers 404 and releases no reservation', async () => {
+      const { service, transfersRepository, locationAuthorizationService, stockLedgerService } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'preparing' }));
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(DEST_ONLY);
+      await expect(service.cancel(TENANT_ID, ACTOR_ID, TRANSFER_ID, META)).rejects.toThrow(NotFoundException);
+      expect(stockLedgerService.applyMovement).not.toHaveBeenCalled();
+      expect(transfersRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('no 409 before authorization: dispatch of a transfer in the wrong state by a destination-only actor answers 404', async () => {
+      const { service, transfersRepository, locationAuthorizationService } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'draft' }));
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(DEST_ONLY);
+      await expect(service.dispatch(TENANT_ID, ACTOR_ID, TRANSFER_ID, {}, META)).rejects.toThrow(NotFoundException);
+    });
+
+    it('receive by an actor who cannot see the destination answers 404 without looking up or replaying the key', async () => {
+      const { service, transfersRepository, locationAuthorizationService, idempotencyKeysRepository } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'received' }));
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(SOURCE_ONLY);
+      idempotencyKeysRepository.find.mockResolvedValue({ id: 'k1', requestHash: v2Hash(TRANSFER_ID, ACTOR_ID, DTO), responseBody: { format: 'receive.v2', transferId: TRANSFER_ID, receiptId: 'r1' }, expiresAt: FUTURE });
+      await expect(service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, DTO, META, 'idem-key-1')).rejects.toThrow(NotFoundException);
+      expect(idempotencyKeysRepository.find).not.toHaveBeenCalled();
+    });
+
+    it('option A: a matching replay REBUILDS the response with the caller scope and writes nothing', async () => {
+      const { service, transfersRepository, locationAuthorizationService, idempotencyKeysRepository, receiptsRepository } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'received', notes: 'nota de origen' }));
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(DEST_ONLY);
+      idempotencyKeysRepository.find.mockResolvedValue({ id: 'k1', requestHash: v2Hash(TRANSFER_ID, ACTOR_ID, DTO), responseBody: { format: 'receive.v2', transferId: TRANSFER_ID, receiptId: 'r1' }, expiresAt: FUTURE });
+
+      const result = await service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, DTO, META, 'idem-key-1');
+
+      expect(result).toMatchObject({ id: TRANSFER_ID, status: 'received', sourceLocationId: null, code: null, requestedBy: null, destinationLocationId: DEST_ID });
+      expect(result).not.toHaveProperty('notes');
+      expect(receiptsRepository.createReceipt).not.toHaveBeenCalled();
+      expect(idempotencyKeysRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('option A: the same key and body sent by ANOTHER actor is a 409, never a replay', async () => {
+      const { service, transfersRepository, idempotencyKeysRepository, receiptsRepository } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'partially_received' }));
+      idempotencyKeysRepository.find.mockResolvedValue({ id: 'k1', requestHash: v2Hash(TRANSFER_ID, 'someone-else', DTO), responseBody: { format: 'receive.v2', transferId: TRANSFER_ID, receiptId: 'r1' }, expiresAt: FUTURE });
+      await expect(service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, DTO, META, 'idem-key-1')).rejects.toThrow(ConflictException);
+      expect(receiptsRepository.createReceipt).not.toHaveBeenCalled();
+    });
+
+    it('option A: the same key and body sent for ANOTHER transfer is a 409', async () => {
+      const { service, transfersRepository, idempotencyKeysRepository } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'partially_received' }));
+      idempotencyKeysRepository.find.mockResolvedValue({ id: 'k1', requestHash: v2Hash('other-transfer', ACTOR_ID, DTO), responseBody: { format: 'receive.v2', transferId: 'other-transfer', receiptId: 'r1' }, expiresAt: FUTURE });
+      await expect(service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, DTO, META, 'idem-key-1')).rejects.toThrow(ConflictException);
+    });
+
+    it('P-C: a legacy row (full stored body, body-only hash) is never replayed — 409 while it has not expired', async () => {
+      const { service, transfersRepository, idempotencyKeysRepository } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'received' }));
+      idempotencyKeysRepository.find.mockResolvedValue({
+        id: 'k1',
+        requestHash: createHash('sha256').update(JSON.stringify(DTO)).digest('hex'),
+        responseBody: { id: TRANSFER_ID, status: 'received', sourceLocationId: SOURCE_ID },
+        expiresAt: FUTURE,
+      });
+      await expect(service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, DTO, META, 'idem-key-1')).rejects.toThrow(ConflictException);
+    });
+
+    it('an expired key row is removed and the request is processed as new', async () => {
+      const { service, transfersRepository, idempotencyKeysRepository, itemsRepository, receiptsRepository, stockLedgerService } = buildService();
+      transfersRepository.lockById.mockResolvedValue(transfer({ status: 'dispatched' }));
+      idempotencyKeysRepository.find.mockResolvedValue({ id: 'k-old', requestHash: 'x', responseBody: {}, expiresAt: PAST });
+      itemsRepository.listByTransfer.mockResolvedValue([item({ id: 'item-1', quantityDispatched: '10', quantityReceived: '0' })]);
+      receiptsRepository.createReceipt.mockResolvedValue({ id: 'receipt-1' });
+      stockLedgerService.applyMovement.mockResolvedValue({ balance: {}, movement: {} });
+      transfersRepository.update.mockResolvedValue(transfer({ status: 'partially_received' }));
+
+      await service.receive(TENANT_ID, ACTOR_ID, TRANSFER_ID, DTO, META, 'idem-key-1');
+
+      expect(idempotencyKeysRepository.deleteById).toHaveBeenCalledWith(expect.anything(), TENANT_ID, 'k-old');
+      expect(idempotencyKeysRepository.create).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ requestHash: v2Hash(TRANSFER_ID, ACTOR_ID, DTO), responseBody: { format: 'receive.v2', transferId: TRANSFER_ID, receiptId: 'receipt-1' } }),
+      );
+    });
+
+    it('V-B: getById answers 404 when the reader sees neither end', async () => {
+      const { service, transfersRepository, locationAuthorizationService } = buildService();
+      transfersRepository.findById.mockResolvedValue(transfer());
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(NONE);
+      await expect(service.getById(TENANT_ID, { kind: 'tenant-user', tenantId: TENANT_ID, userId: ACTOR_ID }, TRANSFER_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('V-B / P-A: a source-only reader gets the destination id masked and keeps the rest', async () => {
+      const { service, transfersRepository, locationAuthorizationService } = buildService();
+      transfersRepository.findById.mockResolvedValue(transfer({ notes: 'n', approvedBy: 'a-1' }));
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(SOURCE_ONLY);
+      const result = await service.getById(TENANT_ID, { kind: 'tenant-user', tenantId: TENANT_ID, userId: ACTOR_ID }, TRANSFER_ID);
+      expect(result).toMatchObject({ sourceLocationId: SOURCE_ID, destinationLocationId: null, code: 'WH-SRC-001', requestedBy: ACTOR_ID, approvedBy: 'a-1', notes: 'n' });
+    });
+
+    it('list: an explicit location filter outside the scope is a uniform 403 and the scope reaches the repository', async () => {
+      const { service, transfersRepository, locationAuthorizationService } = buildService();
+      locationAuthorizationService.resolveStockScope.mockResolvedValue(DEST_ONLY);
+      const reader = { kind: 'tenant-user', tenantId: TENANT_ID, userId: ACTOR_ID } as const;
+      await expect(service.list(TENANT_ID, reader, { page: 1, pageSize: 20, sourceLocationId: SOURCE_ID } as never)).rejects.toThrow(ForbiddenException);
+      expect(transfersRepository.listByTenant).not.toHaveBeenCalled();
+
+      transfersRepository.listByTenant.mockResolvedValue({ rows: [transfer()], total: 1 });
+      const page = await service.list(TENANT_ID, reader, { page: 1, pageSize: 20 } as never);
+      expect(transfersRepository.listByTenant).toHaveBeenCalledWith(expect.anything(), TENANT_ID, expect.anything(), DEST_ONLY);
+      expect(page.data[0]).toMatchObject({ sourceLocationId: null, code: null, destinationLocationId: DEST_ID });
     });
   });
 });

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PaginatedResult } from '@saas-inventory/types';
 import { AuditLogService } from '../../common/audit/audit-log.service';
+import type { StockReader } from '../../common/context/stock-reader';
 import { withTenantTransaction, type TenantTransaction } from '../../database/tenant-context';
 import type { AuditMeta } from '../inventory-audit-meta';
 import { importLabel } from '../import-job-numbers';
@@ -51,14 +52,15 @@ function referenceLabelFor(movement: InventoryMovementRow, names: ReferenceNames
       if (!orderNumber) return undefined;
       return movement.movementType === 'SALE' ? `Venta #${orderNumber}` : `Pedido #${orderNumber}`;
     }
+    // ADR-0044 E2: without a visible source the code is masked and the label is the bare `Transferencia`.
     case 'transfer': {
       const code = transferCodesByTransferId.get(referenceId);
-      return code ? `Transferencia #${code}` : undefined;
+      return code ? `Transferencia #${code}` : 'Transferencia';
     }
     case 'transfer_receipt': {
       const transferId = transferIdsByReceipt.get(referenceId);
       const code = transferId ? transferCodesByTransferId.get(transferId) : undefined;
-      return code ? `Transferencia #${code}` : undefined;
+      return code ? `Transferencia #${code}` : 'Transferencia';
     }
     case 'sales_return_item': {
       const returnNumber = returnNumbers.get(referenceId);
@@ -131,7 +133,16 @@ export class MovementsService {
     private readonly movingAverageCostService: MovingAverageCostService,
   ) {}
 
-  async list(tenantId: string, actorId: string, permissions: string[], query: ListMovementsQueryDto, canViewCost: boolean): Promise<PaginatedResult<MovementResponseDto>> {
+  /** WSR-H6-D1 surface 3: the ledger is narrowed to the reader's locations (an explicit `locationId` outside them is a uniform
+   * 403, P4) and transfer labels follow E2. `actorId` keeps driving the seller scope of order/return references (ADR-0040). */
+  async list(
+    tenantId: string,
+    reader: StockReader,
+    actorId: string,
+    permissions: string[],
+    query: ListMovementsQueryDto,
+    canViewCost: boolean,
+  ): Promise<PaginatedResult<MovementResponseDto>> {
     // [occurredFrom, occurredTo) — half-open, same convention as every FASE 18 reporting endpoint
     // (F18-03, GAP-MOVEMENTS-DATE-FILTER). `occurredFrom >= occurredTo` is a caller mistake no date
     // format check catches on its own, so it is rejected here rather than silently returning empty.
@@ -140,6 +151,7 @@ export class MovementsService {
     }
 
     return withTenantTransaction(tenantId, async (tx) => {
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader, query.locationId);
       const { rows, total } = await this.movementsRepository.listByTenant(tx, tenantId, {
         page: query.page,
         pageSize: query.pageSize,
@@ -148,7 +160,9 @@ export class MovementsService {
         movementType: query.movementType,
         ...(query.occurredFrom ? { occurredGte: new Date(query.occurredFrom) } : {}),
         ...(query.occurredTo ? { occurredLt: new Date(query.occurredTo) } : {}),
-      });
+      }, scope);
+      // E2 codes follow everything the reader may see, not only the `locationId` filter of this request.
+      const visibility = query.locationId ? await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader) : scope;
 
       // Batched, page-sized (never per-row) — the same N+1-avoidance `reports/kardex` uses for its
       // own label resolution.
@@ -165,7 +179,7 @@ export class MovementsService {
       const transferCodesByTransferId = await this.movementsRepository.resolveTransferCodes(tx, tenantId, [
         ...transferOutIds,
         ...transferIdsByReceipt.values(),
-      ]);
+      ], visibility);
 
       return {
         data: rows.map((row) => {

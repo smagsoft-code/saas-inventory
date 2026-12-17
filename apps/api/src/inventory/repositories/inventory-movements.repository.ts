@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, asc, count, desc, eq, gte, inArray, lt } from 'drizzle-orm';
 import { inventoryMovements, inventoryTransferReceipts, inventoryTransfers, orders, salesReturnItems, salesReturns } from '../../database/schema';
 import type { TenantTransaction } from '../../database/tenant-context';
+import { scopeToSql, type StockScope } from '../stock-scope';
 import { resolveImportJobNumbers } from '../import-job-numbers';
 
 export interface InventoryMovementRow {
@@ -47,8 +48,14 @@ export class InventoryMovementsRepository {
       occurredGte?: Date | undefined;
       occurredLt?: Date | undefined;
     },
+    scope: StockScope,
   ): Promise<{ rows: InventoryMovementRow[]; total: number }> {
     const conditions = [eq(inventoryMovements.tenantId, tenantId)];
+    // WSR-H6-D1 surface 3 (ADR-0044 P1): only movements at locations the reader may see; part of the WHERE the count uses.
+    const scoped = scopeToSql(inventoryMovements.locationId, scope);
+    if (scoped.kind === 'restricted') {
+      conditions.push(scoped.sql);
+    }
     if (params.productVariantId) {
       conditions.push(eq(inventoryMovements.productVariantId, params.productVariantId));
     }
@@ -185,12 +192,15 @@ export class InventoryMovementsRepository {
    * F17-TRANSFERS-AUDIT) — same lookup `reports/kardex/kardex-report.repository.ts` duplicates for
    * its own ledger label, per this module's "reporting never reaches into this repository, so this
    * repository doesn't reach into it either" convention. */
-  async resolveTransferCodes(tx: TenantTransaction, tenantId: string, transferIds: string[]): Promise<Map<string, string>> {
+  /** ADR-0044 E2: a transfer's code is returned only when the reader can see the transfer's SOURCE location (the code embeds
+   * the source warehouse/location codes). Transfers whose source is hidden are simply absent from the map — the caller
+   * labels them `Transferencia` without a code. One batched query per page (no per-row lookup). */
+  async resolveTransferCodes(tx: TenantTransaction, tenantId: string, transferIds: string[], scope: StockScope): Promise<Map<string, string>> {
     if (transferIds.length === 0) return new Map();
     const rows = await tx
-      .select({ id: inventoryTransfers.id, code: inventoryTransfers.code })
+      .select({ id: inventoryTransfers.id, code: inventoryTransfers.code, sourceLocationId: inventoryTransfers.sourceLocationId })
       .from(inventoryTransfers)
       .where(and(eq(inventoryTransfers.tenantId, tenantId), inArray(inventoryTransfers.id, transferIds)));
-    return new Map(rows.map((row) => [row.id, row.code]));
+    return new Map(rows.filter((row) => scope.kind === 'all' || scope.ids.includes(row.sourceLocationId)).map((row) => [row.id, row.code]));
   }
 }

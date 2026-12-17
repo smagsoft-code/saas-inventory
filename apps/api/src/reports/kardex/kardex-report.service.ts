@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { withTenantTransaction } from '../../database/tenant-context';
+import type { StockReader } from '../../common/context/stock-reader';
+import { LocationAuthorizationService } from '../../inventory/location-authorization.service';
 import { ledgerOrderReferenceScope, ledgerReturnReferenceScope } from '../../sales/orders/order-seller-scope';
 import { importLabel } from '../../inventory/import-job-numbers';
 import { foldKardexLedger, isPhysicalMovementType, ZERO_BALANCE, type KardexBalanceState, type KardexSourceMovement } from '../../inventory/kardex/kardex-costing';
@@ -85,16 +87,25 @@ function labelFor(
  */
 @Injectable()
 export class KardexReportService {
-  constructor(private readonly repository: KardexReportRepository) {}
+  constructor(
+    private readonly repository: KardexReportRepository,
+    private readonly locationAuthorizationService: LocationAuthorizationService,
+  ) {}
 
   /** Product/SKU/location display strings for the export's header — a separate small lookup so the
    * main JSON response (the frontend already has this context from its own product search and
    * location picker) doesn't carry redundant display fields. */
-  async getExportContext(tenantId: string, productVariantId: string, locationId: string): Promise<{ productName: string; sku: string; locationLabel: string }> {
+  async getExportContext(
+    tenantId: string,
+    reader: StockReader,
+    productVariantId: string,
+    locationId: string,
+  ): Promise<{ productName: string; sku: string; locationLabel: string }> {
     return withTenantTransaction(tenantId, async (tx) => {
+      const scope = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader, locationId);
       const [variantInfo, locationBalances] = await Promise.all([
         this.repository.getVariantDisplayInfo(tx, tenantId, productVariantId),
-        this.repository.listLocationBalances(tx, tenantId, productVariantId),
+        this.repository.listLocationBalances(tx, tenantId, productVariantId, scope),
       ]);
       const location = locationBalances.find((row) => row.locationId === locationId);
       return {
@@ -107,7 +118,15 @@ export class KardexReportService {
 
   /** `actor` scopes the order / return numbers in the labels to the caller's seller scope (ADR-0040): another seller's document shows
    * as plain "Venta" / "Devolución de venta". The export (xlsx / pdf) is built from this response, so it inherits the scope. */
-  async getKardex(tenantId: string, query: KardexQueryDto, canViewCost: boolean, actor: { userId: string; permissions: string[] }): Promise<KardexResponseDto> {
+  /** WSR-H6-D1 surface 4: `locationId` must be inside the reader's scope (uniform 403 otherwise, P4); `stockByLocation` lists only
+   * visible locations and transfer codes follow E2. */
+  async getKardex(
+    tenantId: string,
+    reader: StockReader,
+    query: KardexQueryDto,
+    canViewCost: boolean,
+    actor: { userId: string; permissions: string[] },
+  ): Promise<KardexResponseDto> {
     if (query.from && query.to && new Date(query.from).getTime() >= new Date(query.to).getTime()) {
       throw new BadRequestException('`from` must be strictly before `to`.');
     }
@@ -115,6 +134,11 @@ export class KardexReportService {
     return withTenantTransaction(tenantId, async (tx) => {
       const from = query.from ? new Date(query.from) : undefined;
       const to = query.to ? new Date(query.to) : undefined;
+      // P4 gate: the requested location must be one the reader may see (uniform 403 otherwise).
+      await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader, query.locationId);
+      // `stockByLocation` and the E2 transfer codes follow EVERYTHING the reader may see, not the single location requested:
+      // a reader who sees both ends of a transfer keeps its code when looking at the destination.
+      const visibility = await this.locationAuthorizationService.resolveStockScope(tx, tenantId, reader);
 
       const [priorMovements, rangeMovementsPlusOne, fallbackCost, stockByLocation, variantInfo] = await Promise.all([
         from
@@ -128,7 +152,7 @@ export class KardexReportService {
           limit: MAX_ROWS + 1,
         }),
         this.repository.getVariantCost(tx, tenantId, query.productVariantId),
-        this.repository.listLocationBalances(tx, tenantId, query.productVariantId),
+        this.repository.listLocationBalances(tx, tenantId, query.productVariantId, visibility),
         this.repository.getVariantDisplayInfo(tx, tenantId, query.productVariantId),
       ]);
 
@@ -157,7 +181,7 @@ export class KardexReportService {
       const transferCodesByTransferId = await this.repository.resolveTransferCodes(tx, tenantId, [
         ...transferOutIds,
         ...transferIdsByReceipt.values(),
-      ]);
+      ], visibility);
 
       const movementsById = new Map(physicalRows.map((row) => [row.id, row]));
       const rows: KardexRowDto[] = foldedRows.map((row) => {
